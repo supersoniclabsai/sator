@@ -1,0 +1,12 @@
+# Four bipolar products encoded by the number of equal pairs.
+def match4(x: U4, w: U4): U3
+  same = (x ^ w) ^ U4(15)
+  low = U2(U1(same)) + U2(U1(same >> 1))
+  high = U2(U1(same >> 2)) + U2(U1(same >> 3))
+  U3(low) + U3(high)
+end
+
+# The largest inputs each count 32 pairs. Preserve the carry.
+def merge(a: U6, b: U6): U7
+  U7(a) + U7(b)
+end
