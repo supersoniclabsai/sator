@@ -476,8 +476,9 @@ physical routing and actual devices outside the theorem.
 
 [Checked four-target builds](../opera/README.md#checked-four-target-builds)
 and `tenet verify --all-targets ELF PTX VERILOG` use the same joint checks.
-The caller supplies one source, the complete portable compiler, an entry
-and optionally up to 63 contract files. Verification additionally requires
+The caller supplies one source, an entry and optionally up to 63 contract
+files. A build can construct the portable compiler with `--from-source`
+or reuse an existing one. Verification additionally requires
 the application Wasm and all three device files in the indicated order.
 Both launchers use a single read of each input and one compiler identity.
 
@@ -496,7 +497,24 @@ Both launchers use a single read of each input and one compiler identity.
   independent reader rejects unsupported methods. The separate
   `--all-inputs` mode below is restricted to six direct operations.
 
-For a build, [candidate_sound](../proof/OperaCandidate.lean) checks
+With `--from-source`, [rebuildFiles](../proof/OperaSourceBuild.lean)
+translates the reviewed SATOR compiler once in Lean, runs its `compile`
+entry on its own source, then invokes the same methods four times on
+the client program. The generated compiler and application files are
+private candidates. The joint verifier independently decodes the new
+compiler and checks all five files before publication.
+
+[Reconstruction theorems](../proof/OperaReproducible.lean) cover both
+ways of building. For fixed compiler and client text, entry, family and
+RTL library, any accepted tuple of compiler, Wasm, ELF, PTX and Verilog
+bytes equals the result of `rebuildFiles`. Scalar acceptance includes
+the proof of the returned laws. Contracts and observations can prevent
+acceptance. They cannot select a different tuple. In particular, a
+successful F64 observation and a successful universal review for the
+same configuration must agree byte for byte. This says nothing about
+termination or success on arbitrary inputs.
+
+For builds using an existing compiler, [candidate_sound](../proof/OperaCandidate.lean) checks
 the portable module against the reviewed compiler before running its
 decoded instructions. It proves the private bytes preserve each compiler
 result plus the supplied suffix, which is empty except for the F64 RTL

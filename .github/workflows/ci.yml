@@ -141,6 +141,8 @@ jobs:
         run: python3 tools/check_joint_contracts.py target/debug/tenet ${{ matrix.family }}
       - name: Compare checked publication without Node on PATH to standalone Node output
         run: python3 tools/check_joint_build.py target/debug/tenet ${{ matrix.family }}
+      - name: Rebuild OPERA and all targets from sources only and execute the new compiler in Node
+        run: python3 tools/check_source_build.py ${{ matrix.family }}
 
   universal-targets:
     name: All F64 inputs / ${{ matrix.target }}

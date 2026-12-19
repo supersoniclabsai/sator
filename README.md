@@ -292,7 +292,9 @@ a matching Linux x86-64 ELF, PTX or Verilog file. With the
 checks all four outputs and the compiler traces together in Lean. The
 same option also supports linked scalar laws and a concrete binary64
 invocation with contracts. Use `compile_sator.py --all-targets` to build
-a checked directory with all four files.
+a checked directory with all four files. Add `--from-source` to build
+the portable compiler in the same command, starting with Python, Lean
+and the reviewed sources.
 
 ### What Lean checks
 
