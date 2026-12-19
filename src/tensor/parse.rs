@@ -1,5 +1,5 @@
 //! Static tensor entry points share the source lexer and line diagnostics.
-use super::{Binary, Function, Id, Module, Op, Result, Shape};
+use super::{Binary, Element, Function, Id, Module, Op, Result, Shape};
 use crate::hir::lex::{lex, Cursor, Source};
 use std::collections::{HashMap, HashSet};
 
@@ -40,7 +40,13 @@ fn shape(input: &mut Cursor<'_>) -> Result<Shape> {
     let start = input.peek().pos;
     input.require("Tensor")?;
     input.require("(")?;
-    input.require("F32")?;
+    let element = if input.take("F32") {
+        Element::F32
+    } else if input.take("F64") {
+        Element::F64
+    } else {
+        return input.fail("expected F32 or F64 tensor elements");
+    };
     let mut dimension = || {
         input.require(",")?;
         let tok = input.next();
@@ -53,7 +59,7 @@ fn shape(input: &mut Cursor<'_>) -> Result<Shape> {
     let rows = dimension()?;
     let cols = dimension()?;
     input.require(")")?;
-    Shape::new(rows, cols).map_err(|e| input.source.error(start, e))
+    Shape::typed(element, rows, cols).map_err(|e| input.source.error(start, e))
 }
 
 #[derive(Default)]
@@ -83,6 +89,9 @@ impl<'a> Body<'a> {
         }
         input.require(":")?;
         let declared = shape(input)?;
+        if self.shapes.iter().any(|s| s.element != declared.element) {
+            return input.fail("all tensors in a method must have the same element type");
+        }
         input.newline()?;
         while input.tokens.get(1).is_some_and(|t| t.text == "=") {
             let var = input.name()?;

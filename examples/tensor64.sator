@@ -1,0 +1,4 @@
+# Rows of x, columns of w and a broadcast bias. All steps keep binary64 precision.
+def main(x: Tensor(F64, 2, 2), w: Tensor(F64, 2, 1), bias: Tensor(F64, 1, 1)): Tensor(F64, 2, 1)
+  relu(add(matmul(x, w), bias))
+end

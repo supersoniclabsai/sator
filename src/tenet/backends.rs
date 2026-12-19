@@ -4,7 +4,7 @@ use super::{append_module, body, laws, Function, Obligations, Program, Ty};
 use crate::{emit, mir, native};
 use std::fmt::Write as _;
 
-const MODULES: &[&str] = &[
+pub(super) const MODULES: &[&str] = &[
     include_str!("../../proof/Core.lean"),
     include_str!("../../proof/Target.lean"),
     include_str!("../../proof/X86.lean"),

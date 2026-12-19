@@ -127,6 +127,25 @@ def binding (i : Input) (d : Data) (c : Candidate) : Bool :=
   d.original == reference i.entry c.book && d.target == schedule c.target &&
   d.proof == planName c.plan ++ "\n" ++ d.original ++ d.target
 
+/-- Exactly one hint per instruction that consumes one. Arithmetic and
+    SETcc never inspect the raw-condition bit, so require it to be clear. -/
+def hintShape : List RegisterBytes.Ins → List RegisterBytes.Hint → Bool
+  | [], hs => hs.isEmpty
+  | inst :: rest, hs =>
+    match inst with
+    | .alu .. | .setcc .. =>
+      match hs with
+      | [] => false
+      | h::tail => !h.raw && hintShape rest tail
+    | .cmov .. => !hs.isEmpty && hintShape rest hs.tail
+    | _ => hintShape rest hs
+
+def planFits (b : Body) (plan : Native.Plan) (raw : Octets) : Bool :=
+  match plan with
+  | .stack => true
+  | .registers hs =>
+    (RegisterBytes.decode b.arity (b.arity + b.code.length) raw).any (hintShape · hs)
+
 def gate (i : Input) (d : Data) (c : Candidate) : Bool :=
   binding i d c &&
   (c.book.defs ++ c.book.laws).all wellTyped &&
@@ -134,7 +153,7 @@ def gate (i : Input) (d : Data) (c : Candidate) : Bool :=
   decide ((bytes c.root.name).length ≤ 255) &&
   decide (c.root.types.length + c.target.code.length ≤ 1008) &&
   decide (c.root.types.length ≤ 127) && decide (d.x86.length < 2^30) &&
-  d.outputs == outputs (artifacts c d.x86)
+  planFits c.target c.plan d.x86 && d.outputs == outputs (artifacts c d.x86)
 
 def claim (m : Method) := Holds (Models (CAbi.context m.types)) m.body
 
@@ -179,7 +198,9 @@ theorem accepted_sound {i : Input} {d : Data} {c : Candidate} (ok : Accepted i d
       (artifacts c d.x86) := by
   obtain ⟨origin,g,refines,native,laws⟩ := ok
   simp only [gate,binding,Bool.and_eq_true,beq_iff_eq,decide_eq_true_eq] at g
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨src,spec⟩,orig⟩,tgt⟩,proof⟩,all⟩,a⟩,b⟩,frameOK⟩,name⟩,slots⟩,arity⟩,size⟩,files⟩ := g
+  obtain ⟨⟨⟨⟨⟨⟨g,name⟩,slots⟩,arity⟩,size⟩,_shape⟩,files⟩ := g
+  obtain ⟨⟨⟨⟨g,all⟩,a⟩,b⟩,frameOK⟩ := g
+  obtain ⟨⟨⟨⟨src,spec⟩,orig⟩,tgt⟩,proof⟩ := g
   have valid : Valid c.root.types c.root.out c.root.body c.target := ⟨a,b,frameOK,refines⟩
   have exactFiles : Artifacts.Exact (bytes c.root.name) c.root.types c.root.out c.target
       (artifacts c d.x86) :=

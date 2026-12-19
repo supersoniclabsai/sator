@@ -1,0 +1,151 @@
+# Independent source and artifact verification
+
+A correct proof about the wrong function can pass a backend check. For example,
+both `x + 1` and `x - 1` change a U32 input, including at wraparound. If the
+reviewer supplied the former, a package implementing the latter must fail
+even though the law `main(x) != x` holds for both.
+
+## Run it
+
+Use Lean 4.36.0 and a trusted TENET installation. Select each original file,
+the contract files and the entry yourself. The producer writes a new directory.
+The verifier reads the existing files there without rebuilding them.
+
+```sh
+cargo build --locked --bins
+export SATOR_LEAN="$(elan which lean)"
+target/debug/tenet evidence examples/adder/ripple.sator \
+  --contract examples/adder/spec.sator --entry ripple -o target/ripple-evidence
+target/debug/tenet verify examples/adder/ripple.sator \
+  --contract examples/adder/spec.sator --entry ripple --evidence target/ripple-evidence
+```
+
+Success prints `verified scalar ripple (1 law, 9 artifacts)`. A nonzero exit
+means no verdict of acceptance. An unsupported feature, an exhausted budget
+or a failed proof search does not establish a counterexample.
+
+To separate the reviewer from the producer executable, run the same Lean
+driver from a separately reviewed checkout. Python stages the trusted modules
+in a fresh directory. This path requires no Rust binary.
+
+```sh
+python3 tools/verify.py examples/adder/ripple.sator \
+  --contract examples/adder/spec.sator --entry ripple --evidence target/ripple-evidence
+```
+
+The standalone success line is `TENET_ACCEPT scalar 1`. The number counts
+laws. The entry defaults to `main`. Supply files in the same order in both
+commands. Repeat `--contract` for additional specifications. In this mode the
+implementation may contain only methods and the specifications only laws.
+At least one law is required across those specifications. Without that flag,
+scalar sources may include inline laws. **Zero laws means translation checking
+only.** A reviewer who requires a particular specification must provide it.
+A true but weak, tautological or unrelated law is still a true law.
+
+Use `--no-opt` on the producer for the unfused schedule and stack emitter.
+Verification derives the plan from the evidence and checks it. Existing
+`prove`, `equiv`, `certificate` and `build --verified` retain their original
+scope. A separate build, a copied file after modification or a different
+entry needs its own check.
+
+## What acceptance establishes
+
+1. [VerifySource](../proof/VerifySource.lean) tokenizes the original UTF-8
+   sources, resolves signatures and local names, checks widths, lowers
+   expressions and expands acyclic calls with argument substitution. This
+   executable Lean reader defines the source interpretation for this check.
+   It receives no Rust tokens, type annotations inferred by Rust or symbol table.
+2. [Verdict](../proof/Verdict.lean) compares the complete, ordered, linked IR
+   for all methods and laws against this independent reconstruction. It
+   decodes the proposed optimized schedule with the original entry signature.
+   `Certificate.typed` invokes `Core.check`. The theorem `types_sound` uses
+   `Certificate.evidence` and `Core.check_sound` to derive well-typed results
+   on every modeled input.
+3. [The Lean driver](../verifier/Main.lean) builds a fixed proof obligation
+   from constructors, enumerated operations, Booleans and decimal naturals.
+   The kernel must check `Replay`, comprising equality of the entry results
+   for all valid ABI inputs, `Native.Certified` for the actual x86 bytes and
+   one proof of `Holds` per original law. A small masked domain can use
+   [TruthTable](../proof/TruthTable.lean). Projection must be proved for
+   arbitrary ABI words before exhaustive checking of up to 512 rows using
+   `decide +kernel`. Other obligations use reduction and symbolic tactics.
+   The driver audits the dependencies of the combined proof and soundness
+   theorem. Only `propext`, `Classical.choice` and `Quot.sound` are allowed.
+4. `Sator.Verdict.accepted_sound` proves that successful `derive`, a true
+   `gate` and a kernel proof of `Replay` imply the exact source, contract,
+   schedule and proof bindings, typed original results, every supplied law,
+   equality of the supplied outputs to the independent encodings, and
+   [Artifacts.Checked](../proof/Artifacts.lean) via `Artifacts.verified`.
+   This includes modeled x86 execution, native wrappers and object slices,
+   modeled Wasm execution, C, combinational RTL and active PTX lanes.
+   Only the selected entry has an emitted translation. Other methods are
+   checked in the linked reference and where they occur in the obligations.
+
+## Evidence version 1
+
+The [producer](../src/cli/evidence.rs) emits exactly fourteen regular files.
+The driver rejects missing or extra files, symlinks to files, invalid UTF-8 in
+text fields and noncanonical schedules. It never loads an evidence module,
+executes a binary or accepts a Lean proof script from the bundle.
+
+| File | Meaning |
+| --- | --- |
+| `sources`, `contracts` | Concatenated decimal UTF-8 byte lengths, LF and exact file bytes. Original paths come from the reviewer. |
+| `source.ir` | `SATOR 1 ENTRY` line, then all `def` and `law` records with name, parameter and return tags (`w` or `b`) and linked schedules. |
+| `target.ir` | Result index and one instruction per line. Only decimal words, bits, selects and the twelve named binary operations are permitted. Indices refer to parameters or earlier values. |
+| `proof` | A `stack` or `registers DIGITS` line followed by the exact source and target IR. Each digit from 0 to 3 encodes flip and raw-condition bits. These are replay hints. Acceptance requires independent proofs. |
+| `body.x86` | Raw scalar body checked against the schedule. |
+| `linux.o`, `windows.obj`, `linux.elf`, `windows.exe` | Complete native objects and images, including headers and trailing bytes. |
+| `module.wasm`, `module.c`, `module.v`, `module.ptx` | Exact Wasm bytes and C, Verilog and PTX text. |
+
+The snapshots contain the source and contracts in clear text. Protect the
+bundle accordingly. Authorship falls outside this protocol.
+Keep the original inputs and the verifier under independent control.
+
+## Current boundary
+
+* Scalar definitions support Bool, U1 through U32, literals, masks, casts,
+  literal shifts, arithmetic, comparisons, bitwise operators, immutable locals,
+  conditionals and acyclic calls across explicit files. Widths are implemented
+  with masks on 32-bit slots. No source-level theorem equates the reader to
+  a second specification of the grammar or width rules.
+* A separate extension accepts immutable `kernel def` trees over U32 and Bool
+  with supported binary expressions, calls, returns and terminal two-way
+  conditionals. The Rust producer routes the typed tree through the scalar
+  emitters. Lean parses the original kernel, including its distinct operator
+  precedence. Contracts use separate scalar law files. This verdict covers
+  those scalar artifacts only.
+* Unsupported constructs include imports and project discovery, FFI,
+  recursion, induction, mutation, loops, arrays, dependent signatures,
+  tensors, F32/F64, parallel operators and general kernel code generation.
+  There is no fallback to a weaker verdict.
+* Current limits include 64 input files, 4 MiB per text field, 64 KiB of raw
+  x86, 1 MiB per other artifact, 4,096 linked instructions per method,
+  127 scalar parameters and 1,008 target slots. Additional parser, proof
+  search, memory and recursion limits apply. Valid programs may be rejected.
+* Trust the reviewed Lean definitions and reader, Lean kernel, standard
+  library, runtime and toolchain, the I/O and numeric reification in the
+  driver, and the selected launcher and its environment. The theorem is
+  about the Lean acceptance relation. It does not verify the implementation
+  of disk reads, process handling, quotation or the Lean VM. The Rust
+  compiler's parser, optimization choices and supplied schedules are checked
+  inputs. Use the standalone path if the producer binary itself is untrusted.
+* Trust the original files, the chosen entry and stable file contents during
+  checking and subsequent use. No claim covers concurrent replacement,
+  the loader, system calls, physical hardware, external compilers, assemblers,
+  linkers, GPU drivers, FPGA synthesis, timing or the correctness of the
+  models relative to those external systems.
+
+## Regression checks
+
+```sh
+python3 tools/check_verdict.py target/debug/tenet
+python3 tools/proofs.py --core
+```
+
+The [adversarial suite](../tools/check_verdict.py) uses synthetic fixtures
+and repository examples. It checks two valid programs against the same
+contract, swaps their evidence, forges the source snapshot, then rebinds the
+proof to force a semantic comparison. It also changes each artifact, each IR,
+the original source, contract and proof separately, and tests unsupported
+features. The CI verification job runs both commands.

@@ -1,9 +1,9 @@
-//! Statically shaped, row-major binary32 tensor methods.
+//! Statically shaped, row-major binary32 and binary64 tensor methods.
 //!
 //! One checked schedule drives native Rust, C, CUDA and PTX. It keeps immutable
 //! input views separate from the final output and the intermediate workspace.
 //! See proof/Tensor.lean for the indexing and ordered reduction theorems.
-//! On success every output NaN has bits 0x7fc00000, including when returning
+//! On success every output NaN is a positive canonical quiet NaN, including when returning
 //! an input directly. Other output words preserve their bits. The arithmetic
 //! assumptions for comparisons across devices are in proof/TensorBytes.lean.
 
@@ -24,24 +24,50 @@ type Id = usize;
 const MAX_ELEMENTS: usize = 1 << 24;
 const MAX_WORKSPACE: usize = 1 << 26;
 
-/// The sole NaN representation published by a tensor method.
+/// Canonical output NaN for binary32 tensors.
 pub const CANONICAL_NAN_BITS: u32 = 0x7fc0_0000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Element {
+    F32,
+    F64,
+}
+
+impl Element {
+    pub fn bytes(self) -> usize {
+        match self {
+            Self::F32 => 4,
+            Self::F64 => 8,
+        }
+    }
+}
+
+pub const CANONICAL_NAN64_BITS: u64 = 0x7ff8_0000_0000_0000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shape {
+    pub element: Element,
     pub rows: usize,
     pub cols: usize,
 }
 
 impl Shape {
     pub fn new(rows: usize, cols: usize) -> Result<Self> {
+        Self::typed(Element::F32, rows, cols)
+    }
+
+    pub fn typed(element: Element, rows: usize, cols: usize) -> Result<Self> {
         if rows == 0 || cols == 0 {
             return Err("tensor dimensions must be positive".into());
         }
         if rows.checked_mul(cols).is_none_or(|n| n > MAX_ELEMENTS) {
             return Err("tensor exceeds 2^24 elements".into());
         }
-        Ok(Self { rows, cols })
+        Ok(Self {
+            element,
+            rows,
+            cols,
+        })
     }
 
     pub fn len(self) -> usize {
@@ -53,20 +79,23 @@ impl Shape {
     }
 
     fn matmul(self, b: Self) -> Result<Self> {
-        if self.cols != b.rows {
+        if self.element != b.element || self.cols != b.rows {
             return Err(format!(
                 "matmul inner dimensions differ between {self} and {b}"
             ));
         }
-        Self::new(self.rows, b.cols)
+        Self::typed(self.element, self.rows, b.cols)
     }
 
     fn broadcast(self, b: Self) -> Result<Self> {
         let compatible = |x, y| x == y || x == 1 || y == 1;
-        if !compatible(self.rows, b.rows) || !compatible(self.cols, b.cols) {
+        if self.element != b.element
+            || !compatible(self.rows, b.rows)
+            || !compatible(self.cols, b.cols)
+        {
             return Err(format!("cannot broadcast {self} with {b}"));
         }
-        Self::new(self.rows.max(b.rows), self.cols.max(b.cols))
+        Self::typed(self.element, self.rows.max(b.rows), self.cols.max(b.cols))
     }
 
     fn read(self, row: usize, col: usize) -> usize {
@@ -78,7 +107,11 @@ impl Shape {
 
 impl fmt::Display for Shape {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Tensor(F32, {}, {})", self.rows, self.cols)
+        write!(
+            f,
+            "Tensor({:?}, {}, {})",
+            self.element, self.rows, self.cols
+        )
     }
 }
 
@@ -140,9 +173,9 @@ impl Op {
             Self::Matmul(a, b) => shapes[a].matmul(shapes[b]),
             Self::Binary(_, a, b) => shapes[a].broadcast(shapes[b]),
             Self::Relu(x) => Ok(shapes[x]),
-            Self::Transpose(x) => Shape::new(shapes[x].cols, shapes[x].rows),
-            Self::SumRows(x) => Shape::new(1, shapes[x].cols),
-            Self::SumCols(x) => Shape::new(shapes[x].rows, 1),
+            Self::Transpose(x) => Shape::typed(shapes[x].element, shapes[x].cols, shapes[x].rows),
+            Self::SumRows(x) => Shape::typed(shapes[x].element, 1, shapes[x].cols),
+            Self::SumCols(x) => Shape::typed(shapes[x].element, shapes[x].rows, 1),
         }
     }
 }

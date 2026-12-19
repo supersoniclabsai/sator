@@ -280,6 +280,19 @@ impl Obligations {
     }
 }
 
+/// Only reviewed modules compiled into the verifier. No project imports.
+pub(crate) fn verdict_model() -> String {
+    let mut model = String::from("import Std\n");
+    for module in backends::MODULES {
+        append_module(&mut model, module);
+    }
+    arithmetic_modules(&mut model);
+    append_module(&mut model, laws::MODEL);
+    append_module(&mut model, include_str!("../proof/VerifySource.lean"));
+    append_module(&mut model, include_str!("../proof/Verdict.lean"));
+    model
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
