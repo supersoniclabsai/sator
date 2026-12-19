@@ -48,7 +48,11 @@ impl<'a> Uses<'a> {
                     self.expr(arg);
                 }
             }
-            Node::Word(_) | Node::Float(_) | Node::Double(_) | Node::Bool(_) => {}
+            Node::Word(_)
+            | Node::WideWord(_)
+            | Node::Float(_)
+            | Node::Double(_)
+            | Node::Bool(_) => {}
         }
     }
 

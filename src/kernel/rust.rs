@@ -20,6 +20,7 @@ fn ty(t: &Ty) -> String {
     match t {
         Ty::Bool => "bool".into(),
         Ty::U32 => "u32".into(),
+        Ty::U64 => "u64".into(),
         Ty::F32 => "f32".into(),
         Ty::F64 => "f64".into(),
         Ty::Unit => "()".into(),
@@ -37,7 +38,15 @@ fn parameter(t: &Ty) -> String {
 }
 
 fn binary(op: &str, a: &Expr, x: String, y: String) -> String {
-    if a.ty == Ty::U32 {
+    if matches!(a.ty, Ty::U32 | Ty::U64) {
+        if a.ty == Ty::U64 && matches!(op, "<<" | ">>") {
+            let method = if op == "<<" {
+                "wrapping_shl"
+            } else {
+                "wrapping_shr"
+            };
+            return format!("({x}).{method}(({y}) as u32)");
+        }
         let method = match op {
             "+" => Some("wrapping_add"),
             "-" => Some("wrapping_sub"),
@@ -57,6 +66,9 @@ fn binary(op: &str, a: &Expr, x: String, y: String) -> String {
 
 fn builtin(name: &str, t: &Ty, args: &[String]) -> String {
     match (name, args) {
+        ("U32" | "F32" | "U64" | "F64", [v]) => format!("(({v}) as {})", ty(t)),
+        ("bits64", [v]) => format!("bits64({v})"),
+        ("as_double", [v]) => format!("f64::from_bits({v})"),
         ("pack", _) => format!("({})", args.join(",")),
         ("len", [v]) => format!("(({v}).len() as u32)"),
         ("buffer", [count, init]) => format!("({{ let n = {count}; vec![{init}; n as usize] }})"),
@@ -147,6 +159,7 @@ impl Emitter<'_> {
         }
         match &e.kind {
             Node::Word(w) => format!("{w}u32"),
+            Node::WideWord(w) => format!("{w}u64"),
             Node::Double(f) => format!("f64::from_bits({}u64)", f.to_bits()),
             Node::Float(f) => format!("f32::from_bits({}u32)", f.to_bits()),
             Node::Bool(b) => b.to_string(),
@@ -156,7 +169,7 @@ impl Emitter<'_> {
             Node::Unary(op, a) => {
                 let x = self.expr(a);
                 match op.as_str() {
-                    "-" if a.ty == Ty::U32 => format!("({x}).wrapping_neg()"),
+                    "-" if matches!(a.ty, Ty::U32 | Ty::U64) => format!("({x}).wrapping_neg()"),
                     "-" => format!("(-{x})"),
                     "!" | "~" => format!("(!{x})"),
                     _ => unreachable!("checked unary op"),
@@ -203,7 +216,9 @@ impl Emitter<'_> {
                     return text;
                 }
                 let cheap = matches!(mode, lanes::Mode::Cheap);
-                let dispatch = if *sum {
+                let dispatch = if *sum && e.ty == Ty::U64 {
+                    "sum64"
+                } else if *sum {
                     "sum"
                 } else if reuse {
                     "st_slot.fill"
@@ -338,6 +353,9 @@ impl Module {
         };
         let mut out=String::from("#![forbid(unsafe_code)]\n#![allow(unused_mut, unused_variables, unused_assignments, dead_code, unused_parens, non_snake_case, unused_comparisons, unconditional_recursion)]\n");
         out.push_str(include_str!("rotas.rs"));
+        if self.has_u64 {
+            out.push_str(include_str!("rotas64.rs"));
+        }
         let mut bodies = Vec::with_capacity(self.functions.len());
         for (i, f) in self.functions.iter().enumerate() {
             let params = f
@@ -369,6 +387,7 @@ fn driver(out: &mut String, entry: &Function, id: usize) -> Result<()> {
     for (i, (_, t)) in entry.params.iter().enumerate() {
         let arg=match t{
             Ty::U32 => "arg(&mut input)?.parse::<u32>().map_err(|_| \"invalid U32\")?",
+            Ty::U64 => "arg(&mut input)?.parse::<u64>().map_err(|_| \"invalid U64\")?",
             Ty::F64 => "arg(&mut input)?.parse::<f64>().map_err(|_| \"invalid F64\")?",
             Ty::F32 => "arg(&mut input)?.parse::<f32>().map_err(|_| \"invalid F32\")?",
             Ty::Bool => "match arg(&mut input)?.as_str() { \"0\" => false, \"1\" => true, _ => return Err(\"expected 0 or 1\") }",
@@ -405,7 +424,7 @@ fn driver(out: &mut String, entry: &Function, id: usize) -> Result<()> {
         .join(",");
     let _ = writeln!(out, "let v = f{id}({args});");
     let rhs = match entry.ret {
-        Ty::U32 | Ty::F32 | Ty::F64 => "v.to_string()",
+        Ty::U32 | Ty::U64 | Ty::F32 | Ty::F64 => "v.to_string()",
         Ty::Bool => "(v as u32).to_string()",
         _ => return Err("kernel entry must return a scalar".into()),
     };

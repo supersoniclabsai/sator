@@ -103,7 +103,10 @@ impl Product {
         if !matches!(self, Self::Binary | Self::Library) {
             o.links.clear();
         }
-        if !matches!(self, Self::Binary | Self::Rust) {
+        if !matches!(
+            self,
+            Self::Binary | Self::Rust | Self::Ptx | Self::Cubin | Self::Sass
+        ) {
             o.limit_set = false;
         }
         let gpu_binding = matches!(self, Self::Header | Self::Rust) && opera::target(o) == "cuda";
@@ -191,7 +194,12 @@ pub(super) fn execute(mut o: Options) -> Result<String> {
             o.explicit_entry = true;
         }
     }
-    if !o.limit_set && matches!(o.command.as_str(), "build" | "reduce" | "run" | "rust") {
+    if !o.limit_set
+        && matches!(
+            o.command.as_str(),
+            "build" | "reduce" | "run" | "rust" | "ptx" | "cubin" | "sass"
+        )
+    {
         if let Some(n) = plan.steps {
             o.limits.steps = n;
             o.limit_set = true;

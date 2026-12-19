@@ -1,5 +1,5 @@
 //! One launch wrapper per worker. Each active lane owns two words for
-//! each F64 field and one word for each other scalar. Failures accumulate in a single atomic status.
+//! each wide field and one for each other scalar. Failures share one atomic status.
 //! Reassemble tuples only after all lanes have reported success.
 
 use super::{array, fields, parameter, plan::Storage, ty, value_type, Module, Result, Ty};
@@ -9,6 +9,15 @@ fn stores(out: &mut String, ty: &Ty, path: &str, index: &mut usize) {
     if let Ty::Tuple(ts) = ty {
         for (k, t) in ts.iter().enumerate() {
             stores(out, t, &format!("{path}.f{k}"), index);
+        }
+    } else if ty == &Ty::U64 {
+        for shift in [0, 32] {
+            let _ = writeln!(
+                out,
+                "    words[{}ull * n + i] = static_cast<StWord>({path} >> {shift});",
+                *index
+            );
+            *index += 1;
         }
     } else if ty == &Ty::F64 {
         for part in ["lo", "hi"] {
@@ -37,6 +46,13 @@ fn load(ty: &Ty, index: &mut usize) -> Result<String> {
             .map(|t| load(t, index))
             .collect::<Result<Vec<_>>>()?;
         Ok(format!("{}{{{}}}", value_type(ty)?, args.join(", ")))
+    } else if ty == &Ty::U64 {
+        let lo = *index;
+        *index += 2;
+        Ok(format!(
+            "(uint64_t(data[{lo}ull * n + i]) | (uint64_t(data[{}ull * n + i]) << 32))",
+            lo + 1
+        ))
     } else if ty == &Ty::F64 {
         let lo = *index;
         *index += 2;

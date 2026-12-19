@@ -12,6 +12,7 @@ mod memory;
 #[cfg(test)]
 mod tests;
 mod updates;
+mod wide;
 
 type Words = Vec<String>;
 
@@ -124,8 +125,8 @@ impl Module {
     fn ptx_lowered(&self, entry: &str) -> Result<String> {
         let id = self.entry(entry)?;
         let f = &self.functions[id];
-        if !f.params.is_empty() || f.ret != Ty::U32 {
-            return Err("GPU entry must take no arguments and return U32".into());
+        if !f.params.is_empty() || !matches!(f.ret, Ty::U32 | Ty::U64) {
+            return Err("GPU entry must take no arguments and return U32 or U64".into());
         }
         let plan = plan::build(self, id)?;
         let mut text = String::from(".version 7.0\n.target sm_70\n.address_size 64\n");
@@ -151,6 +152,9 @@ impl Module {
             }
         }
         text.push_str(include_str!("ptx/reduce.ptx"));
+        if self.has_u64 {
+            text.push_str(include_str!("ptx/reduce64.ptx"));
+        }
         bounded(&text)?;
         if cursor != 0 && optimized.len() + (text.len() - cursor) <= super::SOURCE_LIMIT {
             optimized.push_str(&text[cursor..]);

@@ -1,0 +1,75 @@
+// Low and high planes use the same lane. Rejoin before every addition.
+// All 128 threads reach the barrier, including the padded tail.
+.visible .entry st_reduce64(.param .u64 data, .param .u32 count, .param .u64 result)
+.reqntid 128, 1, 1
+{
+    .shared .align 16 .b64 partials[4];
+    .reg .u32 %thread_id, %block, %n, %i, %lo, %hi, %group, %addr, %base;
+    .reg .b64 %input, %output, %value, %other;
+    .reg .pred %ok;
+    ld.param.u64 %input, [data];
+    ld.param.u32 %n, [count];
+    ld.param.u64 %output, [result];
+    mov.u32 %thread_id, %tid.x;
+    mov.u32 %block, %ctaid.x;
+    mad.lo.u32 %i, %block, 128, %thread_id;
+    setp.lt.u32 %ok, %i, %n;
+    mov.u32 %lo, 0;
+    mov.u32 %hi, 0;
+    mad.wide.u32 %input, %i, 4, %input;
+    @%ok ld.global.u32 %lo, [%input];
+    mad.wide.u32 %input, %n, 4, %input;
+    @%ok ld.global.u32 %hi, [%input];
+    mov.b64 %value, {%lo, %hi};
+    mov.b64 {%lo, %hi}, %value;
+    shfl.sync.down.b32 %lo, %lo, 16, 31, 0xffffffff;
+    shfl.sync.down.b32 %hi, %hi, 16, 31, 0xffffffff;
+    mov.b64 %other, {%lo, %hi};
+    add.u64 %value, %value, %other;
+    mov.b64 {%lo, %hi}, %value;
+    shfl.sync.down.b32 %lo, %lo, 8, 31, 0xffffffff;
+    shfl.sync.down.b32 %hi, %hi, 8, 31, 0xffffffff;
+    mov.b64 %other, {%lo, %hi};
+    add.u64 %value, %value, %other;
+    mov.b64 {%lo, %hi}, %value;
+    shfl.sync.down.b32 %lo, %lo, 4, 31, 0xffffffff;
+    shfl.sync.down.b32 %hi, %hi, 4, 31, 0xffffffff;
+    mov.b64 %other, {%lo, %hi};
+    add.u64 %value, %value, %other;
+    mov.b64 {%lo, %hi}, %value;
+    shfl.sync.down.b32 %lo, %lo, 2, 31, 0xffffffff;
+    shfl.sync.down.b32 %hi, %hi, 2, 31, 0xffffffff;
+    mov.b64 %other, {%lo, %hi};
+    add.u64 %value, %value, %other;
+    mov.b64 {%lo, %hi}, %value;
+    shfl.sync.down.b32 %lo, %lo, 1, 31, 0xffffffff;
+    shfl.sync.down.b32 %hi, %hi, 1, 31, 0xffffffff;
+    mov.b64 %other, {%lo, %hi};
+    add.u64 %value, %value, %other;
+    mov.u32 %base, partials;
+    shr.u32 %group, %thread_id, 5;
+    mad.lo.u32 %addr, %group, 8, %base;
+    and.b32 %i, %thread_id, 31;
+    setp.eq.u32 %ok, %i, 0;
+    @%ok st.shared.u64 [%addr], %value;
+    bar.sync 0;
+    setp.ge.u32 %ok, %thread_id, 32;
+    @%ok ret;
+    mov.u64 %value, 0;
+    mad.lo.u32 %addr, %thread_id, 8, %base;
+    setp.lt.u32 %ok, %thread_id, 4;
+    @%ok ld.shared.u64 %value, [%addr];
+    mov.b64 {%lo, %hi}, %value;
+    shfl.sync.down.b32 %lo, %lo, 2, 31, 0xffffffff;
+    shfl.sync.down.b32 %hi, %hi, 2, 31, 0xffffffff;
+    mov.b64 %other, {%lo, %hi};
+    add.u64 %value, %value, %other;
+    mov.b64 {%lo, %hi}, %value;
+    shfl.sync.down.b32 %lo, %lo, 1, 31, 0xffffffff;
+    shfl.sync.down.b32 %hi, %hi, 1, 31, 0xffffffff;
+    mov.b64 %other, {%lo, %hi};
+    add.u64 %value, %value, %other;
+    setp.eq.u32 %ok, %thread_id, 0;
+    @%ok red.global.add.u64 [%output], %value;
+    ret;
+}

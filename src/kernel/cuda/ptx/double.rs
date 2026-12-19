@@ -3,19 +3,19 @@
 use super::{Emitter, Expr, Result, Ty, Value, Words};
 
 impl Emitter<'_> {
-    fn double(&mut self, e: &Expr) -> Result<String> {
+    pub(super) fn pair_value(&mut self, e: &Expr) -> Result<String> {
         let words = self.expr(e)?.data()?;
         self.join_double(&words)
     }
 
     fn join_double(&mut self, words: &[String]) -> Result<String> {
         let [lo, hi] = words else {
-            return Err("invalid F64 register pair".into());
+            return Err("invalid 64-bit register pair".into());
         };
         self.wide("mov.b64", format_args!("{{{lo}, {hi}}}"))
     }
 
-    fn split_double(&mut self, x: &str) -> Result<Words> {
+    pub(super) fn split_double(&mut self, x: &str) -> Result<Words> {
         let lo = self.registers.word();
         let hi = self.registers.word();
         self.line(format_args!("mov.b64 {{{lo}, {hi}}}, {x};"))?;
@@ -29,7 +29,7 @@ impl Emitter<'_> {
                     self.capture_value(t, values)?;
                 }
             }
-            Ty::F64 => {
+            Ty::F64 | Ty::U64 => {
                 let x = self.parameter(true)?;
                 values.extend(self.split_double(&x)?);
             }
@@ -39,7 +39,7 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    fn canonical_double(&mut self, x: &str) -> Result<String> {
+    pub(super) fn canonical_double(&mut self, x: &str) -> Result<String> {
         let nan = self.pred("nan.f64", format_args!("{x}, {x}"))?;
         self.wide("selp.b64", format_args!("0x7ff8000000000000, {x}, {nan}"))
     }
@@ -69,8 +69,8 @@ impl Emitter<'_> {
     }
 
     pub(super) fn binary_double(&mut self, op: &str, a: &Expr, b: &Expr) -> Result<Value> {
-        let x = self.double(a)?;
-        let y = self.double(b)?;
+        let x = self.pair_value(a)?;
+        let y = self.pair_value(b)?;
         let instr = match op {
             "+" => "add.rn.f64",
             "-" => "sub.rn.f64",
@@ -114,7 +114,7 @@ impl Emitter<'_> {
             let d = self.wide(instr, x)?;
             return Ok(Value::Data(self.split_double(&d)?));
         }
-        let x = self.double(a)?;
+        let x = self.pair_value(a)?;
         let d = match name {
             "abs" => self.wide("abs.f64", x)?,
             "neg" => self.wide("neg.f64", x)?,
@@ -137,7 +137,7 @@ impl Emitter<'_> {
                 ]));
             }
             "min" | "max" => {
-                let y = self.double(&args[1])?;
+                let y = self.pair_value(&args[1])?;
                 let cmp = if name == "min" { "le.f64" } else { "ge.f64" };
                 let prefer = self.pred(cmp, format_args!("{x}, {y}"))?;
                 let rhs_nan = self.pred("nan.f64", format_args!("{y}, {y}"))?;

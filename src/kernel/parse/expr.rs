@@ -1,5 +1,5 @@
 use super::types::{self, array, binary, builtin, copyable, name, numeric, precedence};
-use super::{root, Access, Expr, Node, Parser, Result, Token, Ty, MAX_ARITY, MAX_DEPTH};
+use super::{literals, root, Access, Expr, Node, Parser, Result, Token, Ty, MAX_ARITY, MAX_DEPTH};
 
 // The parser depth alone does not bound the resulting tree for chains of
 // left-associative binary operations and repeated index or field accesses.
@@ -15,7 +15,7 @@ fn height(expr: &Expr) -> usize {
 }
 
 impl<'a> Parser<'a, '_> {
-    fn make(&mut self, pos: usize, ty: Ty, kind: Node) -> Result<Expr> {
+    pub(super) fn make(&mut self, pos: usize, ty: Ty, kind: Node) -> Result<Expr> {
         let value = Expr { kind, ty };
         self.budget
             .charge(&value.ty)
@@ -85,7 +85,14 @@ impl<'a> Parser<'a, '_> {
                 break;
             }
             self.input.next();
-            let rhs = self.expr(prec + 1, depth + 1)?;
+            let mut rhs = self.expr(prec + 1, depth + 1)?;
+            if matches!(op.text, "<<" | ">>") {
+                if rhs.ty == Ty::U64 {
+                    literals::at_type(&mut lhs, &Ty::U64);
+                }
+            } else {
+                literals::pair(&mut lhs, &mut rhs);
+            }
             let ty = binary(op.text, &lhs.ty, &rhs.ty).ok_or_else(|| {
                 self.input.source.error(
                     op.pos,
@@ -118,7 +125,9 @@ impl<'a> Parser<'a, '_> {
                 let child = self.expr(11, depth + 1)?;
                 if !matches!(
                     (text, &child.ty),
-                    ("!", Ty::Bool) | ("~", Ty::U32) | ("-", Ty::F32 | Ty::F64 | Ty::U32)
+                    ("!", Ty::Bool)
+                        | ("~", Ty::U32 | Ty::U64)
+                        | ("-", Ty::F32 | Ty::F64 | Ty::U32 | Ty::U64)
                 ) {
                     return Err(source.error(token.pos, "invalid unary operand"));
                 }
@@ -129,8 +138,8 @@ impl<'a> Parser<'a, '_> {
                 )
             }
             "true" | "false" => self.make(token.pos, Ty::Bool, Node::Bool(text == "true")),
-            _ if text.starts_with(|c: char| c.is_ascii_digit()) => self.literal(token),
-            _ if token.is_name() && self.input.take("(") => match text {
+            _ if text.starts_with(|c: char| c.is_ascii_digit()) => self.literal(token, false),
+            _ if (token.is_name() || builtin(text)) && self.input.take("(") => match text {
                 "par_map" | "par_sum" => self.parallel(token, depth + 1),
                 _ if builtin(text) => self.builtin(token, depth + 1),
                 _ => {
@@ -160,55 +169,6 @@ impl<'a> Parser<'a, '_> {
                 self.make(token.pos, binding.ty.clone(), Node::Var(text.into()))
             }
             _ => Err(source.error(token.pos, "expected a kernel expression")),
-        }
-    }
-
-    fn literal(&mut self, token: Token<'a>) -> Result<Expr> {
-        let source = self.input.source;
-        let text = token.text;
-        if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
-            let word = u32::from_str_radix(hex, 16)
-                .map_err(|_| source.error(token.pos, "invalid U32 hexadecimal literal"))?;
-            return self.make(token.pos, Ty::U32, Node::Word(word));
-        }
-        if !text.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(source.error(token.pos, "expected a decimal or hexadecimal literal"));
-        }
-        let dot = self.input.peek();
-        if dot.text == "." && dot.pos == token.pos + text.len() {
-            self.input.next();
-            let frac = self.input.next();
-            let digits = frac.text.strip_suffix("f64").unwrap_or(frac.text);
-            if frac.pos != dot.pos + 1
-                || digits.is_empty()
-                || !digits.bytes().all(|b| b.is_ascii_digit())
-            {
-                return Err(
-                    source.error(token.pos, "F32 literal requires contiguous decimal digits")
-                );
-            }
-            let raw = &source.text[token.pos..frac.pos + digits.len()];
-            if digits.len() != frac.text.len() {
-                let value = raw
-                    .parse::<f64>()
-                    .map_err(|_| source.error(token.pos, "invalid F64 literal"))?;
-                if !value.is_finite() {
-                    return Err(source.error(token.pos, "F64 literal overflow"));
-                }
-                return self.make(token.pos, Ty::F64, Node::Double(value));
-            }
-            let value = raw
-                .parse::<f32>()
-                .map_err(|_| source.error(token.pos, "invalid F32 literal"))?;
-            if !value.is_finite() {
-                return Err(source.error(token.pos, "F32 literal overflow"));
-            }
-            self.make(token.pos, Ty::F32, Node::Float(value))
-        } else {
-            let value = text
-                .parse::<u32>()
-                .map_err(|_| source.error(token.pos, "U32 literal overflow"))?;
-            self.make(token.pos, Ty::U32, Node::Word(value))
         }
     }
 
@@ -252,7 +212,8 @@ impl<'a> Parser<'a, '_> {
                     return self.input.fail("too many kernel arguments");
                 };
                 let pos = self.input.peek().pos;
-                let value = self.expr(1, depth)?;
+                let mut value = self.expr(1, depth)?;
+                literals::at_type(&mut value, expected);
                 if let Some(element) = array(expected) {
                     let write = matches!(expected, Ty::Mut(_));
                     if array(&value.ty) != Some(element) {
@@ -325,11 +286,11 @@ impl<'a> Parser<'a, '_> {
                 .error(method.pos, "parallel workers cannot capture mutable slices"));
         }
         let sum = token.text == "par_sum";
-        if sum && worker.ret != Ty::U32 {
+        if sum && !matches!(worker.ret, Ty::U32 | Ty::U64) {
             return Err(self
                 .input
                 .source
-                .error(method.pos, "par_sum worker must return U32"));
+                .error(method.pos, "par_sum worker must return U32 or U64"));
         }
         if worker.ret == Ty::Unit {
             return Err(self
@@ -339,7 +300,7 @@ impl<'a> Parser<'a, '_> {
         }
         let args = self.arguments(id, true, depth)?;
         let ty = if sum {
-            Ty::U32
+            worker.ret.clone()
         } else {
             Ty::Array(Box::new(worker.ret.clone()))
         };
@@ -356,6 +317,11 @@ impl<'a> Parser<'a, '_> {
     }
 
     fn builtin(&mut self, token: Token<'_>, depth: usize) -> Result<Expr> {
+        if token.text == "F64" {
+            if let Some(value) = self.double_literal()? {
+                return Ok(value);
+            }
+        }
         let mut args = Vec::new();
         if !self.input.take(")") {
             loop {
@@ -369,7 +335,21 @@ impl<'a> Parser<'a, '_> {
                 self.input.require(",")?;
             }
         }
+        match (token.text, args.as_mut_slice()) {
+            ("min" | "max", [x, y]) | ("select", [_, x, y]) => literals::pair(x, y),
+            ("U64" | "as_double", [v]) => {
+                literals::at_type(v, &Ty::U64);
+                self.budget.has_u64 |= v.ty == Ty::U64;
+            }
+            _ => {}
+        }
         let ty = match (token.text, args.as_slice()) {
+            ("U32", [v]) if numeric(&v.ty) => Ty::U32,
+            ("U64", [v]) if numeric(&v.ty) => Ty::U64,
+            ("F32", [v]) if numeric(&v.ty) => Ty::F32,
+            ("F64", [v]) if numeric(&v.ty) => Ty::F64,
+            ("bits64", [v]) if v.ty == Ty::F64 => Ty::U64,
+            ("as_double", [v]) if v.ty == Ty::U64 => Ty::F64,
             ("buffer", [n, v]) if n.ty == Ty::U32 && copyable(&v.ty) => {
                 Ty::Array(Box::new(v.ty.clone()))
             }

@@ -151,7 +151,7 @@ impl Emitter<'_> {
     }
 
     fn local_ptr(&mut self, element: &Ty, n: usize, words: usize) -> Result<String> {
-        if words > PRIVATE_WORDS {
+        if super::super::storage_words(element)?.saturating_mul(n) > PRIVATE_WORDS {
             let storage = &self.plan.storage[self.id];
             let Some((t, len)) = storage.external.get(self.pool) else {
                 return Err("missing GPU external buffer".into());

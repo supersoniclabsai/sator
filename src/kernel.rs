@@ -15,6 +15,7 @@ pub use parse::parse;
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Ty {
     U32,
+    U64,
     F32,
     F64,
     Bool,
@@ -33,6 +34,7 @@ struct Expr {
 #[derive(Clone, Debug)]
 enum Node {
     Word(u32),
+    WideWord(u64),
     Float(f32),
     Double(f64),
     Bool(bool),
@@ -76,6 +78,7 @@ struct Function {
 
 #[derive(Clone, Debug, Default)]
 pub struct Module {
+    has_u64: bool,
     functions: Vec<Function>,
     laws: Vec<induction::Law>,
     names: HashMap<String, usize>,

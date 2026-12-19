@@ -38,6 +38,45 @@ fn emit(src: &str) -> String {
 }
 
 #[test]
+fn short_steps_require_a_private_float_update() {
+    let grouped = |init: &str, step: &str, result: &str| {
+        emit(&format!(
+            "kernel def item(id:U32,n:U32):U32
+  acc = 0
+  for i in 0...9
+    x = {init}
+    for j in 0...n
+      {step}
+    end
+    acc = acc + {result}
+  end
+  return acc
+end
+kernel def main():U32
+  return par_sum(16,item,41)
+end"
+        ))
+        .contains("let st_groups")
+    };
+    assert!(grouped(
+        "float(i)",
+        "a = x\n      x = ((a + 0.5) * x) - 1.0",
+        "bits(x)"
+    ));
+    assert!(!grouped("float(i)", "x = ((x + 0.5) * x) - 1.0", "bits(x)"));
+    assert!(!grouped(
+        "i",
+        "a = float(i)\n      x = (x + j) * x + 1",
+        "x"
+    ));
+    assert!(!grouped(
+        "float(i)",
+        "x = ((x + float(acc)) * x) - 1.0",
+        "bits(x)"
+    ));
+}
+
+#[test]
 fn packing_declines_nonlocal_mutation_and_exceptions() {
     let source = format!("{LOOP}{CALL}");
     let packs = |s: &str| emit(s).contains("let st_groups");

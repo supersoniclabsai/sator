@@ -42,7 +42,8 @@ SATOR tools
   sator reduce file.sasm ... [--entry name] [--steps N] [--nodes N] [--stats] [-- values...]
   sator run recursive.sator ... [--steps N] [--nodes N] [--stats] [-- values...]
   sator build recursive.sator|recursive.sasm|kernel.sator [--entry name] -o program
-  sator build kernel.sator --target cuda [--entry name] -o program
+  sator build kernel.sator|recursive.sator|recursive.sasm --target cuda [--entry name] -o program
+  sator ptx|cubin|sass recursive.sator [--entry name] [--steps N] [--nodes N] -o file
   sator build|obj|lib|header|rust scalar.sator --target cuda [--entry name] -o file
   sator cuda kernel.sator [--entry name] [-o program.cu]
   sator build file.sator ... [--target linux-x64|windows-x64|wasm] [--entry name] [--verified] -o program
@@ -303,7 +304,12 @@ fn tensor_command(o: &Options, sources: &[(&str, &str)], session: &mut Session) 
     Ok(text)
 }
 
-fn net_command(o: &Options, sources: &[(&str, &str)], is_asm: bool) -> Result<String> {
+fn net_command(
+    o: &Options,
+    sources: &[(&str, &str)],
+    is_asm: bool,
+    session: &mut Session,
+) -> Result<String> {
     if o.verified || !o.contracts.is_empty() {
         return Err("dynamic nets do not support scalar proof contracts".into());
     }
@@ -318,8 +324,11 @@ fn net_command(o: &Options, sources: &[(&str, &str)], is_asm: bool) -> Result<St
     } else {
         hir::net::parse(sources)?
     };
+    // Explicit budgets and diagnostics use the observable FIFO schedule.
+    let auto = !o.no_opt && !o.limit_set && !o.stats;
     match o.command.as_str() {
         "check" => Ok(format!("checked {} net definitions", m.len())),
+        "run" if auto => Ok(m.run_auto(&o.entry, &o.words()?, o.limits)?.to_string()),
         "run" | "reduce" => {
             let (value, stats) = m.run(&o.entry, &o.words()?, o.limits)?;
             if o.stats {
@@ -327,8 +336,26 @@ fn net_command(o: &Options, sources: &[(&str, &str)], is_asm: bool) -> Result<St
             }
             Ok(value.to_string())
         }
-        "build" | "rust" => opera::standalone(o, &m.rust(&o.entry, o.limits)?, false),
-        _ => Err("net modules support check, run, asm, net, reduce, rust and build".into()),
+        "ptx" | "cubin" | "sass" => session.gpu_output(o, m.ptx(&o.entry, o.limits)?),
+        "build" if o.target.as_deref() == Some("cuda") => {
+            if o.no_opt {
+                return Err("CUDA does not support --no-opt".into());
+            }
+            let image = session.assemble(o, m.ptx(&o.entry, o.limits)?)?;
+            opera::standalone(o, &m.gpu_host(&o.entry, o.limits, image)?, true)
+        }
+        "build" | "rust" => {
+            let code = if auto {
+                m.rust_auto(&o.entry, o.limits)?
+            } else {
+                m.rust(&o.entry, o.limits)?
+            };
+            opera::standalone(o, &code, false)
+        }
+        _ => Err(
+            "net modules support check, run, asm, net, reduce, rust, ptx, cubin, sass and build"
+                .into(),
+        ),
     }
 }
 
@@ -564,12 +591,16 @@ fn compile(o: Options, files: &[(String, String)], session: &mut Session) -> Res
     let dynamic_source = (!is_asm && first == Some("net"))
         || (is_asm && first_line.split_whitespace().eq(["sator", "net", "1"]));
     if o.limit_set
-        && !(dynamic_source && matches!(o.command.as_str(), "run" | "reduce" | "build" | "rust"))
+        && !(dynamic_source
+            && matches!(
+                o.command.as_str(),
+                "run" | "reduce" | "build" | "rust" | "ptx" | "cubin" | "sass"
+            ))
     {
         return Err("--steps and --nodes apply only to dynamic net execution".into());
     }
     if dynamic_source {
-        return net_command(&o, &sources, is_asm);
+        return net_command(&o, &sources, is_asm, session);
     }
     if o.command == "reduce" {
         return Err("reduce expects a dynamic net".into());
