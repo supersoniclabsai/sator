@@ -7,7 +7,7 @@ open Sator.FloatSource
 
 open Lean in
 run_cmd do
-  for decl in [`Sator.FloatSource.accepted_sound, `Sator.FloatSource.Web.direct_sound,
+  for decl in [`Sator.FloatSource.Machine.Primitive.sound, `Sator.FloatSource.accepted_sound, `Sator.FloatSource.Web.direct_sound,
                `Sator.FloatSource.Web.accepted_wasm_sound, `Sator.FloatSource.Machine.run_sound,
                `Sator.FloatSource.Machine.bundle_direct, `Sator.FloatSource.Gpu.sound,
                `Sator.FloatSource.Circuit.sound, `Sator.FloatSource.Native.sound] do
@@ -60,8 +60,17 @@ def main (args : List String) : IO Unit := do
     | "elf" :: file :: rest => (some file,rest)
     | _ => (none,paths)
   unless elf.isSome == (dir == "--direct-elf") do throw (IO.userError "unexpected ELF request")
-  let (paths,rest) := paths.span (fun path => path != "observe" && path != "predict")
+  let (paths,rest) := paths.span (fun path => path != "observe" && path != "predict" && path != "all-inputs")
   unless 0 < n && n ≤ paths.length && paths.length ≤ 64 do throw (IO.userError "invalid file count")
+  if rest == ["all-inputs"] then
+    unless dir == "--direct-wasm" && n == paths.length do
+      throw (IO.userError "all-input review requires direct Wasm and no contracts")
+    let some path := wasm | throw (IO.userError "missing Wasm file")
+    let sources ← paths.mapM source
+    let bytes ← readBytes path 1048576
+    unless Machine.Primitive.check sources name (bytes.data.toList.map UInt8.toNat) do
+      throw (IO.userError "expected a matching F64 Wasm entry returning x + y, x - y, x * y or x / y")
+    return ← IO.println "TENET_ACCEPT binary64-all-inputs 0"
   let (answer,inputs) ← match rest with
     | "observe"::value::xs => pure (some value,xs)
     | "predict"::xs => pure (none,xs)

@@ -129,6 +129,22 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
             "expected tenet verify file.sator [--contract spec.sator] --evidence DIR".into(),
         );
     }
+    if o.all_inputs
+        && (!o.binary64
+            || o.wasm_file.is_none()
+            || o.standalone.is_some()
+            || o.evidence.is_some()
+            || !o.contracts.is_empty()
+            || o.observed.is_some()
+            || !o.args.is_empty()
+            || o.kernel_wasm
+            || o.tensor_wasm)
+    {
+        return Err(
+            "--all-inputs requires --binary64 and direct Wasm without contracts or observations"
+                .into(),
+        );
+    }
     if o.unified_wasm.is_some()
         && (o.inputs.len() != 1
             || o.contracts.len() >= 64
@@ -191,7 +207,7 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
         }
         return Err("--kernel requires only sources, entry and --wasm".into());
     }
-    if o.binary64 && o.observed.is_none() {
+    if o.binary64 && o.observed.is_none() && !o.all_inputs {
         return Err(
             "binary64 verification requires --result VALUE and the original arguments".into(),
         );
@@ -262,6 +278,12 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
             o.entry,
             if n == 1 { "law" } else { "laws" },
             target.description()
+        ));
+    }
+    if o.all_inputs {
+        return Ok(format!(
+            "verified binary64 {} for all pairs of F64 input bits (direct Wasm){traced}",
+            o.entry
         ));
     }
     if o.evidence.is_none() && o.binary64 {
@@ -569,7 +591,10 @@ impl Reviewer {
             args.extend(["replay", frames.0.as_str(), frames.1.as_str()]);
         }
         args.extend(files.iter().map(String::as_str));
-        let kind = if o.compiler_wasm.is_some() {
+        let kind = if o.all_inputs {
+            args.push("all-inputs");
+            "binary64-all-inputs"
+        } else if o.compiler_wasm.is_some() {
             if o.kernel_replay.is_some() {
                 "kernel-replay-compiled"
             } else {
@@ -615,7 +640,10 @@ impl Reviewer {
             .strip_prefix(&format!("TENET_ACCEPT {kind} "))
             .and_then(|s| s.parse::<usize>().ok())
             .ok_or("missing independent verdict")?;
-        if result != format!("TENET_ACCEPT {kind} {n}") || (files.len() > inputs && n == 0) {
+        if result != format!("TENET_ACCEPT {kind} {n}")
+            || (files.len() > inputs && n == 0)
+            || (o.all_inputs && n != 0)
+        {
             return Err("invalid independent verdict".into());
         }
         Ok(n)
