@@ -277,6 +277,19 @@ sator run examples/soma.sator --verified
 For a separate specification, pass `--contract spec.sator` to the producer,
 verifier and runner. See [accepted syntax, guarantees and trust assumptions](research/independent-verification.md).
 
+To review the compiler itself alongside a translation, supply its
+[unified Wasm module](opera/README.md#one-compiler-module-for-three-wasm-targets)
+with `--unified-wasm`. The [scalar](opera/README.md#unified-scalar-targets)
+and [binary64](opera/README.md#unified-binary64-targets) examples check
+a Linux ELF, PTX or Verilog file alongside the application Wasm.
+Binary64 laws cover the supplied invocation.
+[Universal arithmetic review](research/independent-verification.md#universal-binary64-arithmetic-translations)
+checks direct F64 addition, subtraction, multiplication, division,
+minimum and maximum for every input pair. It checks Wasm and optionally
+one matching Linux x86-64 ELF, PTX or Verilog file against the corresponding
+execution model. The [portable compiler](opera/README.md#portable-compiler-with-device-writers)
+includes all six device writers in its Wasm module.
+
 ### What Lean checks
 
 | Command | Purpose |
@@ -319,6 +332,10 @@ sator run examples/transfer.sator -- 2 10,0,20,1 0 1 3
 ```
 
 The two rows start at `(10, 0)` and `(20, 1)`. The program prints **`7,0,23,1`**. Before running or building a checked procedure, TENET asks Lean to prove the postconditions and show that every other field keeps its original value. Arithmetic on the `x` fields wraps at 64 bits. [shift.sator](examples/shift.sator) also reads a `Vec(U64, n)` and updates nested fields across all rows.
+
+Each worker owns a disjoint range of rows. The compiler [combines adjacent loops](research/indexed-schedule.md) that only read and update the current row. All workers finish before a statement that can observe another row. Use `--no-opt` to keep the loops separate. Set `ROTAS_THREADS` from 1 through 256 to limit the team and `ROTAS_CHECKED_STATS=1` to report its actual size on stderr. See [measurements and inputs](benchmarks/checked/README.md).
+
+For large vectors, use [binary input and output](research/indexed-bytes.md). Pass `--raw` to the executable or use `sator run examples/transfer.sator -- --raw`. Write the row count, regions, indices and scalar arguments to stdin in declaration order as little-endian words. Output contains only the writable regions, in the same row and field order.
 
 For an additional check of access bounds and write permissions, install `antt` and `antt-core` on Linux, set `SATOR_ANTT_LIB` to the AnTT library directory and run `tenet antt examples/shift.sator -o shift.antt`. These checks cover the [indexed memory model](research/indexed-memory.md). The source translation and native code generator remain trusted.
 
@@ -393,6 +410,33 @@ end
 ```
 
 Run `sator run examples/vector.sator` to fill a vector and read it from a parallel reduction. Changing the index to `i + 1` is rejected. The current checker requires a direct bound, so it can also reject safe arithmetic that would need a stronger proof. The generated code keeps the ordinary runtime checks.
+
+### Binary kernel output
+
+A native CPU kernel with scalar inputs can return `Array(U32)`, `Array(U64)` or a length-indexed `Vec` of either word type. Save this as `words.sator`.
+
+```ruby
+kernel def sample(i : U32) : U32
+  return i + 1
+end
+
+kernel def main(n : U32) : Vec(U32, n)
+  return par_map(n, sample)
+end
+```
+
+```sh
+sator run words.sator -- --raw 3 > direct.bin
+sator build words.sator -o words
+./words --raw 3 > built.bin
+cmp direct.bin built.bin
+```
+
+Pass `--raw` before the scalar arguments. Both commands write the words 1, 2 and 3 as twelve little-endian bytes. The [output stream](research/kernel-output.md) contains no length prefix or trailing newline. An empty vector produces zero bytes. Check the exit status before using the file because a failed write can leave a partial result.
+
+[Meridian](examples/meridian/README.md) traces a scene of rotating brass rings over a tidal sea. Each pixel is a packed RGBA word returned by a CPU kernel.
+
+[![Frame 63 of Meridian, with illuminated rings reflected in the sea](examples/meridian/meridian.webp)](examples/meridian/README.md)
 
 ### 64-bit words
 
@@ -519,6 +563,8 @@ end
 Run `sator serve api.sator` and request `http://127.0.0.1:8080/sum?x=40&y=2`. The response is `{"result":42}`. GET reads the query string. POST accepts form-encoded fields up to a 64 KiB body. Use `sator build api.sator -o sum-server` for a standalone [HTTP service](research/service-build.md) built with `rustc`. See [request limits](research/backend.md) before deployment.
 
 Both `serve` and the built executable wait in a blocking `accept`. Set `--workers` on `serve` or `build` to choose 1 through 64 workers (default 4). The [pending queue](research/service-admission.md) holds `max(32, workers)` connections. When full, the server tries to return HTTP 503. The Rust library's `Service::serve` keeps one pending slot per worker and checks a stop flag even when idle.
+
+The [fleet example](examples/fleet/README.md) checks delivery distance, range and pricing with three HTTP routes and five source laws.
 
 To call SATOR from C or Rust, generate a header, Rust bindings and a shared library. These Linux commands export `st_soma_saturada`.
 

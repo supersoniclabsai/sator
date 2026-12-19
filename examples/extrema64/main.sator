@@ -1,0 +1,7 @@
+kernel def main(x: F64, y: F64): F64
+  return min(x, y)
+end
+
+kernel def greater(x: F64, y: F64): F64
+  return max(x, y)
+end

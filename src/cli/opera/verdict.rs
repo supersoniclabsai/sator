@@ -16,11 +16,145 @@ fn absolute(path: &str) -> Result<String> {
         .map_err(|_| "expected UTF-8 path".into())
 }
 
+/// Run the checked compilation first. The Lean driver copies the exact inputs
+/// and supplied application it matched into the private review directory.
+/// The ordinary direct verifier then reads just those copies.
+fn unified(o: &Options, compiler: &str, wasm: &str, files: &[String]) -> Result<usize> {
+    let reviewer = Reviewer::with_model(
+        tenet::unified_model(),
+        include_str!("../../../verifier/CompileMain.lean"),
+    )?;
+    let root = reviewer.stage.0.join("review");
+    fs::create_dir(&root).map_err(|e| e.to_string())?;
+    macro_rules! stage_sources {
+        ($($name:literal),+ $(,)?) => {
+            $(fs::write(root.join($name), include_bytes!(concat!("../../../opera/", $name)))
+                .map_err(|e| e.to_string())?;)+
+        };
+    }
+    stage_sources!(
+        "compiler.sator",
+        "wasm.sator",
+        "scalar.sator",
+        "float.sator",
+        "driver.sator",
+        "portable.sator",
+        "text.sator",
+        "linux.sator",
+        "ptx.sator",
+        "verilog.sator",
+        "ptx64.sator",
+        "elf64.sator",
+        "rtl64.sator",
+    );
+    let mode = if let Some((target, _)) = o.standalone {
+        use crate::cli::Standalone;
+        if o.binary64 && matches!(target, Standalone::Verilog) {
+            stage_sources!("fpu64.v", "rtl64.v");
+        }
+        match target {
+            _ if !o.binary64 => target.name(),
+            Standalone::Elf => "elf64",
+            Standalone::Verilog => "rtl64",
+            Standalone::Ptx => "ptx64",
+        }
+    } else if o.kernel_wasm {
+        "kernel"
+    } else if o.binary64 {
+        "binary64"
+    } else {
+        "linked"
+    };
+    let seed = absolute(compiler)?;
+    let module = absolute(wasm)?;
+    let mut args = vec![
+        "-M4096",
+        "-DwarningAsError=true",
+        "--run",
+        "Main.lean",
+        "review",
+        mode,
+        &files[0],
+        &o.entry,
+        "--review-unified",
+        &seed,
+        &module,
+    ];
+    let device;
+    if let Some((_, file)) = &o.standalone {
+        device = absolute(file)?;
+        args.extend(["--device", &device]);
+    }
+    args.extend(files[1..].iter().map(String::as_str));
+    let response = reviewer.invoke(&args)?.replace("\r\n", "\n");
+    if response
+        != format!(
+            "OPERA_UNIFIED\nOPERA_REVIEWED {mode} {}\n",
+            o.contracts.len()
+        )
+    {
+        return Err("missing unified compiler verdict".into());
+    }
+    let path = |name: &str| absolute(root.join(name).to_str().ok_or("invalid review path")?);
+    let mut direct = o.clone();
+    direct.unified_wasm = None;
+    direct.wasm_file = Some(path("application.wasm")?);
+    let snapshots = (0..files.len())
+        .map(|i| path(&format!("{i}.sator")))
+        .collect::<Result<Vec<_>>>()?;
+    let application = Reviewer::new(o.binary64, o.kernel_wasm)?;
+    let mut web = None;
+    if direct.standalone.is_some() && !o.binary64 {
+        let target = direct.standalone.take();
+        web = Some(application.verify("--direct-wasm", &direct, 1, &snapshots)?);
+        direct.wasm_file = None;
+        direct.standalone = target;
+    }
+    let dir = if let Some((target, file)) = &mut direct.standalone {
+        *file = path("target.bin")?;
+        format!("--direct-{}", target.name())
+    } else {
+        "--direct-wasm".to_owned()
+    };
+    let laws = application.verify(&dir, &direct, 1, &snapshots)?;
+    if web.is_some_and(|count| count != laws) {
+        return Err("Wasm and target law counts differ".into());
+    }
+    Ok(laws)
+}
+
 pub(in crate::cli) fn run(o: &Options) -> Result<String> {
     if o.no_opt || o.verified || o.limit_set || o.output.is_some() || o.inputs.is_empty() {
         return Err(
             "expected tenet verify file.sator [--contract spec.sator] --evidence DIR".into(),
         );
+    }
+    if o.all_inputs
+        && (!o.binary64
+            || o.wasm_file.is_none()
+            || o.evidence.is_some()
+            || !o.contracts.is_empty()
+            || o.observed.is_some()
+            || !o.args.is_empty()
+            || o.kernel_wasm
+            || o.tensor_wasm)
+    {
+        return Err(
+            "--all-inputs requires --binary64 and direct Wasm with optional ELF, PTX or Verilog, without contracts or observations"
+                .into(),
+        );
+    }
+    if o.unified_wasm.is_some()
+        && (o.inputs.len() != 1
+            || o.contracts.len() >= 64
+            || o.compiler_wasm.is_some()
+            || o.self_host
+            || o.tensor_wasm
+            || o.evidence.is_some()
+            || o.wasm_file.is_none()
+            || (!o.binary64 && !o.args.is_empty()))
+    {
+        return Err("--unified-wasm requires one source and direct application Wasm without another compiler".into());
     }
     if o.compiler_wasm.is_some() && (!o.kernel_wasm || o.self_host) {
         return Err("--compiler-wasm requires --kernel and excludes --self-host".into());
@@ -29,14 +163,14 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
         return Err("--replay INPUT OUTPUT requires --kernel and excludes --self-host".into());
     }
     if let Some((target, _)) = &o.standalone {
-        if o.binary64 && o.observed.is_some() {
+        if o.binary64 && (o.observed.is_some() || o.all_inputs) {
             if o.kernel_wasm || o.tensor_wasm || o.evidence.is_some() {
                 return Err(
                     "binary64 device review expects only sources, contracts, observation and optional Wasm"
                         .into(),
                 );
             }
-        } else if o.wasm_file.is_some()
+        } else if (o.wasm_file.is_some() && o.unified_wasm.is_none())
             || o.binary64
             || o.kernel_wasm
             || o.tensor_wasm
@@ -72,7 +206,7 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
         }
         return Err("--kernel requires only sources, entry and --wasm".into());
     }
-    if o.binary64 && o.observed.is_none() {
+    if o.binary64 && o.observed.is_none() && !o.all_inputs {
         return Err(
             "binary64 verification requires --result VALUE and the original arguments".into(),
         );
@@ -91,7 +225,17 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
         .chain(&o.contracts)
         .map(|p| absolute(p))
         .collect::<Result<Vec<_>>>()?;
-    let n = Reviewer::new(o.binary64, o.kernel_wasm)?.verify(&dir, o, o.inputs.len(), &files)?;
+    let (n, traced) = if let (Some(seed), Some(wasm)) = (&o.unified_wasm, &o.wasm_file) {
+        (
+            unified(o, seed, wasm, &files)?,
+            "\nLean replay matched the unified compiler, stage transfers and application Wasm",
+        )
+    } else {
+        (
+            Reviewer::new(o.binary64, o.kernel_wasm)?.verify(&dir, o, o.inputs.len(), &files)?,
+            "",
+        )
+    };
     if o.kernel_wasm {
         let compiled = if o.compiler_wasm.is_some() {
             "\nLean replay reproduced the compiler and this kernel Wasm"
@@ -106,14 +250,26 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
             ""
         };
         return Ok(format!(
-            "checked kernel {} ({n} functions, exact Wasm translation){compiled}{replay}",
+            "checked kernel {} ({n} functions, exact Wasm translation){compiled}{replay}{traced}",
+            o.entry
+        ));
+    }
+    if o.all_inputs {
+        let scope = match o.standalone {
+            Some((crate::cli::Standalone::Ptx, _)) => "direct Wasm and modeled PTX batch lanes",
+            Some((crate::cli::Standalone::Verilog, _)) => "direct Wasm and modeled Verilog ROM",
+            Some((crate::cli::Standalone::Elf, _)) => "direct Wasm and modeled Linux x86-64 ELF",
+            None => "direct Wasm",
+        };
+        return Ok(format!(
+            "verified binary64 {} for all pairs of F64 input bits ({scope}){traced}",
             o.entry
         ));
     }
     if let Some((target, _)) = &o.standalone {
         if o.binary64 {
             return Ok(format!(
-                "checked binary64 {} for this invocation ({n} {}, direct {}{})",
+                "checked binary64 {} for this invocation ({n} {}, direct {}{}){traced}",
                 o.entry,
                 if n == 1 { "contract" } else { "contracts" },
                 match target {
@@ -129,7 +285,7 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
             ));
         }
         return Ok(format!(
-            "verified scalar {} ({n} {}, {})",
+            "verified scalar {} ({n} {}, {}){traced}",
             o.entry,
             if n == 1 { "law" } else { "laws" },
             target.description()
@@ -137,14 +293,14 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
     }
     if o.evidence.is_none() && o.binary64 {
         return Ok(format!(
-            "checked binary64 {} for this invocation ({n} {}, direct Wasm)",
+            "checked binary64 {} for this invocation ({n} {}, direct Wasm){traced}",
             o.entry,
             if n == 1 { "contract" } else { "contracts" }
         ));
     }
     if o.evidence.is_none() {
         return Ok(format!(
-            "verified scalar {} ({n} {}, direct Wasm)",
+            "verified scalar {} ({n} {}, direct Wasm){traced}",
             o.entry,
             if n == 1 { "law" } else { "laws" }
         ));
@@ -440,7 +596,16 @@ impl Reviewer {
             args.extend(["replay", frames.0.as_str(), frames.1.as_str()]);
         }
         args.extend(files.iter().map(String::as_str));
-        let kind = if o.compiler_wasm.is_some() {
+        let kind = if o.all_inputs {
+            args.push("all-inputs");
+            match dir {
+                "--direct-wasm" => "binary64-all-inputs",
+                "--direct-ptx" => "binary64-all-inputs-ptx",
+                "--direct-elf" => "binary64-all-inputs-elf",
+                "--direct-verilog" => "binary64-all-inputs-verilog",
+                _ => return Err("unsupported universal binary64 target".into()),
+            }
+        } else if o.compiler_wasm.is_some() {
             if o.kernel_replay.is_some() {
                 "kernel-replay-compiled"
             } else {
@@ -486,7 +651,10 @@ impl Reviewer {
             .strip_prefix(&format!("TENET_ACCEPT {kind} "))
             .and_then(|s| s.parse::<usize>().ok())
             .ok_or("missing independent verdict")?;
-        if result != format!("TENET_ACCEPT {kind} {n}") || (files.len() > inputs && n == 0) {
+        if result != format!("TENET_ACCEPT {kind} {n}")
+            || (files.len() > inputs && n == 0)
+            || (o.all_inputs && n != 0)
+        {
             return Err("invalid independent verdict".into());
         }
         Ok(n)

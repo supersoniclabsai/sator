@@ -225,23 +225,21 @@ fn sum(count: u32, cheap: bool, work: impl Fn(u32) -> u32 + Sync) -> u32 {
     })
 }
 
+// The emitter calls these helpers only for f32 and f64. A strict comparison
+// keeps the left operand on a tie or a right NaN unless the left is also NaN.
 fn minimum<T: PartialOrd + Copy>(a: T, b: T) -> T {
-    if a.partial_cmp(&a).is_none() {
+    if a.partial_cmp(&a).is_none() || a > b {
         b
-    } else if b.partial_cmp(&b).is_none() || a <= b {
-        a
     } else {
-        b
+        a
     }
 }
 
 fn maximum<T: PartialOrd + Copy>(a: T, b: T) -> T {
-    if a.partial_cmp(&a).is_none() {
+    if a.partial_cmp(&a).is_none() || a < b {
         b
-    } else if b.partial_cmp(&b).is_none() || a >= b {
-        a
     } else {
-        b
+        a
     }
 }
 
@@ -267,6 +265,7 @@ fn arg(it: &mut impl Iterator<Item = std::ffi::OsString>) -> Result<String, &'st
 fn main() -> std::process::ExitCode {
     use std::io::Write;
     match run() {
+        Ok(answer) if answer.is_empty() => std::process::ExitCode::SUCCESS,
         Ok(answer) if writeln!(std::io::stdout().lock(), "{answer}").is_ok() => {
             std::process::ExitCode::SUCCESS
         }

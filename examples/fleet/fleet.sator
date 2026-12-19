@@ -1,0 +1,83 @@
+get "/v1/route" => route
+get "/v1/ready" => ready
+post "/v1/quote" => quote
+
+# Two points on a bounded 3D grid. Coordinates are in metres.
+def inside(x: U32, y: U32, z: U32): Bool
+  (x <= 10000) & (y <= 10000) & (z <= 10000)
+end
+
+def gap(a: U32, b: U32): U32
+  if a < b
+    b - a
+  else
+    a - b
+  end
+end
+
+def square(x: U32): U32
+  x * x
+end
+
+def route(x: U32, y: U32, z: U32, u: U32, v: U32, w: U32): U32
+  if inside(x, y, z) & inside(u, v, w)
+    square(gap(x, u)) + square(gap(y, v)) + square(gap(z, w))
+  else
+    0
+  end
+end
+
+def effort(dx: U32, dy: U32, dz: U32, load: U32): U32
+  dx + dy + 3 * dz + 2 * load
+end
+
+def ready(x: U32, y: U32, z: U32, u: U32, v: U32, w: U32, load: U32, range: U32): Bool
+  valid = inside(x, y, z) & inside(u, v, w) & (load <= 5000)
+  required = effort(gap(x, u), gap(y, v), gap(z, w), load) + 1500
+  valid & (range >= required)
+end
+
+def stop_fee(stops: U32): U32
+  if stops > 4
+    45 * stops + 125
+  else
+    45 * stops
+  end
+end
+
+def fare(cost: U32, stops: U32, rush: Bool): U32
+  base = 590 + 2 * cost + stop_fee(stops)
+  if rush
+    base + 400
+  else
+    base
+  end
+end
+
+def quote(x: U32, y: U32, z: U32, u: U32, v: U32, w: U32, load: U32, stops: U32, rush: Bool): U32
+  if inside(x, y, z) & inside(u, v, w) & (load <= 5000) & (stops <= 12)
+    fare(effort(gap(x, u), gap(y, v), gap(z, w), load), stops, rush)
+  else
+    0
+  end
+end
+
+law no_motion(x: U32, y: U32, z: U32)
+  route(x, y, z, x, y, z) == 0
+end
+
+law enough_at_reserve(x: U32)
+  ready(0, 0, 0, 0, 0, 0, 0, x) == (x >= 1500)
+end
+
+law urgent_fee(cost: U32, stops: U32)
+  fare(cost, stops, true) == fare(cost, stops, false) + 400
+end
+
+law extra_stop(cost: U32)
+  fare(cost, 5, false) == fare(cost, 4, false) + 170
+end
+
+law reject_overweight(x: U32, rush: Bool)
+  quote(x, 10, 90, 303, 122, 76, 5001, 4, rush) == 0
+end

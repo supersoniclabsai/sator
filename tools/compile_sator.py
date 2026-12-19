@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import tempfile
 
-from verify import hardware, verifier
+from verify import hardware, require_scalar_wasm, verifier
 
 
 def main():
@@ -14,10 +14,11 @@ def main():
     parser.add_argument("--entry", default="main")
     parser.add_argument("--contract", type=Path, action="append", default=[])
     target = parser.add_mutually_exclusive_group()
-    parser.add_argument("--binary64", action="store_true", help="binary64 Wasm, ELF, PTX or Verilog with a checked observation")
+    parser.add_argument("--binary64", action="store_true", help="binary64 Wasm, ELF, PTX or Verilog with --result or --all-inputs")
+    parser.add_argument("--all-inputs", action="store_true", help="require a universal F64 arithmetic translation")
     target.add_argument("--kernel", action="store_true", help="compile an OPERA bootstrap kernel to Wasm")
     seed = parser.add_mutually_exclusive_group()
-    seed.add_argument("--unified-wasm", help="reproduce Wasm output with the single-module OPERA compiler")
+    seed.add_argument("--unified-wasm", help="reproduce application Wasm and any selected target with one OPERA compiler")
     seed.add_argument("--compiler-wasm", help="rebuild the OPERA stages or kernel with a reviewed Wasm seed")
     parser.add_argument("--replay", nargs=2, metavar=("INPUT", "OUTPUT"), help="require a matching kernel invocation")
     target.add_argument("--elf", action="store_true", help="emit a Linux x86-64 executable")
@@ -29,13 +30,14 @@ def main():
     args = parser.parse_args()
     if args.kernel and (args.binary64 or args.contract):
         parser.error("--kernel excludes --binary64 and contracts")
-    if args.unified_wasm is not None and (args.elf or args.verilog or args.ptx):
-        parser.error("--unified-wasm requires Wasm output")
     if args.replay and not args.kernel:
         parser.error("--replay requires --kernel")
     if args.output.exists() or args.output.is_symlink():
         parser.error("output already exists")
-    if args.binary64 != (args.result is not None) or (args.arg and not args.binary64):
+    if args.all_inputs and (not args.binary64 or args.contract
+                            or args.arg or args.result is not None):
+        parser.error("--all-inputs requires --binary64 and Wasm, ELF, PTX or Verilog without contracts or observations")
+    if args.binary64 != (args.result is not None or args.all_inputs) or (args.arg and not args.binary64):
         parser.error("provide --result and any --arg values only with --binary64, which requires --result")
     if len(args.contract) >= 64:
         parser.error("expected at most 63 contracts")
@@ -44,7 +46,7 @@ def main():
     if args.binary64 and mode != "binary64":
         device = mode
         mode = "rtl64" if args.verilog else mode + "64"
-    observation = (args.result, args.arg) if args.binary64 else None
+    observation = (args.result, args.arg) if args.result is not None else None
     with tempfile.TemporaryDirectory(prefix="opera-") as tmp:
         # Both readers see identical bytes even if the original path changes.
         paths = []
@@ -63,7 +65,8 @@ def main():
             data = compile_source(program, args.entry, mode, contracts,
                                   compiler_wasm=None if args.kernel else args.compiler_wasm,
                                   unified_wasm=args.unified_wasm)
-        if device:
+        scalar_pair = args.unified_wasm is not None and mode in ("elf", "verilog", "ptx")
+        if device or scalar_pair:
             data, wasm = data
             if device == "verilog":
                 data += hardware()
@@ -78,11 +81,18 @@ def main():
                 kind = "kernel-replay" if args.replay else "kernel-wasm"
                 if args.compiler_wasm is not None:
                     kind += "-compiled"
+            elif args.all_inputs:
+                files = {device: candidate} if device else {}
+                result = check(None, args.entry, [program], [], wasm=intermediate if device else candidate,
+                               all_inputs=True, **files)
+                kind = "binary64-all-inputs" + ("-" + device if device else "")
             elif device:
                 result = check(None, args.entry, [program], contracts, observation,
                                wasm=intermediate, **{device: candidate})
                 kind = "direct-binary64-" + device
             elif mode in ("elf", "verilog", "ptx"):
+                if scalar_pair:
+                    require_scalar_wasm(check(None, args.entry, [program], contracts, wasm=intermediate))
                 result = check(None, args.entry, [program], contracts, **{mode: candidate})
                 kind = "direct-" + mode
             else:
@@ -102,6 +112,10 @@ def main():
         print("Lean replay reproduced the compiler and all selected OPERA stages")
     if args.unified_wasm is not None:
         print("Lean replay reproduced the unified compiler and the application Wasm")
+        if device:
+            print("Lean replay reproduced the binary64 writer")
+        if scalar_pair:
+            print("Lean replay reproduced the scalar writer from the same MIR")
     print(result.stdout, end="")
     print(f"OPERA wrote {args.output} ({len(data)} bytes)")
 

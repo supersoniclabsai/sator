@@ -86,8 +86,88 @@ jobs:
       - *review-checkout
       - *review-tools
       - *review-build
+      - name: Verify unified applications with the Rust and Python launchers
+        run: python3 tools/check_unified_review.py target/debug/tenet ${{ matrix.family }}
+      - name: Reject internal changes that preserve the entire Wasm application
+        if: matrix.family == 'scalar'
+        run: python3 tools/check_transfers.py target/debug/opera
       - name: Compare every target with Node and reject a defective compiler
         run: python3 tools/check_rebuild.py target/debug/opera ${{ matrix.family }}
+
+  portable:
+    name: Portable OPERA / ${{ matrix.family }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [bootstrap, scalar, binary64]
+    steps:
+      - *review-checkout
+      - *review-tools
+      - *review-build
+      - name: Run without OPERA sources and review the same files in Lean
+        run: python3 tools/check_portable.py target/debug/tenet ${{ matrix.family }}
+      - name: Reject a portable compiler that changes only the device input
+        if: matrix.family == 'bootstrap'
+        run: python3 tools/check_portable_fault.py target/debug/opera
+      - name: Compare the extracted OPERA archive with standalone writers
+        if: matrix.family == 'bootstrap'
+        run: python3 tools/check_package.py target/debug/opera
+      - name: Verify four arithmetic translations for every F64 input pair
+        if: matrix.family == 'binary64'
+        run: python3 tools/check_all_inputs.py target/debug/tenet
+      - name: Check min and max for every F64 pair and reject a changed signed-zero tie
+        if: matrix.family == 'binary64'
+        run: python3 tools/check_extrema.py target/debug/tenet
+      - name: Check F64 PTX batches for all inputs and reject instruction and address mutations
+        if: matrix.family == 'binary64'
+        run: python3 tools/check_ptx_all_inputs.py target/debug/tenet
+
+  universal-targets:
+    name: All F64 inputs / ${{ matrix.target }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [elf, rom]
+    steps:
+      - *review-checkout
+      - *review-tools
+      - *review-build
+      - name: Check all operand pairs and run generated binaries or simulate RTL
+        run: python3 tools/check_${{ matrix.target }}_all_inputs.py target/debug/tenet
+
+  scalar-targets:
+    name: Verify unified scalar targets and reject swapped outputs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - *review-checkout
+      - *review-tools
+      - *review-build
+      - name: Check scalar ELF files
+        run: python3 tools/check_scalar_targets.py target/debug/tenet elf
+      - name: Check scalar PTX files
+        run: python3 tools/check_scalar_targets.py target/debug/tenet ptx
+      - name: Check scalar Verilog files
+        run: python3 tools/check_scalar_targets.py target/debug/tenet verilog
+
+  unified-targets:
+    name: Verify unified F64 targets and reject altered files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - *review-checkout
+      - *review-tools
+      - *review-build
+      - name: Review the ELF writer and executable
+        run: python3 tools/check_unified_targets.py target/debug/tenet elf
+      - name: Review the PTX writer and register program
+        run: python3 tools/check_unified_targets.py target/debug/tenet ptx
+      - name: Review the RTL writer, ROM and hardware sources
+        run: python3 tools/check_unified_targets.py target/debug/tenet verilog
 
   bootstrap:
     name: OPERA bootstrap and replay
@@ -128,6 +208,8 @@ jobs:
       - *review-build
       - name: Verify the exact compiler, reader and writer Wasm images from SATOR sources
         run: python3 tools/check_kernel_host.py target/debug/tenet
+      - name: Check a unified mutable kernel and reject one changed vector element
+        run: python3 tools/check_unified_review.py target/debug/tenet kernel
       - name: Replay kernel compilation and reject an incorrect self-reproducing compiler
         run: python3 tools/check_kernel_invocation.py target/debug/tenet
       - name: Rebuild the SATOR compiler twice in Wasm and review the resulting adder

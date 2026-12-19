@@ -343,6 +343,10 @@ impl Module {
         self.with_driver(entry, driver)
     }
 
+    pub(crate) fn word_output(&self, entry: &str) -> Result<bool> {
+        Ok(word_array(&self.functions[self.entry(entry)?].ret))
+    }
+
     /// ABI used only by the bundled compiler stage. Input is linked MIR
     /// as little-endian words. Only a byte-valued array may leave the stage.
     pub(crate) fn compiler_stage(&self) -> Result<String> {
@@ -410,10 +414,21 @@ impl Module {
     }
 }
 
+fn word_array(ty: &Ty) -> bool {
+    matches!(ty, Ty::Array(t) if matches!(t.as_ref(), Ty::U32 | Ty::U64))
+}
+
 fn driver(out: &mut String, entry: &Function, id: usize) -> Result<()> {
+    let words = word_array(&entry.ret);
+    if words {
+        out.push_str(include_str!("words.rs"));
+    }
     out.push_str(
         "fn run() -> Result<String,&'static str> {\nlet mut input = std::env::args_os().skip(1);\n",
     );
+    if words {
+        out.push_str("if arg(&mut input)? != \"--raw\" {return Err(\"word array result requires --raw\");}\n");
+    }
     for (i, (_, t)) in entry.params.iter().enumerate() {
         let arg=match t{
             Ty::U32 => "arg(&mut input)?.parse::<u32>().map_err(|_| \"invalid U32\")?",
@@ -453,10 +468,14 @@ fn driver(out: &mut String, entry: &Function, id: usize) -> Result<()> {
         .collect::<Vec<_>>()
         .join(",");
     let _ = writeln!(out, "let v = f{id}({args});");
+    if words {
+        out.push_str("write_words(&v, |x| x.to_le_bytes())?;\nOk(String::new())\n}\n");
+        return Ok(());
+    }
     let rhs = match entry.ret {
         Ty::U32 | Ty::U64 | Ty::F32 | Ty::F64 => "v.to_string()",
         Ty::Bool => "(v as u32).to_string()",
-        _ => return Err("kernel entry must return a scalar".into()),
+        _ => return Err("kernel entry must return a scalar, Array(U32) or Array(U64)".into()),
     };
     let _ = writeln!(out, "Ok({rhs})\n}}");
     Ok(())

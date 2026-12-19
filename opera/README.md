@@ -69,6 +69,77 @@ source and contract, then runs all 512 inputs. Reproducibility cannot
 exclude shared bugs. This adder verdict covers the adder artifact.
 Review the compiler itself separately before running it.
 
+## Portable compiler with device writers
+
+Run `python3 tools/package_opera.py -o OPERA.zip` with Python and Lean
+4.36.0 to package the source, replayed compiler, Node host, fixed RTL
+library and examples. The independent verifier stays in a separate
+trusted checkout. Extract the archive and follow its README.
+
+To build just the compiler, use the steps below. It includes the linked scalar and F64
+readers, bootstrap kernel compiler, Wasm writers and all six device
+writers. The following commands require Python and Lean 4.36.0.
+
+```sh
+export SATOR_LEAN="$(elan which lean)"
+python3 tools/assemble_opera.py --portable -o portable.sator
+python3 tools/seed.py portable.sator -o portable.wasm
+```
+
+Take `portable.wasm` and [opera.mjs](../tools/opera.mjs) to a Node host.
+The `--portable` flag calls the writers inside the module. The host needs
+no OPERA source tree for these commands.
+
+```sh
+node tools/opera.mjs portable.wasm examples/linked/main.sator --portable --linked -o linked.wasm
+node tools/opera.mjs portable.wasm examples/linked/main.sator --portable --elf -o linked.elf
+node tools/opera.mjs portable.wasm examples/checked64/tree.sator --portable --binary64 -o tree.wasm
+node tools/opera.mjs portable.wasm examples/checked64/tree.sator --portable --binary64 --ptx -o tree.ptx
+```
+
+The same flags accept `--entry NAME` before `-o`. A generic host can
+instead send the prefixed name directly through the vector ABI.
+
+| Input | Wasm | Linux x86-64 ELF | PTX | Verilog |
+| --- | --- | --- | --- | --- |
+| Linked scalar | `scalar:main` | `elf:main` | `ptx:main` | `rtl:main` |
+| F64 | `binary64:main` | `elf64:main` | `ptx64:main` | `rtl64:main` |
+
+Bootstrap kernels retain unprefixed entries. To reproduce the compiler,
+use `node tools/opera.mjs portable.wasm portable.sator -o next.wasm`.
+The F64 Verilog writer produces the instruction ROM and wrapper. To use
+it without adjacent files, run the first command below. Link the two
+fixed hardware sources in this order before verification or simulation.
+In a checkout, `--portable --binary64 --verilog` links them automatically.
+
+```sh
+node tools/opera.mjs portable.wasm examples/checked64/tree.sator --entry rtl64:main -o wrapper.v
+cat wrapper.v opera/fpu64.v opera/rtl64.v > tree.v
+```
+
+Node runs a trusted compiler without checking contracts. To check the
+compiler, observed inputs and outputs, and application in Lean, pass the
+portable module to the existing `--unified-wasm` option.
+
+```sh
+target/debug/tenet verify examples/linked/main.sator --contract examples/linked/spec.sator \
+  --unified-wasm portable.wasm --wasm linked.wasm --elf linked.elf
+python3 tools/verify.py examples/checked64/tree.sator --binary64 --contract examples/checked64/spec.sator \
+  --unified-wasm portable.wasm --wasm tree.wasm --ptx tree.ptx --result 33153 --arg 257 --arg 1.0000000000000002
+```
+
+For the six [direct F64 operations](../research/independent-verification.md#universal-binary64-arithmetic-translations),
+pass `--all-inputs` without a contract, result or arguments. This checks
+the selected device artifact and the Wasm for every pair of input bits.
+The [joint theorem](../proof/OperaAllInputs.lean) requires separate
+reviews using identical inputs and the same compiler bytes.
+
+The [portable proof](../proof/OperaPortable.lean) checks the device call
+as well as the Wasm call. The [compact profile](#one-compiler-module-for-three-wasm-targets)
+keeps only the three Wasm paths in the module and rebuilds device writers
+from separate sources. Both require a reviewed checkout or embedded
+reviewer. See [what remains trusted](../research/independent-verification.md#unified-device-review).
+
 ## One compiler module for three Wasm targets
 
 The [SATOR driver](driver.sator) joins the bootstrap compiler, linked
@@ -115,14 +186,96 @@ python3 tools/compile_sator.py examples/checked64/tree.sator --binary64 --unifie
   --result 33153 -o checked-tree.wasm
 ```
 
-[OperaUnified](../proof/OperaUnified.lean) relates both executions and
-the separate application verdict. Scalar laws cover modeled inputs.
-Binary64 laws apply to the supplied call. The scalar MIR comparison
-is on the separate pipeline. Only the final module is compared with
-the unified compiler. The trust boundary includes packaging the source,
-the reviewed checkout, the launcher and Lean. A host engine and its
-external execution remain outside the proof. For ELF, PTX and Verilog,
-use [stage rebuilding](#rebuilding-the-compiler-stages).
+To check existing artifacts, supply the original program, the compiler
+module and the application module separately. Use the unprefixed entry
+name. The following commands review the earlier Node outputs.
+
+```sh
+target/debug/tenet verify examples/linked/main.sator --contract examples/linked/spec.sator \
+  --unified-wasm unified.wasm --wasm linked.wasm
+target/debug/tenet verify examples/checked64/tree.sator --binary64 \
+  --contract examples/checked64/spec.sator --unified-wasm unified.wasm \
+  --wasm tree.wasm --result 33153 -- 257 1.0000000000000002
+python3 tools/verify.py examples/scan.sator --kernel --unified-wasm unified.wasm --wasm scan.wasm
+```
+
+Add [`--replay INPUT OUTPUT`](#replay-a-mutable-kernel) to the kernel
+command to check one call. Both launchers support all three modes.
+For binary64, Python takes one `--arg` per argument. Provide one application
+source and up to 63 contract files. Mutable bootstrap kernels exclude
+contracts. The unified option requires direct Wasm for review and excludes
+`--compiler-wasm`, `--self-host`, tensors and evidence directories.
+
+[OperaUnified](../proof/OperaUnified.lean) relates the decoded compilation,
+the separate build and the application verdict. The reviewer reconstructs
+the scalar MIR from the original program and compares every U32 word at
+both the reader return and the writer call. The [transfer proof](../proof/OperaTransfers.lean)
+binds these observations to the execution producing the checked bytes.
+For F64 the reviewer checks the exact input to `lower64` and its Wasm return.
+The compiler supplies no trace. See [scope and trust assumptions](../research/independent-verification.md#unified-wasm-review).
+
+### Unified scalar targets
+
+Supply the compiler, its application Wasm and one scalar target. The
+Wasm and target writers receive the same linked MIR. Lean reconstructs
+that MIR from the source, checks both outputs and checks the laws on
+the same private snapshots. This example uses the earlier `unified.wasm`
+and `linked.wasm`. The target writer sources must be available to Node.
+
+```sh
+src=examples/linked/main.sator
+law=examples/linked/spec.sator
+node tools/opera.mjs unified.wasm "$src" --elf -o linked.elf
+target/debug/tenet verify "$src" --contract "$law" --unified-wasm unified.wasm \
+  --wasm linked.wasm --elf linked.elf
+python3 tools/verify.py "$src" --contract "$law" --unified-wasm unified.wasm \
+  --wasm linked.wasm --elf linked.elf
+```
+
+Choose `--ptx` or `--verilog` when generating and reviewing a different target.
+To build and check a new file in a reviewed checkout with Python and
+Lean, run the following command.
+
+```sh
+python3 tools/compile_sator.py "$src" --contract "$law" --unified-wasm unified.wasm \
+  --verilog -o linked.v
+```
+
+This command checks the application Wasm privately and publishes only
+the requested Verilog. See [the four-target theorem](../proof/OperaScalarTargets.lean)
+and the [scope of the device models](../research/independent-verification.md#unified-device-review).
+
+### Unified binary64 targets
+
+In binary64 mode the same unified compiler also builds the selected
+device writer through its bootstrap kernel path. Use the Wasm from
+the previous example as the intermediate for review. Choose one of
+`--elf`, `--ptx` or `--verilog`. For example, generate and check a PTX
+file with no Rust or Node installation.
+
+```sh
+src=examples/checked64/tree.sator
+law=examples/checked64/spec.sator
+python3 tools/compile_sator.py "$src" --binary64 --unified-wasm unified.wasm \
+  --contract "$law" --ptx --arg 257 --arg 1.0000000000000002 --result 33153 -o tree.ptx
+python3 tools/verify.py "$src" --binary64 --unified-wasm unified.wasm \
+  --contract "$law" --wasm tree.wasm --ptx tree.ptx \
+  --arg 257 --arg 1.0000000000000002 --result 33153
+```
+
+With the Rust launcher the corresponding review command is
+
+```sh
+target/debug/tenet verify "$src" --binary64 --unified-wasm unified.wasm \
+  --contract "$law" --wasm tree.wasm --ptx tree.ptx --result 33153 -- 257 1.0000000000000002
+```
+
+Each review checks the supplied application Wasm, the regenerated
+writer module and the entire supplied target file. The [cross-target
+proof](../proof/OperaUnifiedTargets.lean) joins three such reviews of
+the same request. It covers the reported invocation in the Lean models.
+The Verilog writer emits the ROM wrapper and the launcher appends
+the reviewed hardware sources. No GPU or FPGA is required for this check.
 
 ## Compiling applications directly from source
 
@@ -368,6 +521,15 @@ is preserved and unrelated words are unchanged. The zero-fill fast path
 assumes the new cells were zero, as in fresh Wasm memory with a bump
 allocator. The model assumes aligned, writable word storage and uses
 the fixed block structure and instruction subset of these helpers.
+
+[KernelAllocations](../proof/KernelAllocations.lean) extends this result
+to finite sequences of calls with no intervening stores. Given an aligned
+cursor and a zeroed free region, `sequence_ok` proves that every checked
+read of every earlier vector still sees its original fill value in bounds
+and traps out of bounds. The remaining free region stays zeroed.
+`sequence_overflow` proves failure when the total including length words
+exceeds capacity. It makes no rollback claim about earlier allocations.
+
 The [engine test](../tools/check_kernel_memory.mjs) reads every element
 of synthetic vectors including exact-capacity allocations and checks
 overflow traps.
