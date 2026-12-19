@@ -42,6 +42,11 @@ This dialect accepts `kernel def` with U32, Bool, Unit returns, Array(U32),
 Mut(U32), named array arguments, buffers, calls, recursion, indexing,
 assignment, if, while, for, len and scalar select. It rejects unsupported
 syntax including laws, floating point, tuples and parallel operators.
+A packed U32 literal such as `"st_"` denotes `0x73745f`. It holds one to
+four printable ASCII bytes in display order. Quotes and backslashes are
+excluded and there are no escapes. The scalar and binary64 readers do
+not accept packed words.
+
 The host uses a fresh instance per request. A vector is a byte pointer
 to a little-endian word count followed by U32 elements. At pointer zero,
 the input vector contains the entry byte count, entry bytes and source

@@ -30,7 +30,20 @@ def tokenizeMode (src : String) (binary64 buffers : Bool) : R (List String) := d
     if c == '\r' then
       unless cs[i]? == some '\n' do throw "bare CR"
       continue
-    if nameChar c then
+    if buffers && c == '"' then
+      let start := i
+      let mut value := 0
+      for _ in [i:cs.size] do
+        let b := cs[i]!.toNat
+        if b == 34 then break
+        unless 32 ≤ b && b ≤ 126 && b != 92 && i - start < 4 do
+          throw "invalid packed ASCII word"
+        value := value * 256 + b
+        i := i+1
+      unless start < i && cs[i]? == some '"' do throw "empty or unterminated packed word"
+      out := out.push (toString value)
+      i := i+1
+    else if nameChar c then
       let start := i-1
       for _ in [i:cs.size] do
         unless nameChar cs[i]! do break
