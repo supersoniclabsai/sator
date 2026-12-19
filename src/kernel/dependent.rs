@@ -106,30 +106,38 @@ impl Signature {
     }
 }
 
-// Precompute write sets so facts used on a loop's first iteration also hold
-// after each back edge. An element store cannot change a slice length.
-fn writes(body: &[Stmt], set: &mut HashSet<String>) {
+// Associate potential writes with lexical declarations in preorder. The
+// parser prevents shadowing a live binding, but sibling scopes may reuse
+// the same name. For counters are read-only and never require an entry.
+fn writes<'a>(body: &'a [Stmt], live: &mut HashMap<&'a str, usize>, changed: &mut Vec<bool>) {
+    let mut here = Vec::new();
     for stmt in body {
         match stmt {
+            Stmt::Let(k, _) => {
+                live.insert(k, changed.len());
+                here.push(k);
+                changed.push(false);
+            }
             Stmt::Assign(
                 Expr {
                     kind: Node::Var(k), ..
                 },
                 _,
-            ) => {
-                set.insert(k.clone());
-            }
+            ) => changed[live[k.as_str()]] = true,
             Stmt::Swap(a, b) => {
-                set.insert(a.clone());
-                set.insert(b.clone());
+                changed[live[a.as_str()]] = true;
+                changed[live[b.as_str()]] = true;
             }
             Stmt::If(_, a, b) => {
-                writes(a, set);
-                writes(b, set);
+                writes(a, live, changed);
+                writes(b, live, changed);
             }
-            Stmt::While(_, b) | Stmt::For(_, _, _, b) => writes(b, set),
+            Stmt::While(_, b) | Stmt::For(_, _, _, b) => writes(b, live, changed),
             _ => {}
         }
+    }
+    for k in here {
+        live.remove(k.as_str());
     }
 }
 
@@ -157,7 +165,7 @@ struct Context<'a> {
     module: &'a Module,
     current: &'a Function,
     result: Option<Contract>,
-    unstable: HashSet<String>,
+    writes: std::vec::IntoIter<bool>,
     locals: HashMap<String, Facts>,
     scope: Scope,
     next: usize,
@@ -178,9 +186,6 @@ impl Context<'_> {
     }
 
     fn bind(&mut self, key: &str, t: &Ty, mut facts: Facts) {
-        if self.unstable.contains(key) {
-            return;
-        }
         match t {
             Ty::U32 if facts.number.is_none() => facts.number = Some(self.fresh()),
             Ty::Array(_) | Ty::Mut(_) if facts.length.is_none() => {
@@ -488,12 +493,25 @@ impl Context<'_> {
             match stmt {
                 Stmt::Let(k, x) => {
                     let facts = self.expr(x)?;
-                    self.bind(k, &x.ty, facts);
-                    here.push(k);
+                    if self
+                        .writes
+                        .next()
+                        .ok_or("missing binding in write analysis")?
+                    {
+                        if facts.strict {
+                            return Err(format!("dependent vector '{k}' cannot be rebound"));
+                        }
+                    } else {
+                        self.bind(k, &x.ty, facts);
+                        here.push(k);
+                    }
                 }
                 Stmt::Assign(a, b) => {
                     self.expr(a)?;
-                    self.expr(b)?;
+                    let value = self.expr(b)?;
+                    if value.strict && matches!(a.kind, Node::Var(_)) {
+                        return Err("dependent vector requires a stable binding".into());
+                    }
                 }
                 Stmt::Eval(x) => {
                     self.expr(x)?;
@@ -544,18 +562,26 @@ impl Context<'_> {
 }
 
 pub(super) fn check(module: &Module, f: &Function, proofs: &mut Derivations) -> Result<()> {
+    let mut live = f
+        .params
+        .iter()
+        .enumerate()
+        .map(|(i, (k, _))| (k.as_str(), i))
+        .collect();
+    let mut changed = vec![false; f.params.len()];
+    writes(&f.body, &mut live, &mut changed);
+    let locals = changed.split_off(f.params.len());
     let mut ctx = Context {
         module,
         current: f,
         proofs,
         result: None,
-        unstable: HashSet::new(),
+        writes: locals.into_iter(),
         locals: HashMap::new(),
         scope: Scope::default(),
         next: 0,
         remaining: 1 << 18,
     };
-    writes(&f.body, &mut ctx.unstable);
     let mut roots = HashSet::new();
     for d in f.signature.dimensions() {
         d.roots(&mut |key, _| {
@@ -565,11 +591,11 @@ pub(super) fn check(module: &Module, f: &Function, proofs: &mut Derivations) -> 
     }
     // Install independent parameters first, allowing the lane to depend
     // on a later count without referring to another refinement.
-    for ((k, t), bound) in f.params.iter().zip(&f.signature.params) {
-        if ctx.unstable.contains(k) && (bound.is_some() || roots.contains(k)) {
+    for (((k, t), bound), unstable) in f.params.iter().zip(&f.signature.params).zip(changed) {
+        if unstable && (bound.is_some() || roots.contains(k)) {
             return Err(format!("dependent parameter '{k}' cannot be rebound"));
         }
-        if bound.is_none() {
+        if bound.is_none() && !unstable {
             ctx.bind(k, t, Facts::default());
         }
     }
@@ -583,7 +609,11 @@ pub(super) fn check(module: &Module, f: &Function, proofs: &mut Derivations) -> 
     if let Some(b) = &f.signature.result {
         ctx.result = Some(ctx.resolve(f, b, None)?);
     }
-    ctx.block(&f.body)
+    ctx.block(&f.body)?;
+    if ctx.writes.next().is_some() {
+        return Err("unused binding in write analysis".into());
+    }
+    Ok(())
 }
 
 pub(super) fn active(module: &Module) -> bool {
