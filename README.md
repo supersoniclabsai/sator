@@ -213,6 +213,21 @@ TENET first verifies the scalar certificate, including the exact Verilog bytes. 
 
 Run `python3 tools/check_ice40.py target/debug/tenet` after `cargo build --locked` to check all 512 inputs against an independent sum in WebAssembly, RTL simulation and iCE40 cell simulation. The test uses Node, Icarus Verilog, Yosys and the pinned Lean version.
 
+### Independent source verification
+
+Give TENET the original files and a separate evidence directory. Lean reads
+the source and contracts again, reconstructs the linked scalar program and
+checks the selected translation and all nine artifacts. The checker also
+runs [without the Rust binary](research/independent-verification.md).
+
+```sh
+tenet evidence examples/soma.sator -o soma-evidence
+tenet verify examples/soma.sator --evidence soma-evidence
+```
+
+Use `--contract spec.sator` on both commands for an independently reviewed
+specification. See [accepted syntax, guarantees and trust assumptions](research/independent-verification.md).
+
 ### What Lean checks
 
 | Command | Purpose |
