@@ -658,9 +658,9 @@ fn kernel_command(o: &Options, sources: &[(&str, &str)], session: &mut Session) 
         return opera::verdict::run_float(o, sources, &session.contracts, &m);
     }
     if o.command == "lean" && o.contracts.is_empty() {
-        // induction() requires at least one law. Publish the very script
-        // checked for a proof product, without rewriting the method bodies.
-        let proof = m.induction()?;
+        // A checked proof product publishes the exact script verified,
+        // before replacing any induction-proved method.
+        let proof = m.obligations()?;
         if o.verified {
             proof.verify()?;
         }
@@ -684,7 +684,25 @@ fn kernel_command(o: &Options, sources: &[(&str, &str)], session: &mut Session) 
         return check_observation(o, sources, session, &p, &f, value);
     }
     let count = m.induction_count();
+    let bounds = m.dependent_count();
     match o.command.as_str() {
+        "check" | "prove" if bounds > 0 => {
+            let counted = |n, name| {
+                let plural = if n == 1 { "" } else { "s" };
+                format!("{n} {name}{plural}")
+            };
+            let mut claims = counted(bounds, "dependent obligation");
+            if count > 0 {
+                claims.push_str(" and ");
+                claims.push_str(&counted(count, "kernel induction law"));
+            }
+            if o.command == "prove" {
+                m.obligations()?.verify()?;
+                return Ok(format!("Lean proved {claims}"));
+            }
+            let methods = counted(m.len(), "kernel method");
+            return Ok(format!("checked {methods}, {claims} (Lean not run)"));
+        }
         "check" if count > 0 => {
             return Ok(format!(
                 "checked {} kernel methods, {count} induction laws (unproved)",

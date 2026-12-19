@@ -42,6 +42,10 @@ pub(super) fn siblings<'a>(e: &'a Expr, id: usize, f: &Function) -> Option<(&'a 
 }
 
 fn matches_sum(f: &Function, id: usize) -> Option<()> {
+    // The range reduction skips method entries at internal nodes.
+    if f.signature.computed() {
+        return None;
+    }
     let [(lo, Ty::U32), (hi, Ty::U32), captures @ ..] = f.params.as_slice() else {
         return None;
     };

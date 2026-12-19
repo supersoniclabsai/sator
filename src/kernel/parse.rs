@@ -35,6 +35,9 @@ fn numeric_tokens<'a>(files: impl Iterator<Item = &'a [Token<'a>]>) -> bool {
             } else if t == "\n" {
                 header = false;
             }
+            if header && previous == ":" && matches!(t, "Fin" | "Vec" | "MutVec" | "Sigma") {
+                return true;
+            }
             if matches!(t, "I32" | "I64" | "Nat") {
                 let next = tokens.get(i + 1).map(|t| t.text);
                 if matches!(previous, "def" | "law") {
@@ -59,9 +62,11 @@ fn numeric_tokens<'a>(files: impl Iterator<Item = &'a [Token<'a>]>) -> bool {
 
 pub(crate) fn numeric_source(sources: &[(&str, &str)]) -> bool {
     if !sources.iter().any(|(_, s)| {
-        ["I32", "I64", "Nat", "i32", "i64", "nat"]
-            .iter()
-            .any(|t| s.contains(t))
+        [
+            "I32", "I64", "Nat", "i32", "i64", "nat", "Fin", "Vec", "Sigma",
+        ]
+        .iter()
+        .any(|t| s.contains(t))
     }) {
         return false;
     }
@@ -141,14 +146,16 @@ pub fn parse(sources: &[(&str, &str)]) -> Result<Module> {
         module.functions[id].body = body;
     }
     if super::dependent::active(&module) {
+        let mut derivations = super::dependent::Derivations::default();
         for (id, (input, _)) in bodies.iter().enumerate() {
             let f = &module.functions[id];
-            super::dependent::check(&module, f).map_err(|e| {
+            super::dependent::check(&module, id, &mut derivations).map_err(|e| {
                 input
                     .source
                     .error(input.peek().pos, format_args!("in {}: {e}", f.name))
             })?;
         }
+        module.derivations = derivations;
     }
     module.has_u64 = budget.has_u64;
     module.has_nat = budget.has_nat;

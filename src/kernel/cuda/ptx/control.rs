@@ -1,6 +1,6 @@
 //! Scoped registers, control flow and acyclic inlining.
 use super::compact::Width;
-use super::{fields, Emitter, Expr, Frame, Node, Result, Stmt, Ty, Value, Words};
+use super::{dimensions, fields, Emitter, Expr, Frame, Node, Result, Size, Stmt, Ty, Value, Words};
 
 impl Emitter<'_> {
     fn allocate(&mut self, ty: &Ty) -> Result<Words> {
@@ -123,6 +123,32 @@ impl Emitter<'_> {
         Ok(Value::Data(dst))
     }
 
+    // Each invocation reads its own bound arguments. Branch out of the
+    // entire lane on overflow, including from an inlined helper.
+    fn dimension(&mut self, size: &Size) -> Result<String> {
+        match size {
+            Size::Literal(n) => Ok(n.to_string()),
+            Size::Parameter(key) => self.lookup(key)?.scalar(),
+            Size::Length(key) => Ok(self.lookup(key)?.slice()?.len),
+            Size::Add(a, b) => {
+                let x = self.dimension(a)?;
+                let y = self.dimension(b)?;
+                let low = self.word("add.u32", format_args!("{x}, {y}"))?;
+                let carry = self.pred("lt.u32", format_args!("{low}, {x}"))?;
+                self.line(format_args!("@{carry} bra DIMENSION_OVERFLOW;"))?;
+                Ok(low)
+            }
+            Size::Mul(a, b) => {
+                let x = self.dimension(a)?;
+                let y = self.dimension(b)?;
+                let product = self.wide("mul.wide.u32", format_args!("{x}, {y}"))?;
+                let bad = self.pred("gt.u64", format_args!("{product}, 4294967295"))?;
+                self.line(format_args!("@{bad} bra DIMENSION_OVERFLOW;"))?;
+                self.word("cvt.u32.u64", product)
+            }
+        }
+    }
+
     pub(super) fn invoke(&mut self, id: usize, values: Vec<Value>) -> Result<Value> {
         self.calls += 1;
         self.depth += 1;
@@ -150,6 +176,10 @@ impl Emitter<'_> {
         for ((key, _), value) in f.params.iter().zip(values) {
             let own = self.own(value)?;
             self.declare(key, own);
+        }
+        for size in dimensions(f) {
+            self.checks_dimensions = true;
+            self.dimension(size)?;
         }
         self.block(&f.body)?;
         let done = self.frame.done;

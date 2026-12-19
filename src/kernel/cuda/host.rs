@@ -139,7 +139,7 @@ impl Module {
         for &i in &plan.host {
             plan.storage[i].resident = residence::direct(&self.functions[i]);
         }
-        let mut out = String::from(include_str!("host.cuh"));
+        let mut out = self.worker_runtime(include_str!("host.cuh"), &plan)?;
         let (_, arithmetic) = include_str!("runtime.cuh")
             .split_once("// Shared binary32 operations")
             .ok_or("missing CUDA binary32 host operations")?;
@@ -401,7 +401,13 @@ end",
     #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
     #[test]
     fn slice_failures_release_the_original_owners_before_publication() {
-        let src = module(SLICE).gpu_host("main", &header()).unwrap();
+        // Exercise a device bound without changing this fixture's launch ABI.
+        let checked = SLICE.replace(
+            "term(i:U32):U32\n  return i * 13 + 7",
+            "term(i:U32):Fin(i+8192)\n  return (i * 13 + 7) % (i+8192)",
+        );
+        let src = module(&checked).gpu_host("main", &header()).unwrap();
+        assert!(src.contains("device dimension overflow"));
         check_mock(&src, 613, 15, true);
     }
 
@@ -484,8 +490,8 @@ end",
             .parse::<i32>()
             .unwrap();
         assert!(steps > lower_bound);
-        for fail in -2..=steps {
-            if fail == 0 {
+        for fail in -4..=steps {
+            if fail == 0 || fail == -3 || fail == -4 && !slice {
                 continue;
             }
             let output = run(fail);
@@ -500,6 +506,7 @@ end",
             match fail {
                 -1 => assert!(err.contains("array index out of range")),
                 -2 => assert!(err.contains("division by zero")),
+                -4 => assert!(err.contains("dimension overflow")),
                 _ => assert!(err.contains("mock driver error")),
             }
         }
@@ -595,7 +602,7 @@ static int cuMemcpyHtoD(CUdeviceptr p, const void *src, size_t n) {
 static int cuMemcpyDtoH(void *dst, CUdeviceptr p, size_t n) {
     assert(buf[p].size() * 4 == n && (n == 4 || n == 129*4 || n == 257*4));
     if (n == 257*4) {
-        assert(direct_slice && !pending && fail != -1 && fail != -2);
+        assert(direct_slice && !pending && fail != -1 && fail != -2 && fail != -4);
         assert(++downloads == 1);
     }
     if (check()) return 99;
@@ -632,6 +639,7 @@ static int cuLaunchKernel(CUfunction k, unsigned gx, unsigned gy, unsigned gz, u
     assert(stages == 1 && n == 257 && !status && gx == 3 && out.size() == n);
     for (unsigned i = 0; i < n; ++i) out[i] = i * 13 + 7;
     if (fail == -1 || fail == -2) status = static_cast<uint32_t>(-fail);
+    if (fail == -4) status = 3u;
 #else
     auto& input = buf[ptr(3)];
     assert(!status && word(5) == 3 && gx == (n+127)/128);

@@ -48,6 +48,10 @@ struct Tree<'a> {
 }
 
 fn recognize(f: &Function, id: usize) -> Option<Tree<'_>> {
+    // A frontier transition would bypass the child's dimension guards.
+    if f.signature.computed() {
+        return None;
+    }
     let (index, Ty::U32) = f.params.first()? else {
         return None;
     };

@@ -2,7 +2,7 @@
 
 SATOR is an experimental language for software and digital circuits. A pure function can produce a native executable, a WebAssembly module and combinational Verilog. You can specify a law separately and ask TENET to check it with Lean.
 
-[Quick start](#quick-start) · [CPU benchmarks](#cpu-benchmarks) · [GPU benchmarks](#gpu-benchmarks) · [Interaction nets](#interaction-nets) · [Parallel recursion](#parallel-recursion) · [Bit masks](#bit-masks-and-comparisons) · [Proofs and circuits](#proofs-and-circuits) · [CPU and GPU kernels](#parallel-kernels) · [Tensors](#tensors) · [Services and libraries](#services-and-libraries) · [Research](research/README.md)
+[Quick start](#quick-start) · [CPU benchmarks](#cpu-benchmarks) · [GPU benchmarks](#gpu-benchmarks) · [Interaction nets](#interaction-nets) · [Parallel recursion](#parallel-recursion) · [Bit masks](#bit-masks-and-comparisons) · [Proofs and circuits](#proofs-and-circuits) · [CPU and GPU kernels](#parallel-kernels) · [Dependent types](#dependent-types) · [Tensors](#tensors) · [Services and libraries](#services-and-libraries) · [Research](research/README.md)
 
 ## Quick start
 
@@ -93,7 +93,7 @@ sator build examples/soma.sator --target windows-x64 -o soma.exe
 sator build examples/soma.sator --target wasm -o soma.wasm
 ```
 
-Use `def` for pure scalar functions, `net def` for recursion and closures, `kernel def` for array programs and parallel loops, and `checked def` for [memory updates with contracts](#checked-memory-updates). Each example below is a separate module. Run `sator help tools` to explore the compiler stages.
+Use `def` for pure scalar functions and [dependent signatures](#dependent-types), `net def` for recursion and closures, `kernel def` for array programs and parallel loops, and `checked def` for [memory updates with contracts](#checked-memory-updates). Each example below is a separate module. Run `sator help tools` to explore the compiler stages.
 
 ## Interaction nets
 
@@ -435,17 +435,56 @@ The first parameter is the induction index. The base case tests equality with ze
 
 [natural.sator](examples/natural.sator) proves the exact version of the same recurrence. Its offset is 2⁶⁴. Run `sator run examples/natural.sator -- 18446744073709551616` with Lean available. The result is **340282366920938463481821351505477763072**. The executable computes the proved expression directly and needs no Lean installation at runtime.
 
-### Length-indexed vectors
+### Dependent types
 
-A kernel parameter or result can use `Fin(n)` for an index below `n`, `Vec(T, n)` for an immutable vector of exactly `n` elements or `MutVec(T, n)` for a mutable parameter. A size is a decimal literal or a plain `U32` parameter. The checker tracks stable sizes, bounds from counted loops, the output lengths of buffers and parallel maps, and sizes substituted through calls. The CLI checks incoming scalar indices before invoking the entry point.
+In [matrix_index.sator](examples/matrix_index.sator), the type of `data` depends on the dimensions passed to `at`. The two `Fin` arguments give the checker enough information to prove that the flattened address lies inside the matrix.
 
 ```ruby
-kernel def read(i: Fin(n), n: U32, a: Vec(F64, n)): U32
-  return word(a[i])
+def at(rows: U32, width: U32, data: Vec(I64, rows * width), r: Fin(rows), c: Fin(width)): I64
+  data[r * width + c]
 end
 ```
 
-Run `sator run examples/vector.sator` to fill a vector and read it from a parallel reduction. Changing the index to `i + 1` is rejected. The current checker requires a direct bound, so it can also reject safe arithmetic that would need a stronger proof. The generated code keeps the ordinary runtime checks.
+```sh
+sator check examples/matrix_index.sator
+tenet prove examples/matrix_index.sator
+sator run examples/matrix_index.sator -- 4 8 3 6
+```
+
+The example fills a matrix with the linear index minus 20. Row 3 and column 6 select element 30, so it prints **10**. The call is guarded by `row < rows && column < width`. Changing either strict comparison to allow equality or changing the stride to `rows` fails type checking.
+
+#### Length-indexed vectors
+
+Both `def` and `kernel def` accept `Fin(n)` for an index below `n`, `Vec(T, n)` for exactly `n` elements and `MutVec(T, n)` for an exclusive mutable parameter. A dimension can use decimal literals, stable plain `U32` parameters, `len(xs)` for a plain array parameter, parentheses, addition and multiplication. Use `U32(x)` to convert a `Nat` count with a range check.
+
+The checker tracks sizes through calls, buffers and parallel maps. It uses branch conditions, counted loops, worker indices and successful unsigned remainders to prove bounds. A local buffer returned as a vector needs a proof for each direct read and write during construction. In [vector.sator](examples/vector.sator), changing `a[i]` to `a[i + 1]` fails the check.
+
+#### Dependent pairs
+
+[finite_pair.sator](examples/finite_pair.sator) returns a size together with an index known to fit it. For a stable pair `p`, a caller can use `p.1` wherever an index below `p.0` is required.
+
+```ruby
+def wrap(n: U32, offset: U32): Sigma(k: U32, Fin(k))
+  pack(n, offset % n)
+end
+```
+
+Run `sator run examples/finite_pair.sator -- 7 23` to get **2**. The caller handles size zero before attempting the remainder. An ordinary two-word tuple carries no bound.
+
+#### Checking the evidence
+
+`sator check` checks the types and reports the number of dependent obligations. `tenet lean` shows the generated proof. `tenet prove` checks these obligations and any induction laws with Lean 4.36.0. Use `emit :proof` in a build file to save a checked script. The [proofs](proof/DependentTypes.lean) cover local bounds and shape equations under the supplied premises. They rely on the compiler to translate the program and its control flow correctly.
+
+Native CPU, CUDA C++ and [direct PTX](research/gpu-dimensions.md) check computed dimensions for `U32` overflow at each method entry. Runtime array bounds checks remain in place. The CLI checks incoming finite indices. The [current rules](research/dependent-types.md) can reject safe programs when they cannot derive the required bound.
+
+The [row dot product example](examples/row_dot.sator) uses a flat 33 × 129 matrix and an index of type `Fin(rows)` per worker. Both commands below produce a program that prints **63525**. The second requires the [GPU toolchain](#direct-gpu-assembly).
+
+```sh
+sator build examples/row_dot.sator -o rows
+sator build examples/row_dot.sator --target cuda -o rows-gpu
+```
+
+Device helpers check dimensions only when called. A failed worker reports an error before the host reduces the result or passes a retained array to another worker. A launch with zero elements never enters a worker.
 
 ### Binary kernel output
 

@@ -8,7 +8,7 @@ Track outstanding loans during argument evaluation in source order. A shared loa
 
 An ownership transfer is legal when the method returns a fresh array or a named owned array. An alias obtained by a slice parameter or by indexing a nested array cannot move out of the borrowed context. Reject assigning buffers by naming an existing owner elsewhere. A whole-value swap requires two different writable locals with the same type. An indexed write requires writable storage and a matching element type. An expression may read the same element while computing the right hand side if no prior exclusive loan is active.
 
-A parallel worker's first parameter is the logical U32 index. Reject any worker declaring exclusive slice parameters. Reject passing an exclusive slice as an extra argument. Capture only copyable values and shared array views. Check a parallel sum worker's return type against U32 and reject Unit elements in parallel maps. The element computations themselves are subject to the scalar and storage checks in the kernel model.
+A parallel worker's first parameter is the logical U32 index. Reject any worker declaring exclusive slice parameters. Reject passing an exclusive slice as an extra argument. Capture only copyable values and shared array views. Require a parallel sum worker to return `U32`, `U64`, `I32`, `I64` or `Nat`. Reject Unit elements in parallel maps. The element computations themselves are subject to the scalar and storage checks in the kernel model.
 
 ## Indexed assignments
 

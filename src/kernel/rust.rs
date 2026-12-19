@@ -1,5 +1,6 @@
 //! Native loop emission from the checked tree. Widths are explicit even if
 //! the selected host compiler has debug overflow checks enabled.
+use super::dependent::{Bound, Size};
 use super::{Expr, Function, Module, Node, Result, Stmt, Ty};
 use std::cell::OnceCell;
 use std::fmt::Write;
@@ -38,6 +39,56 @@ fn parameter(t: &Ty) -> String {
         Ty::Array(elem) => format!("&[{}]", ty(elem)),
         _ => ty(t),
     }
+}
+
+// Dimensions check every intermediate result, including both operands of
+// a product by zero. Roots refer to already evaluated word arguments.
+fn dimension(size: &Size, cli: Option<&Function>) -> Result<String> {
+    match size {
+        Size::Literal(n) => Ok(format!("{n}u32")),
+        Size::Parameter(k) => match cli {
+            None => Ok(format!("v_{k}")),
+            Some(entry) => {
+                let i = entry
+                    .params
+                    .iter()
+                    .position(|(name, _)| name == k)
+                    .ok_or("invalid size parameter")?;
+                Ok(format!("a{i}"))
+            }
+        },
+        Size::Length(_) if cli.is_some() => Err("invalid entry bound".into()),
+        Size::Length(k) => Ok(format!(
+            "u32::try_from(v_{k}.len()).expect(\"dimension overflow\")"
+        )),
+        Size::Add(a, b) | Size::Mul(a, b) => {
+            let op = if matches!(size, Size::Add(..)) {
+                "checked_add"
+            } else {
+                "checked_mul"
+            };
+            let left = dimension(a, cli)?;
+            let right = dimension(b, cli)?;
+            let check = if cli.is_some() {
+                "ok_or(\"dimension overflow\")?"
+            } else {
+                "expect(\"dimension overflow\")"
+            };
+            Ok(format!("({left}).{op}({right}).{check}"))
+        }
+    }
+}
+
+fn preflight(out: &mut String, f: &Function) -> Result<()> {
+    for bound in f.signature.params.iter().chain([&f.signature.result]) {
+        if let Some(Bound::Dimension(size @ (Size::Add(..) | Size::Mul(..)))) = bound {
+            let _ = writeln!(out, "let _ = {};", dimension(size, None)?);
+            if out.len() > 16 * 1024 * 1024 {
+                return Err("kernel source exceeds 16 MiB".into());
+            }
+        }
+    }
+    Ok(())
 }
 
 fn binary(op: &str, a: &Expr, x: String, y: String) -> String {
@@ -481,6 +532,8 @@ impl Module {
                 .collect::<Vec<_>>()
                 .join(",");
             let _ = writeln!(out, "\nfn f{i}({params}) -> {} {{", ty(&f.ret));
+            // Keep guards outside the range replaced by ordered dispatch.
+            preflight(&mut out, f)?;
             let start = out.len();
             Emitter {
                 owner: Some(i),
@@ -528,20 +581,10 @@ fn driver(out: &mut String, entry: &Function, id: usize) -> Result<()> {
     // The outer command-line caller is untyped. Check its dependent
     // scalar preconditions before entering the statically checked call graph.
     for (i, bound) in entry.signature.params.iter().enumerate() {
-        use super::dependent::Size;
-        let limit = match bound {
-            None => continue,
-            Some(Size::Literal(n)) => format!("{n}u32"),
-            Some(Size::Parameter(k)) => format!(
-                "a{}",
-                entry
-                    .params
-                    .iter()
-                    .position(|(name, _)| name == k)
-                    .ok_or("invalid size parameter")?
-            ),
-            Some(Size::Length(_)) => return Err("invalid entry bound".into()),
+        let Some(Bound::Dimension(size)) = bound else {
+            continue;
         };
+        let limit = dimension(size, Some(entry))?;
         let _ = writeln!(
             out,
             "if a{i} >= {limit} {{ return Err(\"input outside Fin bound\"); }}"

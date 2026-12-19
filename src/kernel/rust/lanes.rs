@@ -25,7 +25,10 @@ pub(super) struct Budget<'a> {
 }
 
 fn values(f: &Function) -> bool {
-    !matches!(f.ret, Ty::Array(_) | Ty::Unit)
+    // Packed workers and their inline helpers copy the body without its
+    // entry checks. A computed dimension can fail even in a straight line.
+    !f.signature.computed()
+        && !matches!(f.ret, Ty::Array(_) | Ty::Unit)
         && f.params.iter().all(|(_, t)| {
             matches!(
                 t,
