@@ -4,6 +4,7 @@ version = "0.1.0"
 default-run = "sator"
 edition = "2021"
 description = "SATOR compiler and interaction-net runtime"
+license = "MIT"
 publish = false
 
 [dev-dependencies]

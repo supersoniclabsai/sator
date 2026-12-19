@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - if: runner.os == 'Linux'
+        run: |
+          rustup component add --toolchain stable rustfmt clippy
+          cargo +stable fmt --all -- --check
+          cargo +stable clippy --locked --all-targets -- -D warnings
+      - run: cargo +stable build --locked --bins
+      - run: cargo +stable test --locked --no-fail-fast
+
+  verification:
+    name: Lean proofs and circuit equivalence
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install verification tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends iverilog yosys yosys-dev
+          rustup toolchain install stable --profile minimal
+          curl -fsSL --retry 3 https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz -o "$RUNNER_TEMP/elan.tar.gz"
+          echo "797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4  $RUNNER_TEMP/elan.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP" elan-init
+          "$RUNNER_TEMP/elan-init" -y --no-modify-path --default-toolchain none
+          "$HOME/.elan/bin/elan" toolchain install "$(cat lean-toolchain)"
+          echo "SATOR_LEAN=$("$HOME/.elan/bin/elan" which lean)" >> "$GITHUB_ENV"
+      - run: cargo +stable build --locked --bins
+      - name: Run tests requiring Lean
+        run: cargo +stable test --locked --no-fail-fast -- --ignored --test-threads=1
+      - name: Audit core theorem dependencies
+        run: python3 tools/proofs.py --core
+      - name: Check induction and reject invalid proofs
+        run: python3 tools/check_induction.py
+      - name: Check WebAssembly, RTL and simulated iCE40 cells
+        run: python3 tools/check_ice40.py target/debug/tenet
