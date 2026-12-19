@@ -99,8 +99,8 @@ compiler-supplied Lean code is needed.
   The MIR check rejects this substitution. The separate direct verdict
   establishes the scalar laws and module result for all modeled inputs.
 * Binary64 mode runs `lower64` from the combined compiler and float sources.
-  It emits Wasm directly. With `--ptx` or `--verilog`, a second SATOR stage
-  reads the module and emits PTX or a circuit ROM. Supply the arguments
+  It emits Wasm directly. With `--elf`, `--ptx` or `--verilog`, a second SATOR
+  stage reads the module and emits Linux machine code, PTX or a circuit ROM. Supply the arguments
   and expected result. The independent binary64 verifier checks the entire translation and replays
   the call and its laws for those inputs only.
 
@@ -140,7 +140,7 @@ owner-only executable permissions on POSIX. Each argument is an unsigned
 decimal U32. Bool accepts only 0 and 1. Invalid arguments exit with code 2.
 Use a new output path. The target accepts the linked scalar subset, with
 at most 127 parameters and 1008 total parameter and instruction slots.
-For binary64, use Wasm, [PTX](#binary64-ptx) or [Verilog](#binary64-verilog).
+For binary64, use [Linux ELF](#binary64-linux-x86-64), Wasm, [PTX](#binary64-ptx) or [Verilog](#binary64-verilog).
 
 The Node route requires an existing seed and produces an unchecked file.
 Review it before granting execute permission. The separate TENET and Python
@@ -400,6 +400,43 @@ against the source result and the reported observation on the given inputs.
 Use `--evidence DIR` as well to check the Rust text and serialized tree.
 The verdict covers the specified invocation. Decimal conversion
 inside the compiler and real engine execution have no general proof here.
+
+### Binary64 Linux x86-64
+
+Build and review a static Linux executable from SATOR sources with Python
+and Lean 4.36.0. The [writer](elf64.sator) emits integer and SSE2 code
+without Rust, an assembler, a linker or a Wasm runtime in the output.
+
+```sh
+export SATOR_LEAN="$(elan which lean)"
+src=examples/checked64/tree.sator
+law=examples/checked64/spec.sator
+python3 tools/compile_sator.py "$src" --binary64 --elf --contract "$law" --arg 257 --arg 1.0000000000000002 --result 33153 -o tree
+target/debug/tenet verify "$src" --binary64 --elf tree --contract "$law" --result 33153 -- 257 1.0000000000000002
+```
+
+The reviewer takes ordinary numeric values. The executable takes and
+prints **unsigned decimal bit patterns**. A U32 occupies the low 32 bits
+and a Bool is 0 or 1. An F64 occupies all 64 bits. For example, on Linux
+x86-64, run the checked program with the bit pattern of 1.0000000000000002.
+
+```sh
+./tree 257 4607182418800017409
+# 4674789327207661568
+python3 -c 'import struct,sys; print(struct.unpack("<d", int(sys.argv[1]).to_bytes(8, "little"))[0])' "$(./tree 257 4607182418800017409)"
+# 33153.0
+```
+
+Invalid arguments and modeled traps exit with status 2. The executable
+does not enforce contracts at runtime. Review each new invocation separately.
+With a seed, `node tools/opera.mjs compiler.wasm "$src" --binary64 --elf -o candidate`
+produces an unchecked file. Pass it to the same verifier before granting
+execute permission. Supply `--wasm tree.wasm` to check the intermediate too.
+
+See [the proof and limits](../research/independent-verification.md#checking-binary64-linux-executables).
+Run `python3 tools/check_elf64.py target/debug/tenet` on Linux x86-64.
+On other hosts add `--linux-container python:3.12-slim` with a local image
+and x86-64 execution support.
 
 ### Binary64 PTX
 

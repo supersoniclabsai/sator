@@ -27,7 +27,7 @@ opera build
 | [ROTAS](src/kernel/rotas.rs) | Parallel kernel runtime | `ROTAS_THREADS=4 sator run examples/recursive_sum.sator` |
 | [AREPO](src/cli/arepo.rs) | Local package manager | `arepo list` |
 
-A [standalone subset of OPERA](opera/README.md) can compile its own SATOR source to WebAssembly. Run `python3 tools/seed.py opera/compiler.sator -o compiler.wasm` with Lean 4.36.0 to build and check the first generation without Rust. Check that the compiler reproduces itself in Lean with `tenet verify opera/compiler.sator --self-host --wasm compiler.wasm`. Subsequent generations need only Node and the SATOR source. Python and Lean alone can build [scalar and binary64 Wasm applications](opera/README.md#compiling-applications-directly-from-source) and [scalar Linux x86-64 executables](opera/README.md#linux-x86-64-executables).
+A [standalone subset of OPERA](opera/README.md) can compile its own SATOR source to WebAssembly. Run `python3 tools/seed.py opera/compiler.sator -o compiler.wasm` with Lean 4.36.0 to build and check the first generation without Rust. Check that the compiler reproduces itself in Lean with `tenet verify opera/compiler.sator --self-host --wasm compiler.wasm`. Subsequent generations need only Node and the SATOR source. Python and Lean alone can build [scalar and binary64 Wasm applications](opera/README.md#compiling-applications-directly-from-source) and Linux x86-64 executables for [scalar](opera/README.md#linux-x86-64-executables) and [binary64](opera/README.md#binary64-linux-x86-64) programs.
 
 Create a local package with `arepo new demo`. Run `arepo list demo` to see its resolved sources, then `arepo check demo` and `arepo build demo`. AREPO resolves local `require` declarations inside the package root. There is no remote registry yet.
 
@@ -415,6 +415,9 @@ Use `--target wasm` to build a standalone module for these pure kernels.
 covers the Rust translation and, with `--wasm FILE`, the exact module bytes.
 The [standalone reviewer](opera/README.md#standalone-binary64-translation)
 can check a Wasm file directly from the source, contract and observation.
+The [binary64 Linux writer](opera/README.md#binary64-linux-x86-64)
+emits a static x86-64 executable. Lean checks every byte and replays
+the decoded instruction groups for that invocation.
 The [binary64 PTX writer](opera/README.md#binary64-ptx) uses that module
 as its intermediate. Lean checks the entire PTX file and evaluates the
 register schedule for the supplied inputs. The [binary64 Verilog writer](opera/README.md#binary64-verilog)

@@ -436,6 +436,55 @@ with the same output on one input. The [isolated test](../tools/check_direct64.p
 rebuilds the compiler and checks its output with an empty PATH after
 creating the initial compiler.
 
+### Checking binary64 Linux executables
+
+Use [the checked builder](../opera/README.md#binary64-linux-x86-64) or
+`tenet verify source.sator --binary64 --elf FILE --result VALUE -- INPUTS...`.
+Supply contracts with `--contract`. The reviewer accepts a regular file up
+to 1 MiB. It independently derives a closed Wasm from the source, checks
+any supplied `--wasm` file against it, decodes the module and checks the
+reported result and all supplied laws for the given arguments. The direct
+protocol accepts neither an evidence directory nor a proof script.
+
+[Native.sound](../proof/FloatElf.lean) requires the exact header, startup,
+every code block, padding and EOF. The flat program decoded from Wasm must
+evaluate to the same bits as the source and the decoded Wasm. An additional
+[decoder](../proof/FloatX86.lean) reads the ELF itself without source, Wasm
+or a compiler schedule. It extracts the entry pointer, word mask,
+displacements, constants, condition codes and arithmetic operations. Its
+execution on raw arguments must agree as well. It groups fixed sequences
+into operations and assumes their canonical shape, so it must run together
+with the exact file check. It is unsuitable for general x86 executables.
+[FloatX86Ops](../proof/FloatX86Ops.lean) proves agreement for the encoded
+six F64 comparisons and four binary arithmetic sequences for all operand
+bits in the grouped model, including unordered comparisons.
+
+[OperaPipeline.native_application](../proof/OperaApplication.lean) joins the
+two executed SATOR stages to acceptance. The caller must pass the same
+source bytes, laws, invocation and artifacts across the I/O boundary.
+[standalone_targets](../proof/FloatAgreement.lean) relates independently
+accepted Linux, PTX and Verilog artifacts for a common request. The three
+intermediate modules are identical. ELF and Verilog encode the same flat
+program. The source, Wasm, decoded CPU groups, PTX register and ROM models
+agree on this input.
+
+The binary64 Wasm subset applies, with a 128 KiB intermediate, at most
+256 functions, 64 arguments per function, 4 to 255 local slots per
+function including scratch space, and at most 16378 fixed 64-byte blocks.
+The runtime checks 1024 data slots, 63 nested calls and 2000000 executed
+blocks. Other compiler, source and replay budgets can reject inputs earlier.
+
+Trust remains in the source specification, Soft64 operations, instruction
+group semantics, ABI, Linux startup and I/O, Lean, the launcher and the
+identity of the reviewed and executed file. The model begins with decoded
+numeric arguments and ends at the outer return. The proof does not cover
+individual x86 instructions, real SSE2 behavior, OS execution, termination
+or other invocations. The [Linux tests](../tools/check_elf64.py) execute
+trusted fixtures, compare synthetic boundary cases against host arithmetic
+and require rejection of altered files and valid code for the wrong source.
+A separate Lean-only test changes an addition to subtraction and checks the
+decoded result without the file equality gate.
+
 ### Checking binary64 PTX
 
 Use [OPERA's PTX commands](../opera/README.md#binary64-ptx) for pure
@@ -590,6 +639,7 @@ python3 tools/check_verdict.py target/debug/tenet
 python3 tools/check_float_verdict.py target/debug/tenet
 python3 tools/check_float_wasm.py target/debug/tenet
 python3 tools/check_direct64.py target/debug/tenet
+python3 tools/check_elf64.py target/debug/tenet
 python3 tools/check_ptx64.py target/debug/tenet
 python3 tools/check_fpu64.py
 python3 tools/check_rtl64.py target/debug/tenet

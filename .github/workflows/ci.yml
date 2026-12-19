@@ -158,6 +158,8 @@ jobs:
         run: python3 tools/check_devices.py target/debug/tenet
       - name: Check binary64 PTX translation, register execution and compiler fault rejection
         run: python3 tools/check_ptx64.py target/debug/tenet
+      - name: Run binary64 Linux executables and check decoded instruction groups and ELF mutations
+        run: python3 tools/check_elf64.py target/debug/tenet
       - name: Verify binary64 ROMs, reject hardware changes and simulate RTL and iCE40 cells
         run: python3 tools/check_rtl64.py target/debug/tenet
       - name: Route and simulate the binary64 kernel from its unpacked iCE40 bitstream
