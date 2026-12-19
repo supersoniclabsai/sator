@@ -41,14 +41,17 @@ function grid(cx,cy,r,col,phase=0){
   stroke(col,1.18);c.restore();
 }
 function title(){
+  const cx=1013, cy=240, cell=63, side=cell*5, half=side/2;
+  // Sora capitals extend 117 px above and 5 px below their baseline.
+  // Align the ink center to the horizontal TENET row.
+  const baseline = cy + (117 - 5) / 2;
   c.drawImage(logo,68,74,268,28.5);
   c.font="600 153px Sora";
   let left=58;
   for(const ch of "SATOR"){
-    type(ch,left,318,153,ink,"left","Sora",600);
+    type(ch,left,baseline,153,ink,"left","Sora",600);
     left+=c.measureText(ch).width-8;
   }
-  const cx=1013, cy=240, cell=63, side=cell*5, half=side/2;
   rule(634,cy,1400,cy);rule(cx,17,cx,463);
   for(const sign of [-1,1]){
     c.save();c.translate(cx,cy); c.scale(sign,sign);
@@ -182,6 +185,8 @@ function print(name,w,h,count,fn){
   execFileSync("ffmpeg",["-loglevel","error","-y","-f","rawvideo","-pixel_format","rgba","-video_size",w+"x"+h,"-framerate","9","-i","pipe:0","-filter_complex","split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=none:diff_mode=rectangle","-loop","0","media/"+name+".gif"],{input:Buffer.concat(frames)});
 }
 print("sator",1440,480,1,title);
-print("carry",1056,414,54,carry);
-print("net",1056,366,54,net);
-print("benchmark",1056,402,108,chart);
+if (!process.argv.includes("--cover")) {
+  print("carry",1056,414,54,carry);
+  print("net",1056,366,54,net);
+  print("benchmark",1056,402,108,chart);
+}
