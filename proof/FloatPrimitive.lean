@@ -178,7 +178,7 @@ theorem machine_sound {op : Op} {f : Func} (h : machineGate op f) : f = method o
 
 /-- No contract or observation can stand in for the all-input translation.
     The selected entry has exactly two F64 parameters, in operand order. -/
-def check (sources : List String) (name : String) (file : WasmBytes.Data) : Bool :=
+def checkWith (accept : Op → Bool) (sources : List String) (name : String) (file : WasmBytes.Data) : Bool :=
   match read sources [] with
   | .error _ => false
   | .ok p =>
@@ -189,18 +189,18 @@ def check (sources : List String) (name : String) (file : WasmBytes.Data) : Bool
       | none => false
       | some g =>
         f.decl.name == name && Web.image p name id == some file &&
-        [Op.add,.sub,.mul,.div,.minimum,.maximum].any (fun op => sourceGate op f && machineGate op g)
+        [Op.add,.sub,.mul,.div,.minimum,.maximum].any (fun op => sourceGate op f && machineGate op g && accept op)
     | _,_ => false
 
-theorem sound {sources : List String} {name : String} {file : WasmBytes.Data}
-    (ok : check sources name file) :
-    ∃ p id f op, read sources [] = .ok p ∧ p.defs[id]? = some f ∧ f.decl.name = name ∧
+theorem sound_with {accept : Op → Bool} {sources : List String} {name : String} {file : WasmBytes.Data}
+    (ok : checkWith accept sources name file) :
+    ∃ p id f op, accept op ∧ read sources [] = .ok p ∧ p.defs[id]? = some f ∧ f.decl.name = name ∧
       f.decl.ret = 64 ∧ Web.image p name id = some file ∧
       (∃ a b, f.decl.args = [(a,64),(b,64)] ∧ a ≠ b ∧ f.body = .ret (expression op a b)) ∧
       ∀ x y : Bits,
         applyMethod p.defs f [x.toNat,y.toNat] = .ok (eval op x y).toNat ∧
         runModule file name [x.toNat,y.toNat] = some (.double (observe (eval op x y))) := by
-  unfold check at ok
+  unfold checkWith at ok
   split at ok
   · contradiction
   rename_i p source
@@ -212,11 +212,25 @@ theorem sound {sources : List String} {name : String} {file : WasmBytes.Data}
   · contradiction
   rename_i g chosen
   simp only [Bool.and_eq_true,beq_iff_eq,List.any_eq_true] at ok
-  obtain ⟨⟨named,image⟩,op,_,src,machine⟩ := ok
+  obtain ⟨⟨named,image⟩,op,_,⟨src,machine⟩,extra⟩ := ok
   obtain ⟨ret,a,b,params,ne,body⟩ := source_sound src
   rw [machine_sound machine] at chosen
-  exact ⟨p,_,f,op,source,entry,named,ret,image,⟨a,b,params,ne,body⟩,fun x y =>
+  exact ⟨p,_,f,op,extra,source,entry,named,ret,image,⟨a,b,params,ne,body⟩,fun x y =>
     ⟨source_run _ _ _ _ _ params body ne x y,file_run decoded chosen x y⟩⟩
 
+def check := checkWith (fun _ => true)
+
+theorem sound {sources : List String} {name : String} {file : WasmBytes.Data}
+    (ok : check sources name file) :
+    ∃ p id f op, read sources [] = .ok p ∧ p.defs[id]? = some f ∧ f.decl.name = name ∧
+      f.decl.ret = 64 ∧ Web.image p name id = some file ∧
+      (∃ a b, f.decl.args = [(a,64),(b,64)] ∧ a ≠ b ∧ f.body = .ret (expression op a b)) ∧
+      ∀ x y : Bits,
+        applyMethod p.defs f [x.toNat,y.toNat] = .ok (eval op x y).toNat ∧
+        runModule file name [x.toNat,y.toNat] = some (.double (observe (eval op x y))) := by
+  obtain ⟨p,id,f,op,_,h⟩ := sound_with ok
+  exact ⟨p,id,f,op,h⟩
+
+#print axioms sound_with
 #print axioms sound
 end Sator.FloatSource.Machine.Primitive
