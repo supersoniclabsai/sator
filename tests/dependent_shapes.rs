@@ -39,6 +39,34 @@ kernel def main():U32
  b=buffer(1000,8)
  return concat(a,99)+matrix(9,99,b)
 end"#;
+const LATE: &str = r#"
+kernel def shape(n:U32):Fin(n+2)
+  return 0 % (n+2)
+end
+kernel def make(k:U32):Vec(U32,k)
+  return buffer(k,0)
+end
+kernel def main(n:U32,i:Fin(n)):U32
+  a = make(n+2)
+  dst = buffer(1,0)
+  dst[shape(n)] = a[i]
+  return 0
+end"#;
+const SIBLINGS: &str = r#"
+kernel def make(k:U32):Vec(U32,k)
+  return buffer(k,0)
+end
+kernel def f(depth:U32,x:U32,n:U32,i:Fin(n),offset:U32):Fin(x+2)
+  if depth == 0
+    return offset % (x+2)
+  end
+  a = make(n+2)
+  pair = f(depth-1,n,n,i,0) + f(depth-1,n,n,i,a[i])
+  return pair % (x+2)
+end
+kernel def main(n:U32,i:Fin(n)):U32
+  return f(1,0,n,i,0)
+end"#;
 const ROWS: &str = r#"
 kernel def row(i:U32, width:U32):Vec(U32,width)
   return buffer(width,100+i)
@@ -260,6 +288,38 @@ end";
 }
 
 #[test]
+fn assignment_cannot_borrow_evidence_from_a_later_index() {
+    // With n = U32::MAX, n + 2 as a data word is one. A destination
+    // check of the exact sum would come too late to justify a[1].
+    reject(LATE, "vector index");
+    let first = LATE.replace("dst[shape(n)] = a[i]", "a[i] = shape(n)");
+    let dir = build("checked-value-first", &first);
+    assert_eq!(dir.run("./app", &["6", "5"], true), b"0\n");
+    let out = Command::new(dir.0.join("app"))
+        .args(["4294967295", "1"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success() && out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("dimension overflow"));
+    parse(&LATE.replace("dst[shape(n)]", "k = shape(n)\n  dst[k]"));
+}
+
+#[test]
+fn both_recursive_siblings_need_independent_bounds() {
+    for op in [
+        "f(depth-1,n,n,i,0) + f(depth-1,n,n,i,a[i])",
+        "f(depth-1,n,n,i,a[i]) + f(depth-1,n,n,i,0)",
+        "max(f(depth-1,n,n,i,0),f(depth-1,n,n,i,a[i]))",
+        "min(f(depth-1,n,n,i,a[i]),f(depth-1,n,n,i,0))",
+    ] {
+        let source = SIBLINGS.replace("f(depth-1,n,n,i,0) + f(depth-1,n,n,i,a[i])", op);
+        reject(&source, "vector index");
+        let safe = source.replace("pair = ", "prior = f(0,n,n,i,0)\n  pair = ");
+        assert!(parse(&safe).rust("main").unwrap().contains("fork_join(||"));
+    }
+}
+
+#[test]
 fn invalid_roots_overflow_and_expansion_fail_closed() {
     for (size, reason) in [
         ("4294967295+1", "dimension overflow"),
@@ -355,7 +415,9 @@ fn replay_actual_shape_order_before_publishing_a_combined_proof() {
         dir.run(TENET, &["prove", "matrix.sator"], true),
         b"Lean proved 6 dependent obligations\n"
     );
-    for source in [JOIN, ROWS, PAIR, CONSTANTS] {
+    let first = LATE.replace("dst[shape(n)] = a[i]", "a[i] = shape(n)");
+    let prior = SIBLINGS.replace("pair = ", "prior = f(0,n,n,i,0)\n  pair = ");
+    for source in [JOIN, ROWS, PAIR, CONSTANTS, &first, &prior] {
         dir.file("test.sator", source);
         dir.run(TENET, &["prove", "test.sator"], true);
     }
