@@ -107,6 +107,7 @@ struct Options {
     compiler_wasm: Option<String>,
     unified_wasm: Option<String>,
     kernel_replay: Option<(String, String)>,
+    word_output: bool,
     self_host: bool,
     tensor_wasm: bool,
     wasm_file: Option<String>,
@@ -687,7 +688,11 @@ fn kernel_command(o: &Options, sources: &[(&str, &str)], session: &mut Session) 
             let image = session.assemble(o, m.ptx(&o.entry)?)?;
             opera::standalone(o, &m.gpu_host(&o.entry, image)?, true)
         }
-        "run" | "build" | "rust" => opera::standalone(o, &m.rust(&o.entry)?, false),
+        "run" | "build" | "rust" => {
+            let mut native = o.clone();
+            native.word_output = m.word_output(&o.entry)?;
+            opera::standalone(&native, &m.rust(&o.entry)?, false)
+        }
         _ => {
             Err("kernel modules support check, lean, prove, run, build, ptx, cubin, sass, cuda and rust".into())
         }
