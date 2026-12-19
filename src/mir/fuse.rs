@@ -2,7 +2,7 @@
 //! Values are immutable definition IDs. A copy is another use of the ID,
 //! binary continuations become one instruction and discarded work is pruned.
 
-use super::{net::Domain, remap, Id, Inst, Op, Ty, MAX_WORK};
+use super::{comparison, net::Domain, remap, Id, Inst, Op, Ty, MAX_WORK};
 use std::collections::HashMap;
 
 pub(super) struct Symbols {
@@ -116,12 +116,19 @@ impl Symbols {
     fn compare(&self, op: Op, x: Id, y: Id, left: Option<u32>, right: Option<u32>) -> Option<bool> {
         let (lo_x, hi_x) = (self.required(x, left), self.mask(x));
         let (lo_y, hi_y) = (self.required(y, right), self.mask(y));
-        match op {
-            Op::Lt | Op::Ge if hi_x < lo_y => Some(op == Op::Lt),
-            Op::Lt | Op::Ge if hi_y <= lo_x => Some(op == Op::Ge),
-            Op::Gt | Op::Le if hi_y < lo_x => Some(op == Op::Gt),
-            Op::Gt | Op::Le if hi_x <= lo_y => Some(op == Op::Le),
-            Op::Eq | Op::Ne if lo_x & hi_y != lo_x || lo_y & hi_x != lo_y => Some(op == Op::Ne),
+        // The checked SATOR pass decides strict order. Reverse operands
+        // for greater-than and complement known answers for weak order.
+        let answer = match op {
+            Op::Lt | Op::Ge => comparison::decide_lt(lo_x, hi_x, lo_y, hi_y),
+            Op::Gt | Op::Le => comparison::decide_lt(lo_y, hi_y, lo_x, hi_x),
+            Op::Eq | Op::Ne => {
+                return comparison::disjoint(lo_x, hi_x, lo_y, hi_y).then_some(op == Op::Ne);
+            }
+            _ => return None,
+        };
+        match answer {
+            0 => Some(matches!(op, Op::Ge | Op::Le)),
+            1 => Some(matches!(op, Op::Lt | Op::Gt)),
             _ => None,
         }
     }

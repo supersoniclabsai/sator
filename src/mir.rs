@@ -7,6 +7,7 @@
 
 use crate::ir::{Function, Id, Inst, Op, Program, Ty};
 
+mod comparison;
 mod fuse;
 mod link;
 mod net;

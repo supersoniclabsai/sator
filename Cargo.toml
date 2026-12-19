@@ -16,3 +16,7 @@ strip = "symbols"
 
 [lints.rust]
 unsafe_code = "forbid"
+
+[[example]]
+name = "bootstrap"
+path = "tools/bootstrap.rs"

@@ -1,0 +1,18 @@
+law ordered_sound(x: U32, y: U32, lx: U32, hx: U32, ly: U32, hy: U32)
+  answer = decide_lt(lx, hx, ly, hy)
+  if (lx <= x) & (x <= hx) & (ly <= y) & (y <= hy)
+    (answer == 2) | ((answer == 1) & (x < y)) | ((answer == 0) & (x >= y))
+  else
+    true
+  end
+end
+
+law masks_sound(x: U32, y: U32, lx: U32, hx: U32, ly: U32, hy: U32)
+  valid_x = ((lx & x) == lx) & ((x & hx) == x)
+  valid_y = ((ly & y) == ly) & ((y & hy) == y)
+  if valid_x & valid_y & disjoint(lx, hx, ly, hy)
+    x != y
+  else
+    true
+  end
+end

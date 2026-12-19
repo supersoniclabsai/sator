@@ -1,0 +1,18 @@
+# For all x and y in the two inclusive intervals, decide x < y.
+# 1 means always true, 0 always false, 2 keeps the comparison.
+def decide_lt(lo_x: U32, hi_x: U32, lo_y: U32, hi_y: U32): U32
+  if hi_x < lo_y
+    1
+  else
+    if hi_y <= lo_x
+      0
+    else
+      2
+    end
+  end
+end
+
+# Lower masks contain required bits. Upper masks contain possible bits.
+def disjoint(lo_x: U32, hi_x: U32, lo_y: U32, hi_y: U32): Bool
+  ((lo_x & hi_y) != lo_x) | ((lo_y & hi_x) != lo_y)
+end
