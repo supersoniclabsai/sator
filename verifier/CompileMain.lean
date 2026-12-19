@@ -7,7 +7,9 @@ open Sator.OperaPipeline
 
 open Lean in
 run_cmd do
-  for decl in [`Sator.OperaPipeline.Portable.scalar_device, `Sator.OperaPipeline.Portable.fp_device,
+  for decl in [`Sator.OperaPipeline.Trace.Observed.linear,
+               `Sator.KernelSource.Web.Machine.Compilation.Generates.linear,
+               `Sator.OperaPipeline.Portable.scalar_device, `Sator.OperaPipeline.Portable.fp_device,
                `Sator.OperaPipeline.Trace.sound, `Sator.OperaPipeline.Trace.scalar_sound,
                `Sator.OperaPipeline.Trace.scalar_writer, `Sator.OperaPipeline.rebuilt_scalar,
                `Sator.OperaPipeline.rebuilt_binary64, `Sator.OperaPipeline.rebuilt_device64,

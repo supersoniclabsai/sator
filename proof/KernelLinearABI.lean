@@ -40,8 +40,7 @@ theorem transfers_eq (methods : List Method) (id : Nat) (input : List Nat) (fuel
   cases st : start input with
   | none => simp
   | some h =>
-    simp only [Option.bind_eq_bind,Option.bind_some,traced_eq (start_valid st).1]
-    rfl
+    simp only [Option.bind_eq_bind,Option.bind_some,traced_eq (start_valid st).1] <;> rfl
 
 def emit (methods : List Method) (id : Nat) (input : List Nat) (fuel : Nat) :
     Option (List Nat) := do

@@ -73,6 +73,18 @@ theorem executed {compiler src name : String} {seed wasm input output : Data} {c
     Generates compiler seed src name wasm ∧ Invocation.Accepted src name wasm input output count :=
   ⟨sound compilerOK,Invocation.sound kernelOK⟩
 
+theorem Generates.linear {compiler src name : String} {seed wasm : Data}
+    (ok : Generates compiler seed src name wasm) :
+    ∃ decls methods id,
+      read compiler = .ok decls ∧ decls.findIdx? (·.name == "compile") = some id ∧
+      Linked decls decls methods ∧ image methods "compile" id = seed ∧
+      decodeImage methods seed = some methods ∧
+      Linear.emit methods id (request compiler "compile") budget = some seed ∧
+      Linear.emit methods id (request src name) budget = some wasm := by
+  simpa only [Generates,Linear.emit_eq] using ok
+
+#print axioms Generates.linear
+
 #print axioms checked
 #print axioms executed
 end Sator.KernelSource.Web.Machine.Compilation

@@ -5,7 +5,10 @@ import Lean
 open Sator.KernelSource.Web
 open Lean in
 run_cmd do
-  for decl in [`Sator.KernelSource.Web.check_sound, `Sator.KernelSource.Web.allocation_fits,
+  for decl in [`Sator.KernelSource.Web.Machine.linear_replay,
+               `Sator.KernelSource.Web.Machine.Invocation.linear_sound,
+               `Sator.KernelSource.Web.Machine.Compilation.Generates.linear,
+               `Sator.KernelSource.Web.check_sound, `Sator.KernelSource.Web.allocation_fits,
                `Sator.KernelSource.Web.access_fits, `Sator.KernelSource.Web.Machine.code_inverse,
                `Sator.KernelSource.Web.Machine.replay_sound,
                `Sator.KernelSource.Web.Machine.Invocation.sound,

@@ -5,7 +5,8 @@ open Sator.OperaPipeline
 
 open Lean in
 run_cmd do
-  for decl in [`Sator.OperaPipeline.Portable.law_results,
+  for decl in [`Sator.OperaPipeline.Trace.Observed.linear,
+               `Sator.OperaPipeline.Portable.law_results,
                `Sator.OperaPipeline.Portable.reviewLaws_sound,
                `Sator.OperaPipeline.Portable.reviewSlots_sound,
                `Sator.OperaPipeline.Portable.reviewSlotReference_sound,

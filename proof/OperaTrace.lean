@@ -96,6 +96,20 @@ theorem sound {compiler src name : String} {seed wasm : Data} {stages : List Sta
   rw [bounded]
   rfl
 
+/-- The same modeled word addresses and runtime helpers produce both
+    the compiler fixed point and each observed stage's complete vector. -/
+theorem Observed.linear {compiler src name : String} {seed wasm : Data} {stages : List Stage}
+    (ok : Observed compiler seed src name wasm stages) :
+    ∃ ds methods id events, KernelSource.read compiler = .ok ds ∧
+      ds.findIdx? (·.name == "compile") = some id ∧ Linked ds ds methods ∧
+      image methods "compile" id = seed ∧ decodeImage methods seed = some methods ∧
+      Linear.emit methods id (request compiler "compile") budget = some seed ∧
+      resolve ds stages = some events ∧
+      Linear.transfers methods id (request src name) budget = some (wasm,some events) := by
+  simpa only [Observed,Linear.emit_eq,Linear.transfers_eq] using ok
+
+#print axioms Observed.linear
+
 def scalarPlan (src entry : String) (mir wasm : Data) : List Stage :=
   [("lower_linked", request src entry,mir),("scalar_wasm",mir,wasm)]
 
