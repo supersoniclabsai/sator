@@ -6,6 +6,7 @@ use std::thread;
 const WIDTH: usize = 16;
 const DEPTH: usize = 24;
 const PROBE: usize = 384;
+const LOCAL_WORDS: usize = 32;
 const FUEL: &str = "net interaction limit exhausted";
 const SPACE: &str = "net node limit exhausted during call";
 
@@ -29,6 +30,9 @@ pub(super) struct Query {
 // All code implementations come from the checked, closed plan. Definition
 // zero is its entry. The generated code never embeds user-supplied names.
 pub(super) trait Code: Sync {
+    // Generated initializers specialize each wire index. Interpreted
+    // instructions retain the ordinary vector path.
+    const LOCAL_FRAMES: bool = false;
     fn max_nodes(&self) -> usize;
     fn bool_mask(&self) -> usize;
     fn shape(&self, id: usize) -> Shape;
@@ -44,12 +48,16 @@ fn space<T>(count: usize) -> Result<Vec<T>> {
     Ok(v)
 }
 
+#[inline(always)]
+fn initialize(code: &impl Code, q: &Query, shape: Shape, local: &mut [u32]) {
+    local[..shape.inputs].copy_from_slice(&q.args[..shape.inputs]);
+    code.init(q.id, local);
+}
+
 fn prepare(code: &impl Code, q: Query, shape: Shape, words: &mut Vec<u32>) -> usize {
     let start = words.len();
     words.resize(start + shape.wires, 0);
-    let local = &mut words[start..];
-    local[..shape.inputs].copy_from_slice(&q.args[..shape.inputs]);
-    code.init(q.id, local);
+    initialize(code, &q, shape, &mut words[start..]);
     start
 }
 
@@ -164,9 +172,33 @@ impl Lane {
         })
     }
 
+    #[inline(always)]
+    fn deliver(&mut self, dest: usize, value: u32) {
+        if let Some(parent) = self.stack.last() {
+            self.words[parent.start + dest] = value;
+        } else {
+            self.answer = Some(value);
+        }
+    }
+
+    #[inline(always)]
+    fn transient(&mut self, code: &impl Code, q: &Query, shape: Shape) {
+        let mut temporary = [0; LOCAL_WORDS];
+        let local = &mut temporary[..shape.wires];
+        initialize(code, q, shape, local);
+        if shape.tail {
+            let mut child = code.child(q.id, 0, local);
+            child.out = q.out;
+            self.pending = Some(child);
+        } else {
+            self.deliver(q.out, code.finish(q.id, local));
+        }
+        self.used -= shape.nodes;
+    }
+
     // A paused lane owns its pending query and all retained frames.
     // Resuming a forwarded call leaves the sibling counter untouched.
-    fn advance(&mut self, code: &impl Code, credit: &mut usize) -> Result<()> {
+    fn advance<C: Code>(&mut self, code: &C, credit: &mut usize) -> Result<()> {
         while self.answer.is_none() {
             let q = if let Some(q) = self.pending {
                 q
@@ -178,11 +210,7 @@ impl Lane {
                     self.used -= top.nodes;
                     let dest = top.out;
                     self.stack.pop();
-                    if let Some(parent) = self.stack.last() {
-                        self.words[parent.start + dest] = v;
-                    } else {
-                        self.answer = Some(v);
-                    }
+                    self.deliver(dest, v);
                     continue;
                 }
                 code.child(top.id, top.next, &self.words[top.start..])
@@ -199,6 +227,12 @@ impl Lane {
             if self.pending.take().is_none() {
                 self.stack.last_mut().expect("active continuation").next += 1;
             }
+            // A leaf returns a word and a tail transfers an owned query.
+            // Neither needs these wires at the next yield. See TransientFrames.
+            if C::LOCAL_FRAMES && shape.wires <= LOCAL_WORDS && (shape.tail || shape.calls == 0) {
+                self.transient(code, &q, shape);
+                continue;
+            }
             let start = prepare(code, q, shape, &mut self.words);
             if shape.tail {
                 let mut child = code.child(q.id, 0, &self.words[start..]);
@@ -210,11 +244,7 @@ impl Lane {
                 let v = code.finish(q.id, &mut self.words[start..]);
                 self.words.truncate(start);
                 self.used -= shape.nodes;
-                if let Some(parent) = self.stack.last() {
-                    self.words[parent.start + q.out] = v;
-                } else {
-                    self.answer = Some(v);
-                }
+                self.deliver(q.out, v);
             } else {
                 self.stack.push(Return {
                     id: q.id,
@@ -372,6 +402,117 @@ pub(super) fn run(code: &impl Code, args: &[u32], limits: Limits) -> Result<u32>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A retained parent calls a tail frame that forwards all its arguments
+    // to a leaf. Its second child is a nullary leaf.
+    struct Frames(usize);
+
+    impl Code for Frames {
+        const LOCAL_FRAMES: bool = true;
+
+        fn max_nodes(&self) -> usize {
+            self.0
+        }
+        fn bool_mask(&self) -> usize {
+            0
+        }
+        fn shape(&self, id: usize) -> Shape {
+            let width = if id == 0 { 2 } else { self.0 };
+            Shape {
+                inputs: if matches!(id, 1 | 2) { MAX_ARITY } else { 0 },
+                calls: [2, 1, 0, 0][id],
+                tail: id == 1,
+                nodes: width,
+                wires: width,
+                cost: [2, 3, 5, 7][id],
+            }
+        }
+        fn init(&self, id: usize, w: &mut [u32]) {
+            let shape = self.shape(id);
+            assert_eq!(w.len(), shape.wires);
+            for (i, value) in w[..shape.inputs].iter().enumerate() {
+                assert_eq!(*value, i as u32 + 1);
+            }
+            assert!(w[shape.inputs..].iter().all(|&v| v == 0));
+            if id != 0 {
+                w[shape.wires - 1] = 50 + id as u32;
+            }
+        }
+        fn child(&self, id: usize, site: usize, w: &[u32]) -> Query {
+            match (id, site) {
+                (0, 0) => Query {
+                    id: 1,
+                    out: 1,
+                    args: std::array::from_fn(|i| i as u32 + 1),
+                },
+                (1, 0) => {
+                    assert_eq!(w[self.0 - 1], 51);
+                    Query {
+                        id: 2,
+                        out: self.0 - 1,
+                        args: w[..MAX_ARITY].try_into().unwrap(),
+                    }
+                }
+                (0, 1) => Query {
+                    id: 3,
+                    ..Query::default()
+                },
+                _ => unreachable!(),
+            }
+        }
+        fn finish(&self, id: usize, w: &mut [u32]) -> u32 {
+            match id {
+                0 => w[0] - w[1],
+                2 | 3 => w[self.0 - 1],
+                _ => unreachable!(),
+            }
+        }
+    }
+
+    #[test]
+    fn leaf_and_forwarded_wires_expire_before_yield() {
+        for width in [LOCAL_WORDS - 1, LOCAL_WORDS, LOCAL_WORDS + 1, 1024] {
+            let plan = Frames(width);
+            let mut lane = Lane::new(Query::default(), width + 2).unwrap();
+            let mut credit = 5;
+            lane.advance(&plan, &mut credit).unwrap();
+            assert_eq!((credit, lane.used), (0, 2));
+            assert_eq!(lane.words, [0, 0]);
+            assert_eq!(lane.stack[0].next, 1);
+            let child = lane.pending.unwrap();
+            assert_eq!((child.id, child.out), (2, 1));
+
+            credit = 5;
+            lane.advance(&plan, &mut credit).unwrap();
+            assert_eq!((credit, lane.used), (0, 2));
+            assert!(lane.pending.is_none());
+            assert_eq!(lane.stack[0].next, 1);
+            assert_eq!(lane.words, [0, 52]);
+
+            credit = 7;
+            lane.advance(&plan, &mut credit).unwrap();
+            assert_eq!((credit, lane.used, lane.answer), (0, 0, Some(1)));
+            assert!(lane.stack.is_empty() && lane.words.is_empty());
+        }
+    }
+
+    #[test]
+    fn fuel_yield_precedes_a_transient_node_error() {
+        for width in [LOCAL_WORDS, LOCAL_WORDS + 1] {
+            let plan = Frames(width);
+            let mut lane = Lane::new(Query::default(), width + 1).unwrap();
+            let mut credit = 4;
+            lane.advance(&plan, &mut credit).unwrap();
+            assert_eq!((credit, lane.used), (2, 2));
+            assert_eq!(lane.stack[0].next, 0);
+            credit += 1;
+            assert_eq!(lane.advance(&plan, &mut credit).unwrap_err(), SPACE);
+            assert_eq!((credit, lane.used), (3, 2));
+            assert_eq!(lane.stack[0].next, 0);
+            assert_eq!(lane.words, [0, 0]);
+            assert!(lane.answer.is_none());
+        }
+    }
 
     #[test]
     fn partial_rows_keep_workers_isolated_and_return_slots_unique() {

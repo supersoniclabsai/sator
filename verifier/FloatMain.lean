@@ -7,7 +7,8 @@ open Sator.FloatSource
 
 open Lean in
 run_cmd do
-  for decl in [`Sator.FloatSource.accepted_sound, `Sator.FloatSource.Web.direct_sound,
+  for decl in [`Sator.FloatSource.X64.Primitive.sound, `Sator.FloatSource.Circuit.Primitive.sound,
+               `Sator.FloatSource.Gpu.Primitive.sound, `Sator.FloatSource.Machine.Primitive.sound, `Sator.FloatSource.accepted_sound, `Sator.FloatSource.Web.direct_sound,
                `Sator.FloatSource.Web.accepted_wasm_sound, `Sator.FloatSource.Machine.run_sound,
                `Sator.FloatSource.Machine.bundle_direct, `Sator.FloatSource.Gpu.sound,
                `Sator.FloatSource.Circuit.sound, `Sator.FloatSource.Native.sound] do
@@ -60,8 +61,35 @@ def main (args : List String) : IO Unit := do
     | "elf" :: file :: rest => (some file,rest)
     | _ => (none,paths)
   unless elf.isSome == (dir == "--direct-elf") do throw (IO.userError "unexpected ELF request")
-  let (paths,rest) := paths.span (fun path => path != "observe" && path != "predict")
+  let (paths,rest) := paths.span (fun path => path != "observe" && path != "predict" && path != "all-inputs")
   unless 0 < n && n ≤ paths.length && paths.length ≤ 64 do throw (IO.userError "invalid file count")
+  if rest == ["all-inputs"] then
+    unless ["--direct-wasm","--direct-ptx","--direct-verilog","--direct-elf"].contains dir && n == paths.length do
+      throw (IO.userError "all-input review requires direct Wasm and no contracts")
+    let some path := wasm | throw (IO.userError "missing Wasm file")
+    let sources ← paths.mapM source
+    let bytes ← readBytes path 1048576
+    let raw := bytes.data.toList.map UInt8.toNat
+    if let some target := elf then
+      let image ← readBytes target 1048576
+      unless X64.Primitive.check sources name raw (image.data.toList.map UInt8.toNat) do
+        throw (IO.userError "unsupported binary64 primitive or mismatched Wasm or ELF artifact")
+      return ← IO.println "TENET_ACCEPT binary64-all-inputs-elf 0"
+    if let some target := rtl then
+      let image ← readBytes target 1048576
+      let lib ← readBytes "hardware.v" 131072
+      unless Circuit.Primitive.check (lib.data.toList.map UInt8.toNat) sources name raw
+          (image.data.toList.map UInt8.toNat) do
+        throw (IO.userError "unsupported binary64 primitive or mismatched Wasm or Verilog artifact")
+      return ← IO.println "TENET_ACCEPT binary64-all-inputs-verilog 0"
+    if let some target := ptx then
+      let image ← readBytes target 1048576
+      unless Gpu.Primitive.check sources name raw (image.data.toList.map UInt8.toNat) do
+        throw (IO.userError "unsupported binary64 primitive or mismatched Wasm or PTX artifact")
+      return ← IO.println "TENET_ACCEPT binary64-all-inputs-ptx 0"
+    unless Machine.Primitive.check sources name raw do
+      throw (IO.userError "expected a matching F64 Wasm entry with two parameters and a supported arithmetic chain or direct min/max")
+    return ← IO.println "TENET_ACCEPT binary64-all-inputs 0"
   let (answer,inputs) ← match rest with
     | "observe"::value::xs => pure (some value,xs)
     | "predict"::xs => pure (none,xs)

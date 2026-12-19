@@ -69,6 +69,123 @@ source and contract, then runs all 512 inputs. Reproducibility cannot
 exclude shared bugs. This adder verdict covers the adder artifact.
 Review the compiler itself separately before running it.
 
+## Portable compiler with device writers
+
+Run `python3 tools/package_opera.py -o OPERA.zip` with Python and Lean
+4.36.0 to package the source, replayed compiler, Node host, fixed RTL
+library and examples. The independent verifier stays in a separate
+trusted checkout. Extract the archive and follow its README.
+
+To build just the compiler, use the steps below. It includes the linked scalar and F64
+readers, bootstrap kernel compiler, Wasm writers and all six device
+writers. The following commands require Python and Lean 4.36.0.
+
+```sh
+export SATOR_LEAN="$(elan which lean)"
+python3 tools/assemble_opera.py --portable -o portable.sator
+python3 tools/seed.py portable.sator -o portable.wasm
+```
+
+Take `portable.wasm` and [opera.mjs](../tools/opera.mjs) to a Node host.
+The `--portable` flag calls the writers inside the module. The host needs
+no OPERA source tree for these commands.
+
+```sh
+node tools/opera.mjs portable.wasm examples/linked/main.sator --portable --linked -o linked.wasm
+node tools/opera.mjs portable.wasm examples/linked/main.sator --portable --elf -o linked.elf
+node tools/opera.mjs portable.wasm examples/checked64/tree.sator --portable --binary64 -o tree.wasm
+node tools/opera.mjs portable.wasm examples/checked64/tree.sator --portable --binary64 --ptx -o tree.ptx
+```
+
+The same flags accept `--entry NAME` before `-o`. A generic host can
+instead send the prefixed name directly through the vector ABI.
+
+| Input | Wasm | Linux x86-64 ELF | PTX | Verilog |
+| --- | --- | --- | --- | --- |
+| Linked scalar | `scalar:main` | `elf:main` | `ptx:main` | `rtl:main` |
+| F64 | `binary64:main` | `elf64:main` | `ptx64:main` | `rtl64:main` |
+
+Bootstrap kernels retain unprefixed entries. To reproduce the compiler,
+use `node tools/opera.mjs portable.wasm portable.sator -o next.wasm`.
+The F64 Verilog writer produces the instruction ROM and wrapper. To use
+it without adjacent files, run the first command below. Link the two
+fixed hardware sources in this order before verification or simulation.
+In a checkout, `--portable --binary64 --verilog` links them automatically.
+
+```sh
+node tools/opera.mjs portable.wasm examples/checked64/tree.sator --entry rtl64:main -o wrapper.v
+cat wrapper.v opera/fpu64.v opera/rtl64.v > tree.v
+```
+
+Node runs a trusted compiler without checking contracts. To check the
+compiler, observed inputs and outputs, and application in Lean, pass the
+portable module to the existing `--unified-wasm` option.
+
+```sh
+target/debug/tenet verify examples/linked/main.sator --contract examples/linked/spec.sator \
+  --unified-wasm portable.wasm --wasm linked.wasm --elf linked.elf
+python3 tools/verify.py examples/checked64/tree.sator --binary64 --contract examples/checked64/spec.sator \
+  --unified-wasm portable.wasm --wasm tree.wasm --ptx tree.ptx --result 33153 --arg 257 --arg 1.0000000000000002
+```
+
+For [F64 arithmetic chains and direct min/max](../research/independent-verification.md#universal-binary64-arithmetic-translations),
+pass `--all-inputs` without a contract, result or arguments. This checks
+the selected device artifact and the Wasm for every pair of input bits.
+Use `--all-targets ELF PTX VERILOG` with `--wasm` and `--unified-wasm`
+to [check the whole set](../proof/OperaReview.lean) in one invocation.
+This requires the portable profile. Lean reads the original source and
+each artifact once and shares the bytes across all four checks.
+
+The [portable proof](../proof/OperaPortable.lean) checks the device call
+as well as the Wasm call. The [compact profile](#one-compiler-module-for-three-wasm-targets)
+keeps only the three Wasm paths in the module and rebuilds device writers
+from separate sources. Both require a reviewed checkout or embedded
+reviewer. See [what remains trusted](../research/independent-verification.md#unified-device-review).
+
+## Checked four-target builds
+
+Start with Python, Lean 4.36.0 and a reviewed checkout. This builds
+OPERA itself from SATOR and uses its translated methods to compile the
+application. It requires no bootstrap binary, Node or Rust toolchain.
+The output directory must be new.
+
+```sh
+export SATOR_LEAN="$(elan which lean)"
+python3 tools/compile_sator.py examples/linked/main.sator --contract examples/linked/spec.sator \
+  --from-source --all-targets -o build
+```
+
+After the joint verdict, `build/` contains `portable.wasm`, `app.wasm`,
+`app.elf`, `app.ptx` and `app.v`. The same option supports both binary64
+modes below. To reuse a [portable compiler](#portable-compiler-with-device-writers)
+instead, supply its path with `--unified-wasm`. This publishes only the
+four application files. The following example uses `portable.wasm` in
+the current directory.
+
+```sh
+export SATOR_LEAN="$(elan which lean)"
+python3 tools/compile_sator.py examples/linked/main.sator --contract examples/linked/spec.sator \
+  --unified-wasm portable.wasm --all-targets -o linked
+target/debug/tenet verify examples/linked/main.sator --contract examples/linked/spec.sator \
+  --unified-wasm portable.wasm --wasm linked/app.wasm --all-targets linked/app.elf linked/app.ptx linked/app.v
+```
+
+Scalar laws are proved for all modeled inputs. To check one recursive
+F64 invocation, provide its arguments and expected result. The second
+command repeats the review without the Rust launcher.
+
+```sh
+python3 tools/compile_sator.py examples/checked64/tree.sator --binary64 --contract examples/checked64/spec.sator \
+  --result 33153 --arg 257 --arg 1.0000000000000002 --unified-wasm portable.wasm --all-targets -o tree
+python3 tools/verify.py examples/checked64/tree.sator --binary64 --contract examples/checked64/spec.sator \
+  --result 33153 --arg 257 --arg 1.0000000000000002 --unified-wasm portable.wasm \
+  --wasm tree/app.wasm --all-targets tree/app.elf tree/app.ptx tree/app.v
+```
+
+For [universal F64 arithmetic](../research/independent-verification.md#universal-binary64-arithmetic-translations)
+use `--binary64 --all-inputs` without contracts, observations or arguments.
+See the [joint guarantee and trust boundary](../research/independent-verification.md#joint-portable-review).
+
 ## One compiler module for three Wasm targets
 
 The [SATOR driver](driver.sator) joins the bootstrap compiler, linked
@@ -450,6 +567,15 @@ is preserved and unrelated words are unchanged. The zero-fill fast path
 assumes the new cells were zero, as in fresh Wasm memory with a bump
 allocator. The model assumes aligned, writable word storage and uses
 the fixed block structure and instruction subset of these helpers.
+
+[KernelAllocations](../proof/KernelAllocations.lean) extends this result
+to finite sequences of calls with no intervening stores. Given an aligned
+cursor and a zeroed free region, `sequence_ok` proves that every checked
+read of every earlier vector still sees its original fill value in bounds
+and traps out of bounds. The remaining free region stays zeroed.
+`sequence_overflow` proves failure when the total including length words
+exceeds capacity. It makes no rollback claim about earlier allocations.
+
 The [engine test](../tools/check_kernel_memory.mjs) reads every element
 of synthetic vectors including exact-capacity allocations and checks
 overflow traps.

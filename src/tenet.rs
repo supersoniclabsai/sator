@@ -293,6 +293,15 @@ pub(crate) fn kernel_wasm_model() -> String {
         include_str!("../proof/Target.lean"),
         include_str!("../proof/Wasm.lean"),
         include_str!("../proof/WasmBytes.lean"),
+    ] {
+        append_module(&mut model, file);
+    }
+    append_kernel_modules(&mut model);
+    model
+}
+
+fn append_kernel_modules(model: &mut String) {
+    for file in [
         include_str!("../proof/KernelSource.lean"),
         include_str!("../proof/KernelWasm.lean"),
         include_str!("../proof/KernelMachine.lean"),
@@ -301,13 +310,17 @@ pub(crate) fn kernel_wasm_model() -> String {
         include_str!("../proof/KernelInvocation.lean"),
         include_str!("../proof/KernelCompiler.lean"),
     ] {
-        append_module(&mut model, file);
+        append_module(model, file);
     }
-    model
 }
 
 pub(crate) fn unified_model() -> String {
     let mut model = kernel_wasm_model();
+    append_opera_modules(&mut model);
+    model
+}
+
+fn append_opera_modules(model: &mut String) {
     for file in [
         include_str!("../proof/OperaWasm.lean"),
         include_str!("../proof/OperaTypes.lean"),
@@ -315,10 +328,10 @@ pub(crate) fn unified_model() -> String {
         include_str!("../proof/OperaRebuild.lean"),
         include_str!("../proof/OperaTrace.lean"),
         include_str!("../proof/OperaPortable.lean"),
+        include_str!("../proof/OperaFiles.lean"),
     ] {
-        append_module(&mut model, file);
+        append_module(model, file);
     }
-    model
 }
 
 pub(crate) fn float_model() -> String {
@@ -330,24 +343,82 @@ pub(crate) fn float_model() -> String {
         include_str!("../proof/Soft64.lean"),
         include_str!("../proof/VerifySource.lean"),
         include_str!("../proof/FloatSource.lean"),
-        include_str!("../proof/FloatEval.lean"),
-        include_str!("../proof/FloatArtifact.lean"),
-        include_str!("../proof/FloatVerdict.lean"),
         include_str!("../proof/Target.lean"),
         include_str!("../proof/Wasm.lean"),
         include_str!("../proof/WasmBytes.lean"),
-        include_str!("../proof/FloatWasm.lean"),
-        include_str!("../proof/FloatMachine.lean"),
-        include_str!("../proof/FloatPtx.lean"),
-        include_str!("../proof/FloatPtxFile.lean"),
-        include_str!("../proof/FloatCircuit.lean"),
-        include_str!("../proof/FloatCircuitFile.lean"),
-        include_str!("../proof/FloatX86.lean"),
-        include_str!("../proof/FloatElf.lean"),
+    ] {
+        append_module(&mut model, file);
+    }
+    append_float_modules(&mut model);
+    model
+}
+
+pub(crate) fn portable_model() -> String {
+    let mut model = unified_model();
+    append_float_modules(&mut model);
+    for file in [
+        include_str!("../proof/OperaAllInputs.lean"),
+        include_str!("../proof/OperaReview.lean"),
+        include_str!("../proof/FloatAgreement.lean"),
+        include_str!("../proof/OperaUnifiedTargets.lean"),
+        include_str!("../proof/OperaPortableFloat.lean"),
+        include_str!("../proof/OperaCallReview.lean"),
     ] {
         append_module(&mut model, file);
     }
     model
+}
+
+pub(crate) fn portable_scalar_model() -> String {
+    let mut model = verdict_model();
+    for file in [
+        include_str!("../proof/Binary64.lean"),
+        include_str!("../proof/Soft64.lean"),
+        include_str!("../proof/FloatSource.lean"),
+    ] {
+        append_module(&mut model, file);
+    }
+    append_kernel_modules(&mut model);
+    append_opera_modules(&mut model);
+    for file in [
+        include_str!("../proof/OperaLinux.lean"),
+        include_str!("../proof/OperaAgreement.lean"),
+        include_str!("../proof/OperaScalarTargets.lean"),
+        include_str!("../proof/OperaPortableScalar.lean"),
+        include_str!("../proof/OperaScalarReview.lean"),
+    ] {
+        append_module(&mut model, file);
+    }
+    model
+}
+
+fn append_float_modules(model: &mut String) {
+    for file in [
+        include_str!("../proof/FloatEval.lean"),
+        include_str!("../proof/FloatArtifact.lean"),
+        include_str!("../proof/FloatVerdict.lean"),
+        include_str!("../proof/FloatWasm.lean"),
+        include_str!("../proof/FloatMachine.lean"),
+        include_str!("../proof/FloatSelect.lean"),
+        include_str!("../proof/FloatExtrema.lean"),
+        include_str!("../proof/FloatChain.lean"),
+        include_str!("../proof/FloatChainEval.lean"),
+        include_str!("../proof/FloatChainWasm.lean"),
+        include_str!("../proof/FloatPrimitive.lean"),
+        include_str!("../proof/FloatPtx.lean"),
+        include_str!("../proof/FloatPtxFile.lean"),
+        include_str!("../proof/FloatPtxBatch.lean"),
+        include_str!("../proof/FloatPtxPrimitive.lean"),
+        include_str!("../proof/FloatCircuit.lean"),
+        include_str!("../proof/FloatCircuitFile.lean"),
+        include_str!("../proof/FloatCircuitPrimitive.lean"),
+        include_str!("../proof/FloatX86.lean"),
+        include_str!("../proof/FloatElf.lean"),
+        include_str!("../proof/FloatX86Ops.lean"),
+        include_str!("../proof/FloatX86Primitive.lean"),
+    ] {
+        append_module(model, file);
+    }
 }
 
 /// Only reviewed modules compiled into the verifier. No project imports.
@@ -362,6 +433,7 @@ pub(crate) fn verdict_model() -> String {
     append_module(&mut model, include_str!("../proof/Verdict.lean"));
     append_module(&mut model, include_str!("../proof/Bootstrap.lean"));
     append_module(&mut model, include_str!("../proof/Observation.lean"));
+    append_module(&mut model, include_str!("../proof/ScalarReplay.lean"));
     model
 }
 

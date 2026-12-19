@@ -134,6 +134,122 @@ fn make() -> Service {
 }
 
 #[test]
+fn partial_writes_resume_at_the_first_unsent_byte_with_a_timeout() {
+    use std::cell::Cell;
+    use std::io::{self, ErrorKind};
+    struct Output<'a> {
+        configured: &'a Cell<bool>,
+        first: Option<std::result::Result<usize, ErrorKind>>,
+        data: Vec<u8>,
+    }
+    impl Write for Output<'_> {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            let n = match self.first.take() {
+                Some(first) => first?,
+                None => {
+                    assert!(self.configured.get());
+                    bytes.len().min(11)
+                }
+            };
+            self.data.extend_from_slice(&bytes[..n]);
+            Ok(n)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let packet = b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n0";
+    for first in [
+        Ok(0),
+        Ok(1),
+        Ok(30),
+        Ok(packet.len()),
+        Err(ErrorKind::WouldBlock),
+        Err(ErrorKind::Interrupted),
+        Err(ErrorKind::BrokenPipe),
+    ] {
+        let timed = Cell::new(false);
+        let mut out = Output {
+            configured: &timed,
+            first: Some(first),
+            data: Vec::new(),
+        };
+        let result = http::write_immediate(&mut out, packet, || {
+            assert!(!timed.replace(true));
+            Ok(())
+        });
+        if first == Err(ErrorKind::BrokenPipe) {
+            assert_eq!(result.unwrap_err().kind(), ErrorKind::BrokenPipe);
+            assert!(!timed.get());
+        } else {
+            result.unwrap();
+            assert_eq!(out.data, packet);
+            assert_eq!(timed.get(), first != Ok(packet.len()));
+        }
+    }
+    let timed = Cell::new(false);
+    let mut out = Output {
+        configured: &timed,
+        first: Some(Ok(2)),
+        data: Vec::new(),
+    };
+    let failed = http::write_immediate(&mut out, packet, || Err(ErrorKind::TimedOut.into()));
+    assert_eq!(failed.unwrap_err().kind(), ErrorKind::TimedOut);
+    assert_eq!(out.data, &packet[..2]);
+}
+
+#[test]
+fn every_parameter_slot_must_be_present_exactly_once() {
+    let params = (0..64)
+        .map(|i| (format!("a{i}"), Ty::U32))
+        .collect::<Vec<_>>();
+    let mut storage = [u32::MAX; 64];
+    let mut handler = make().handlers.remove(0);
+    for width in [0, 1, 2, 31, 32, 33, 63, 64] {
+        handler.params = params[..width].to_vec();
+        let reversed = (0..width)
+            .rev()
+            .map(|i| format!("a{i}={i}"))
+            .collect::<Vec<_>>();
+        let data = reversed.join("&");
+        let args = form::bind(&handler, data.as_bytes(), &mut storage).unwrap();
+        assert!(args.iter().enumerate().all(|(i, &x)| x as usize == i));
+        assert_eq!(args.len(), width);
+        if width != 0 {
+            let fewer = reversed[1..].join("&");
+            assert!(form::bind(&handler, fewer.as_bytes(), &mut storage).is_none());
+            let alias = format!("{data}&%61{}=0", width - 1);
+            assert!(form::bind(&handler, alias.as_bytes(), &mut storage).is_none());
+        }
+    }
+    handler.params.push(("last".to_owned(), Ty::Bool));
+    assert!(form::bind(&handler, b"last=false", &mut storage).is_none());
+}
+
+#[test]
+fn escaped_keys_and_values_obey_the_same_length_and_type_limits() {
+    let mut params = make().handlers.remove(0);
+    params.params = vec![("x".repeat(MAX_NAME), Ty::U32), ("x".to_owned(), Ty::Bool)];
+    let mut storage = [0; 64];
+    let valid = format!("{}=%34%32&x=%74rue", "%78".repeat(MAX_NAME));
+    assert_eq!(
+        form::bind(&params, valid.as_bytes(), &mut storage),
+        Some(&[42, 1][..])
+    );
+    for data in [
+        format!("{}=42&x=true", "x".repeat(MAX_NAME + 1)),
+        format!("{}=42&x=false", "%78".repeat(MAX_NAME + 1)),
+        valid.replace("%34%32", "%2B42"),
+        valid.replace("%34%32", "+42"),
+        valid.replace("%34%32", "429496729%36"),
+        valid.replace("%74rue", "%54rue"),
+        valid.replace("%74rue", "tru%"),
+    ] {
+        assert!(form::bind(&params, data.as_bytes(), &mut storage).is_none());
+    }
+}
+
+#[test]
 fn worker_reuses_one_frame_across_handlers_and_rejected_requests() {
     let service = make();
     let router = service.router().unwrap();

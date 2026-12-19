@@ -94,6 +94,84 @@ jobs:
       - name: Compare every target with Node and reject a defective compiler
         run: python3 tools/check_rebuild.py target/debug/opera ${{ matrix.family }}
 
+  portable:
+    name: Portable OPERA / ${{ matrix.family }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [bootstrap, scalar, binary64]
+    steps:
+      - *review-checkout
+      - *review-tools
+      - *review-build
+      - name: Run without OPERA sources and review the same files in Lean
+        run: python3 tools/check_portable.py target/debug/tenet ${{ matrix.family }}
+      - name: Reject a portable compiler that changes only the device input
+        if: matrix.family == 'bootstrap'
+        run: python3 tools/check_portable_fault.py target/debug/opera
+      - name: Compare the extracted OPERA archive with standalone writers
+        if: matrix.family == 'bootstrap'
+        run: python3 tools/check_package.py target/debug/opera
+      - name: Verify four arithmetic translations for every F64 input pair
+        if: matrix.family == 'binary64'
+        run: python3 tools/check_all_inputs.py target/debug/tenet
+      - name: Check min and max for every F64 pair and reject a changed signed-zero tie
+        if: matrix.family == 'binary64'
+        run: python3 tools/check_extrema.py target/debug/tenet
+      - name: Check F64 PTX batches for all inputs and reject instruction and address mutations
+        if: matrix.family == 'binary64'
+        run: python3 tools/check_ptx_all_inputs.py target/debug/tenet
+
+  joint-contracts:
+    name: Portable contracts and publication / ${{ matrix.family }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [scalar, binary64, universal]
+    steps:
+      - *review-checkout
+      - *review-tools
+      - *review-build
+      - name: Reject wrong sources, contracts, invocations and artifact substitutions
+        if: matrix.family != 'universal'
+        run: python3 tools/check_joint_contracts.py target/debug/tenet ${{ matrix.family }}
+      - name: Compare checked publication without Node on PATH to standalone Node output
+        run: python3 tools/check_joint_build.py target/debug/tenet ${{ matrix.family }}
+      - name: Rebuild OPERA and all targets from sources only and execute the new compiler in Node
+        run: python3 tools/check_source_build.py ${{ matrix.family }}
+
+  chain64:
+    name: Universal F64 chains and source build limits
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - *review-checkout
+      - *review-tools
+      - *review-build
+      - name: Check all four files, substitute a different literal and run synthetic F64 inputs
+        run: python3 tools/check_chain64.py target/debug/tenet
+      - name: Verify the last supported chain and reject the next executable chain
+        run: python3 tools/check_chain_limits.py target/debug/tenet
+
+  universal-targets:
+    name: All F64 inputs / ${{ matrix.target }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [elf, rom, joint]
+    steps:
+      - *review-checkout
+      - *review-tools
+      - *review-build
+      - name: Check universal F64 verdicts and reject altered outputs
+        run: python3 tools/check_${{ matrix.target }}_all_inputs.py target/debug/tenet
+
   scalar-targets:
     name: Verify unified scalar targets and reject swapped outputs
     runs-on: ubuntu-24.04

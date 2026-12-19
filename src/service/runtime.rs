@@ -9,9 +9,20 @@ pub enum Ty {
 }
 
 struct Handler {
-    params: Vec<(String, Ty)>,
+    arity: usize,
+    lookup: fn(&[u8]) -> Option<(usize, Ty)>,
     ret: Ty,
     run: fn(&[u32]) -> Option<u32>,
+}
+
+impl form::Signature for Handler {
+    fn arity(&self) -> usize {
+        self.arity
+    }
+
+    fn slot(&self, key: &[u8]) -> Option<(usize, Ty)> {
+        (self.lookup)(key)
+    }
 }
 
 struct Service {

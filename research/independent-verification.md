@@ -374,9 +374,9 @@ its assumptions still apply.
 
 Use [`--unified-wasm`](../opera/README.md#one-compiler-module-for-three-wasm-targets)
 to check a particular compiler invocation alongside an application verdict.
-The Rust launcher embeds the five OPERA sources and Lean code. The Python
+The Rust launcher embeds the reviewed OPERA sources and Lean code. The Python
 launcher takes them from the reviewer's checkout. Lean independently joins
-the original sources with the two export renamings. It checks the supplied
+the original sources with the profile's fixed export and helper renamings. It checks the supplied
 seed against that program and requires byte-identical self-compilation.
 
 The [Lean machine](../proof/KernelMachine.lean) records direct calls from
@@ -415,6 +415,31 @@ before F64 lowering, and still emits byte-identical applications.
 
 ### Unified device review
 
+The [portable profile](../opera/README.md#portable-compiler-with-device-writers)
+adds a second invocation of the same decoded compiler. Its driver
+passes the linked MIR or F64 Wasm to the selected embedded writer.
+[Portable.scalar_device and Portable.fp_device](../proof/OperaPortable.lean)
+show that both invocations reproduce the expected outputs, including
+the reader input, reader return, writer input and writer return of the
+device invocation. The second execution can reuse the first fixed-point
+check because both the compiler source and its bytes are identical.
+`observe` alone is insufficient. Single-device requests require the full first
+verdict and still check the separate writer and the direct artifact.
+The [synthetic fault test](../tools/check_portable_fault.py) changes a
+comment before the scalar reader only during device compilation. The
+mutant reproduces itself and both application files remain unchanged.
+
+[Portable.scalar_artifacts](../proof/OperaPortableScalar.lean) and
+[Portable.binary64_artifacts](../proof/OperaPortableFloat.lean) combine the three device reviews with a common application Wasm and
+compiler. Each device execution must observe the same linked MIR or the
+same F64 Wasm at its writer input. The scalar theorem relates modeled
+results on typed inputs for an active lane with matching input columns.
+The F64 theorem checks the supplied invocation, including its laws,
+decoded ELF, PTX registers and circuit ROM. The RTL library is appended
+separately. These theorems require the independent artifact verdicts
+in addition to the compiler traces. They do not establish what physical
+hardware did or prove every possible compiler invocation correct.
+
 For [scalar targets](../opera/README.md#unified-scalar-targets),
 [Trace.scalar_writer](../proof/OperaTrace.lean) ties the reproduced
 writer to the same word sequence observed inside the compiler.
@@ -446,6 +471,195 @@ x86-64 results, PTX register execution and the circuit ROM model.
 Only the supplied invocation is covered. This leaves OS loading,
 the host floating-point environment, a GPU driver, HDL synthesis,
 physical routing and actual devices outside the theorem.
+
+### Joint portable review
+
+[Checked four-target builds](../opera/README.md#checked-four-target-builds)
+and `tenet verify --all-targets ELF PTX VERILOG` use the same joint checks.
+The caller supplies one source, an entry and optionally up to 63 contract
+files. A build can construct the portable compiler with `--from-source`
+or reuse an existing one. Verification additionally requires
+the application Wasm and all three device files in the indicated order.
+Both launchers use a single read of each input and one compiler identity.
+
+* [reviewScalar_sound](../proof/OperaScalarReview.lean) ties the compiler's
+  four observed MIR transfers to one independently read entry. Its
+  `Evidence` hypothesis covers precisely the laws in the returned book.
+  The [driver](../verifier/PortableScalarMain.lean) requires the same
+  [kernel proof replay](../proof/ScalarReplay.lean) as ordinary scalar
+  verification. No compiler-supplied tactic, identifier or proof script
+  is interpolated. On typed inputs, the native stack payload, decoded
+  Wasm, PTX active lane with matching columns and combinational RTL model
+  agree on the encoded result.
+* [reviewCall_sound](../proof/OperaCallReview.lean) binds the original
+  arguments and result to the same decoded Wasm, ELF, PTX schedule and
+  circuit ROM. Every F64 contract holds **at this invocation**. The
+  independent reader rejects unsupported methods. The separate
+  `--all-inputs` mode below covers arithmetic chains and direct min/max.
+
+With `--from-source`, [rebuildFiles](../proof/OperaSourceBuild.lean)
+translates the reviewed SATOR compiler once in Lean, runs its `compile`
+entry on its own source, then invokes the same methods four times on
+the client program. The generated compiler and application files are
+private candidates. The joint verifier independently decodes the new
+compiler and checks all five files before publication.
+
+[Reconstruction theorems](../proof/OperaReproducible.lean) cover both
+ways of building. For fixed compiler and client text, entry, family and
+RTL library, any accepted tuple of compiler, Wasm, ELF, PTX and Verilog
+bytes equals the result of `rebuildFiles`. Scalar acceptance includes
+the proof of the returned laws. Contracts and observations can prevent
+acceptance. They cannot select a different tuple. In particular, a
+successful F64 observation and a successful universal review for the
+same configuration must agree byte for byte. This says nothing about
+termination or success on arbitrary inputs.
+
+For builds using an existing compiler, [candidate_sound](../proof/OperaCandidate.lean) checks
+the portable module against the reviewed compiler before running its
+decoded instructions. It proves the private bytes preserve each compiler
+result plus the supplied suffix, which is empty except for the F64 RTL
+library. The [emitter](../verifier/PortableEmit.lean) cannot authorize
+publication. Each candidate goes back through the same joint review,
+including self-reproduction, the embedded writer transfers and exact
+artifact checks. The separate writer rebuild used for single-device
+reviews is outside this path.
+
+Trust the reviewed language readers, arithmetic and target models,
+compiler source assembly, law quotation and proof launcher, Lean
+execution and kernel, fixed RTL files, private storage and host file I/O.
+The files are published in a new directory after acceptance. Publication
+does not guarantee crash atomicity or prevent subsequent replacement.
+The proof excludes unrelated compiler inputs, native OS startup and I/O,
+GPU drivers, assembly of PTX, HDL synthesis and physical hardware.
+[Substitution tests](../tools/check_joint_contracts.py) use synthetic
+changes to each input. [Build tests](../tools/check_joint_build.py)
+compare outputs with Node and require rejection before publication.
+
+## Universal binary64 arithmetic translations
+
+Use `--all-inputs` for an entry with two distinct F64 parameters and an
+F64 result. Write the parameters as `x` and `y` in declaration order.
+The body must be a single return. The checker recognizes `min(x, y)`,
+`max(x, y)` and arithmetic chains starting with `x`. Each step can
+negate the previous result, take its absolute value or square root,
+or combine it with `x`, `y` or a binary64 literal on the right using
+`+`, `-`, `*` or `/`. Up to 120 steps are checked. The reader separately
+limits recursive parsing to depth 48 and the evaluation tree to depth 128.
+
+For example, [chain64](../examples/chain64/main.sator) computes
+`sqrt(abs((x - y) * 2.0f64))`. Its `scaled` function illustrates why
+the intermediate rounding of `x * 1.0000000000000002f64` must occur
+before subtracting `x`. The proof uses each operation in the source
+order. It gives no permission to fuse operations or reorder additions.
+
+```sh
+export SATOR_LEAN="$(elan which lean)"
+src=examples/chain64/main.sator
+python3 tools/compile_sator.py "$src" --binary64 --all-inputs --from-source --all-targets -o chain
+target/debug/tenet verify "$src" --binary64 --all-inputs --unified-wasm chain/portable.wasm \
+  --wasm chain/app.wasm --all-targets chain/app.elf chain/app.ptx chain/app.v
+```
+
+For a single output, select one export per module from the
+[arithmetic](../examples/arithmetic64/main.sator) or
+[extrema](../examples/extrema64/main.sator) examples.
+
+```sh
+export SATOR_LEAN="$(elan which lean)"
+src=examples/arithmetic64/main.sator
+python3 tools/compile_sator.py "$src" --entry product --binary64 --all-inputs -o product.wasm
+target/debug/tenet verify "$src" --entry product --binary64 --all-inputs --wasm product.wasm
+python3 tools/verify.py "$src" --entry product --binary64 --all-inputs --wasm product.wasm
+```
+
+Supply one additional artifact with `--elf`, `--ptx` or `--verilog`.
+The intermediate Wasm is mandatory when verifying a supplied file.
+For checked compilation, OPERA produces the intermediate in a private
+directory and writes the requested artifact only after acceptance.
+To include the portable compiler in the review, build
+[portable.wasm](../opera/README.md#portable-compiler-with-device-writers)
+and pass all three device outputs in ELF, PTX, Verilog order.
+
+```sh
+for target in elf ptx verilog; do
+  python3 tools/compile_sator.py "$src" --entry product --binary64 --all-inputs \
+    "--$target" -o "product.$target"
+done
+target/debug/tenet verify "$src" --entry product --binary64 --all-inputs \
+  --unified-wasm portable.wasm --wasm product.wasm \
+  --all-targets product.elf product.ptx product.verilog
+python3 tools/verify.py "$src" --entry product --binary64 --all-inputs \
+  --unified-wasm portable.wasm --wasm product.wasm \
+  --all-targets product.elf product.ptx product.verilog
+```
+
+[Primitive.sound](../proof/FloatPrimitive.lean) checks the source entry,
+the complete canonical bytes, the decoded signature, locals and exact
+arithmetic and normalization instructions. For every pair of 64-bit
+patterns it relates the ordinary source evaluator to the ordinary
+decoded Wasm machine with canonical NaN observation at return.
+
+[Chain.recognize_sound](../proof/FloatChain.lean) proves that reconstructing
+the accepted steps returns the exact parsed expression. The
+[source proof](../proof/FloatChainEval.lean) accounts for recursion
+depth and work budget. The [Wasm proof](../proof/FloatChainWasm.lean)
+runs the steps in the opposite order to the outermost-first tree walk.
+The device proofs carry the accumulator on the stack for x86 and ROM,
+and in register zero for PTX. The [chain tests](../tools/check_chain64.py)
+replace an internal literal, then substitute both the whole valid
+compilation and each different file individually.
+
+Each device check uses the same operation sequence as the source
+and Wasm check. The following results apply to the selected entry.
+
+* [PTX](../proof/FloatPtxPrimitive.lean) reconstructs the register
+  schedule from the Wasm and checks the complete text. For a logical
+  batch of size `n`, lane `i < n` reads columns at `i` and `n + i`.
+  Other lanes preserve their output. The [tests](../tools/check_ptx_all_inputs.py)
+  change the stride, bounds, arithmetic and an unselected method.
+* [Verilog](../proof/FloatCircuitPrimitive.lean) checks the entire wrapper
+  and reviewer-supplied RTL library. The theorem runs the flat ROM from
+  the decoded entry and checks the header, jump, stack and return.
+  [Icarus tests](../tools/check_rom_all_inputs.py) separately simulate
+  synthetic inputs on the generated RTL.
+* [ELF](../proof/FloatX86Primitive.lean) requires the complete canonical
+  executable and decodes the actual x86-64 groups, entry, argument
+  mask and local offsets. Both the grouped instruction model and the
+  flat program must give the Wasm result. The [Linux tests](../tools/check_elf_all_inputs.py)
+  execute trusted generated fixtures and submit mutations only as data.
+
+[Portable.all_inputs](../proof/OperaAllInputs.lean) combines these
+three accepted reviews with the four executions of a single portable
+OPERA module. Its hypotheses share the source, entry, seed, intermediate
+and target bytes. With `--all-targets`, [Portable.review_sound](../proof/OperaReview.lean)
+establishes these hypotheses in one verdict. Lean reads each file into
+memory once, checks the supplied Verilog suffix against its own RTL
+library and replays the portable compiler on the wrapper alone. The
+compact compiler cannot supply these traces. The guarantee is about
+the bytes read, and does not protect paths from later replacement.
+The [joint test](../tools/check_joint_all_inputs.py) mixes outputs and
+substitutes a complete valid compilation of a different synthetic program.
+
+All four models use [Soft64](../proof/Soft64.lean). IEEE conformance of
+Soft64, external Wasm engines, the OS loader and argument parsing, PTX
+assembly and hardware, RTL timing, arithmetic unit implementation,
+synthesis and routing remain outside the theorem. It does not certify
+other entry points, the compiler on arbitrary programs or general F64 laws.
+
+The [execution test](../tools/check_all_inputs.py) compares synthetic
+boundary and random inputs in Node with host arithmetic.
+[Extrema.run](../proof/FloatExtrema.lean) checks the comparison and
+selection instructions for min and max. If exactly one operand is NaN,
+the other wins. A tie retains the left operand, including the sign of
+zero. Two NaNs yield a canonical NaN on return. The
+[extrema test](../tools/check_extrema.py) changes a comparison in a
+synthetic module, runs it to observe the changed sign and requires
+the independent verifier to reject it.
+
+This mode rejects contracts, result observations and
+unsupported shapes including `y - x`, `x + (y * x)`, calls to other
+methods, nested min/max, local bindings, branches and recursion. Use the invocation checker below for those source forms
+within its accepted subset.
 
 ## Binary64 kernels
 

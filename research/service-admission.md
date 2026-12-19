@@ -9,9 +9,11 @@ Each HTTP request uses a fresh connection. If a new connection arrives just afte
 | `sator serve` and servers built with `sator build` | [Blocking accept](https://doc.rust-lang.org/std/net/struct.TcpListener.html#method.accept) | `max(32, workers)` | The host controls the process lifetime. |
 | Rust [`Service::serve`](../src/service.rs) | Nonblocking accept with a two-millisecond sleep after an empty poll | `workers` | An external stop flag cancels admission and pending reads. The server joins its workers before returning. |
 
-The command line defaults to four workers. Pass `--workers` to `serve` or `build` to choose a count from 1 through 64. The executable embeds that count at build time. With one worker the process can queue 32 connections even before the worker first runs.
+The command line defaults to four workers. Pass `--workers` to `serve` or `build` to choose a count from 1 through 64. The executable embeds that count at build time.
 
-Both modes use a [bounded channel](https://doc.rust-lang.org/std/sync/mpsc/fn.sync_channel.html). The listener calls [`try_send`](https://doc.rust-lang.org/std/sync/mpsc/struct.SyncSender.html#method.try_send) once per accepted connection and attempts an HTTP 503 response if the queue is full. Each pending job holds a socket and a timestamp. The five-second request deadline includes queue time. A worker allocates request buffers only after it takes a job.
+Multi-worker processes and cancellable library servers use a [bounded channel](https://doc.rust-lang.org/std/sync/mpsc/fn.sync_channel.html). The listener calls [`try_send`](https://doc.rust-lang.org/std/sync/mpsc/struct.SyncSender.html#method.try_send) once per accepted connection. A [single process worker](service-throughput.md) can accept and claim a socket in the same thread. Between partial reads and socket waits it polls the listener into a local FIFO of 32 pending jobs. A later connection cannot pass an earlier admitted request. When idle the listener returns to blocking accept.
+
+All admission paths attempt an HTTP 503 response when the queue is full. Each pending job holds a socket and a timestamp. The five-second request deadline includes queue time. Workers reuse their request buffers. Closing a connection with unread bytes can cause a transport reset, so delivery of a rejection or timeout status is best effort.
 
 ## Evidence and limits
 

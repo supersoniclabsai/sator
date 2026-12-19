@@ -1,0 +1,15 @@
+kernel def main(x: F64, y: F64): F64
+  return x + y
+end
+
+kernel def difference(x: F64, y: F64): F64
+  return x - y
+end
+
+kernel def product(x: F64, y: F64): F64
+  return x * y
+end
+
+kernel def quotient(x: F64, y: F64): F64
+  return x / y
+end

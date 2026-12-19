@@ -79,18 +79,32 @@ def binaryType (op : String) (a b : Nat) : Option Nat := do
   | "/" | "%" => guard (a != 0); return a
   | _ => none
 
+-- The compiler parses runs of infix operators iteratively. Bound their
+-- resulting left spine as well as the recursive parser depth. This is
+-- the same depth available to evaluate, including in unselected methods.
+def Term.within : Nat → Term → Bool
+  | 0, _ => false
+  | _+1, .lit .. | _+1, .var .. => true
+  | d+1, .unary _ _ x => x.within d
+  | d+1, .binary _ _ x y => x.within d && y.within d
+  | d+1, .apply _ _ xs | d+1, .call _ _ xs => xs.all (·.within d)
+
 mutual
 partial def parseTerm (minimum depth : Nat) : Parser Term := do
   if depth ≥ 48 then throw "binary64 expression too deep"
   let mut x ← parseAtom (depth+1)
-  for _ in [:48] do
+  -- Distinguish sequential arithmetic from nesting. Leave the original
+  -- recursive limit in force and reject trailing operators explicitly.
+  for i in [:121] do
     let op ← peek
     let some prec := precedence op | break
     if prec < minimum then break
+    if i ≥ 120 || (i ≥ 48 && x.ty != 64) then throw "too many binary64 operators"
     discard pop
     let y ← parseTerm (prec+1) (depth+1)
     let some w := binaryType op x.ty y.ty | throw "unsupported binary64 operands"
     x := .binary w op x y
+  if depth == 0 && !x.within 128 then throw "binary64 expression exceeds evaluation depth"
   return x
 
 partial def parseAtom (depth : Nat) : Parser Term := do
