@@ -9,6 +9,7 @@ mod induction;
 mod parse;
 mod recursive;
 mod rust;
+mod scalar;
 pub use parse::parse;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

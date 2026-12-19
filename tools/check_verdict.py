@@ -117,6 +117,30 @@ end
 """)
         check("stack, separate files, masks, shifts, shared calls, Bool, two laws",
               emit("multi", [caller, helper], [laws], "--no-opt"), [caller, helper], [laws], laws=2)
+        pure = fixture("pure", """kernel def main(x: U32, flag: Bool): U32
+  y = inc(x)
+  if flag && x < y
+    return y
+  else
+    return x
+  end
+end
+
+kernel def inc(x: U32): U32
+  return x + 1
+end
+""")
+        monotone = fixture("monotone", """law monotone(x: U32, flag: Bool)
+  main(x, flag) >= x
+end
+""")
+        check("pure kernel", emit("kernel", [pure], [monotone]), [pure], [monotone])
+        mutable = fixture("mutable", """kernel def main(x: U32): U32
+  x = x + 1
+  return x
+end
+""")
+        check("mutable kernel", sources=[mutable], error="duplicate binding")
         ripple = ROOT / "examples/adder/ripple.sator"
         contract = ROOT / "examples/adder/spec.sator"
         check("512 adder rows", emit("adder", [ripple], [contract], "--entry", "ripple"),

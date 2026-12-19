@@ -52,10 +52,21 @@ pub(super) fn write(o: &Options) -> Result<String> {
         load(&o.contracts, "sator")?
     };
     let (sources, specs) = (borrow(&sources), borrow(&specs));
-    let p = if specs.is_empty() {
-        hir::parse(&sources)?
+    let first = sources
+        .iter()
+        .flat_map(|(_, s)| s.lines())
+        .find_map(|s| s.split('#').next()?.split_whitespace().next());
+    let scalar;
+    let implementation = if first == Some("kernel") {
+        scalar = crate::kernel::parse(&sources)?.scalar_source()?;
+        vec![("pure kernel", scalar.as_str())]
     } else {
-        hir::parse_contract(&sources, &specs)?
+        sources.clone()
+    };
+    let p = if specs.is_empty() {
+        hir::parse(&implementation)?
+    } else {
+        hir::parse_contract(&implementation, &specs)?
     };
     let mut original = format!("SATOR 1 {}\n", o.entry);
     for (tag, group) in [("def", &p.functions), ("law", &p.laws)] {

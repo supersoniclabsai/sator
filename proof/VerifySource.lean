@@ -38,7 +38,7 @@ def tokenize (src : String) : R (List String) := do
       out := out.push (String.ofList (cs.extract start i).toList)
     else
       let two := String.ofList [c,cs[i]?.getD ' ']
-      if ["==","!=","<=",">=","<<",">>"].contains two then
+      if ["&&","||","==","!=","<=",">=","<<",">>"].contains two then
         out := out.push two
         i := i+1
       else if "\n(),:=<>+-*&^|".toList.contains c then
@@ -50,6 +50,7 @@ def tokenize (src : String) : R (List String) := do
 structure Decl where
   name : String
   law : Bool
+  kernel : Bool
   args : List (String × Width)
   ret : Width
   tokens : List String
@@ -62,6 +63,7 @@ structure Value where
   deriving Inhabited
 
 structure Reader where
+  kernel : Bool := false
   tokens : List String
   defs : List Decl := []
   locals : List (String × Value) := []
@@ -96,9 +98,17 @@ def isIdent (s : String) : Bool :=
   s.toList.head?.any (fun c => c.isAlpha || c == '_') && s.toList.all nameChar &&
     !reservedWidth s && !["def","law","extern","if","else","end","true","false","Bool"].contains s
 
+def allowedName (s : String) : Parser Bool := do
+  if !isIdent s then return false
+  if !(← get).kernel then return true
+  return s.length ≤ 128 && !["buffer","len","pack","float","double","bits_lo","bits_hi",
+    "as_double","word","bits","as_float","abs","sqrt","min","max","select","par_map",
+    "par_sum","swap","F32","F64","Unit","Tuple","Array","Mut","kernel","for","in",
+    "while","return","continue","break"].contains s
+
 def ident : Parser String := do
   let s ← pop
-  unless isIdent s do throw ("expected identifier, got " ++ s)
+  unless ← allowedName s do throw ("expected identifier, got " ++ s)
   return s
 
 def width (s : String) : R Width := do
@@ -110,6 +120,7 @@ def width (s : String) : R Width := do
 def annotation : Parser Width := do
   need ":"
   let .ok w := width (← pop) | throw "expected Bool or U1 through U32"
+  if (← get).kernel && w != 0 && w != 32 then throw "unsupported kernel width"
   return w
 
 inductive Role where | mixed | source | contract
@@ -120,7 +131,10 @@ def headers (role : Role) : Parser (List Decl) := do
   lines
   for _ in [:1024] do
     if (← peek) == "" then return decls.toList
+    let kernel ← accept "kernel"
+    modify fun s => {s with kernel}
     let tag ← pop
+    if kernel && tag != "def" then throw "expected kernel def"
     let law := tag == "law"
     unless law || tag == "def" do throw ("unsupported declaration: " ++ tag)
     if (role == .source && law) || (role == .contract && !law) then
@@ -136,14 +150,15 @@ def headers (role : Role) : Parser (List Decl) := do
         if ← accept ")" then break
         need ","
       if args.size > 127 then throw "more than 127 parameters"
+    if kernel && args.size > 64 then throw "kernel arity limit exceeded"
     let ret ← if law then pure 0 else annotation
     newline
     let ts := (← get).tokens
-    let body := ts.takeWhile fun t => t != "def" && t != "law"
+    let body := ts.takeWhile fun t => if kernel then t != "kernel" else t != "def" && t != "law"
     if body.isEmpty then throw "empty declaration"
     if body.length < ts.length && body.getLast? != some "\n" then throw "missing declaration separator"
     modify fun s => {s with tokens := ts.drop body.length}
-    decls := decls.push (Decl.mk name law args.toList ret body)
+    decls := decls.push (Decl.mk name law kernel args.toList ret body)
   throw "declaration limit exceeded"
 
 def emit (i : Inst) (w : Width) : Parser Value := do
@@ -182,6 +197,24 @@ def bin : String → Option (Op × Nat)
   | ">=" => some (.ge,1)
   | _ => none
 
+-- Kernel comparisons bind more tightly than bitwise operators.
+def kernelBin : String → Option (Op × Nat)
+  | "||" => some (.bor,1)
+  | "&&" => some (.band,2)
+  | "|" => some (.bor,3)
+  | "^" => some (.bxor,4)
+  | "&" => some (.band,5)
+  | "==" => some (.eq,6)
+  | "!=" => some (.ne,6)
+  | "<" => some (.lt,7)
+  | ">" => some (.gt,7)
+  | "<=" => some (.le,7)
+  | ">=" => some (.ge,7)
+  | "+" => some (.add,9)
+  | "-" => some (.sub,9)
+  | "*" => some (.mul,10)
+  | _ => none
+
 def shift (left : Bool) (v : Value) : Parser Value := do
   let some k := (← pop).toNat? | throw "expected literal shift"
   if k >= v.width || (bin (← peek)).any (fun p => p.2 > 5) then throw "invalid shift"
@@ -211,20 +244,19 @@ partial def block (depth : Nat) : Parser Value := do
     let x ← expr 1 depth
     newline
     modify fun s => {s with locals := (key,{x with bound := none}) :: s.locals}
-  let x ← expr 1 depth
+  let x ← if (← get).kernel then do
+      if ← accept "if" then
+        if depth ≥ 48 then throw "kernel nesting limit exceeded"
+        conditional (depth+1)
+      else
+        unless ← accept "return" do throw "unsupported kernel statement"
+        expr 1 depth
+    else expr 1 depth
   newline
   modify fun s => {s with locals := outer}
   return x
 
-partial def atom (depth : Nat) : Parser Value := do
-  let tok ← pop
-  match tok with
-  | "(" =>
-    let x ← expr 1 depth
-    need ")"
-    return x
-  | "true" | "false" => emit (.boolean (tok == "true")) 0
-  | "if" =>
+partial def conditional (depth : Nat) : Parser Value := do
     let c ← expr 1 depth
     unless c.width == 0 do throw "expected Boolean condition"
     newline
@@ -235,11 +267,24 @@ partial def atom (depth : Nat) : Parser Value := do
     need "end"
     let x ← emit (.select c.id a.id b.id) (← common a b)
     return {x with bound := (do return max (← a.bound) (← b.bound))}
+
+partial def atom (depth : Nat) : Parser Value := do
+  let tok ← pop
+  match tok with
+  | "(" =>
+    let x ← expr 1 depth
+    need ")"
+    return x
+  | "true" | "false" => emit (.boolean (tok == "true")) 0
+  | "if" =>
+    if (← get).kernel then throw "kernel if requires two returning branches"
+    conditional depth
   | _ =>
     if let some n := tok.toNat? then
       if n >= 2^32 then throw "word literal overflow"
       return { (← literal n 32) with bound := some n }
     if reservedWidth tok then
+      if (← get).kernel then throw "unsupported kernel cast"
       let .ok w := width tok | throw "invalid cast"
       need "("
       let x ← expr 1 depth
@@ -248,7 +293,7 @@ partial def atom (depth : Nat) : Parser Value := do
       let y := Value.mk x.id w none
       if w < x.width then return ← mask y
       return y
-    unless isIdent tok do throw ("unsupported scalar expression: " ++ tok)
+    unless ← allowedName tok do throw ("unsupported scalar expression: " ++ tok)
     unless ← accept "(" do
       let some x := (← get).locals.lookup tok | throw ("unbound scalar: " ++ tok)
       return x
@@ -266,21 +311,24 @@ partial def atom (depth : Nat) : Parser Value := do
 
 partial def expr (prec depth : Nat) : Parser Value := do
   if depth >= 64 then throw "expression nesting limit exceeded"
+  let kernel := (← get).kernel
   let mut x ← atom (depth+1)
   let mut compared := false
   for _ in [:4096] do
     let tok ← peek
+    if kernel && (tok == "<<" || tok == ">>") then throw "unsupported kernel shift"
     if prec <= 5 && (tok == "<<" || tok == ">>") then
       discard pop
       x ← shift (tok == "<<") x
       continue
-    let some (op,p) := bin tok | break
+    let some (op,p) := (if kernel then kernelBin else bin) tok | break
     if p < prec then break
-    if p == 1 && compared then throw "chained comparison"
+    if !kernel && p == 1 && compared then throw "chained comparison"
     compared := p == 1
     discard pop
     let y ← expr (p+1) (depth+1)
     let w ← common x y
+    if (tok == "&&" || tok == "||") && w != 0 then throw "expected Boolean operands"
     let some t := op.result (storage w) | throw "invalid scalar operator"
     x ← emit (.binary op x.id y.id) (if t == .bit then 0 else w)
     if op == .add || op == .sub || op == .mul then x ← mask x
@@ -367,10 +415,12 @@ def read (sources contracts : List String) : R Book := do
   unless (ds.map Decl.name).eraseDups.length == ds.length do throw "duplicate declaration"
   let defs := ds.filter (!·.law)
   let laws := ds.filter (·.law)
+  if defs.any (·.kernel) && (defs.any (!·.kernel) || (contracts.isEmpty && !laws.isEmpty)) then
+    throw "kernels require a pure kernel unit and separate contracts"
   if defs.isEmpty then throw "no scalar definition"
   if !contracts.isEmpty && laws.isEmpty then throw "empty contract"
   let lower := fun (d : Decl) =>
-    (elaborate d).run' {tokens := d.tokens, defs, arity := d.args.length}
+    (elaborate d).run' {kernel := d.kernel, tokens := d.tokens, defs, arity := d.args.length}
   let methods ← defs.mapM lower
   let obligations ← laws.mapM lower
   return ⟨← methods.mapM (link methods), ← obligations.mapM (link methods)⟩
