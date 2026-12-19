@@ -150,6 +150,7 @@ struct Facts {
     length: Option<Term>,
     fields: Option<(Term, Term)>,
     strict: bool,
+    row_length: Option<Term>,
 }
 
 impl Facts {
@@ -436,6 +437,10 @@ impl Context<'_> {
             Node::Index(a, i) => {
                 let array = self.expr(a)?;
                 let index = self.expr(i)?;
+                if let Some(n) = array.row_length {
+                    out.length = Some(n);
+                    out.strict = true;
+                }
                 if array.strict {
                     if let (Some(x), Some(n)) = (&index.number, &array.length) {
                         if self.proofs.record(&self.scope, Goal::Access, x, n)? {
@@ -477,9 +482,22 @@ impl Context<'_> {
                     self.scope
                         .assume(Fact(i.clone(), size.clone(), Rule::Range));
                 }
-                self.call(*worker, args, Some(Facts::word(i)))?;
+                let item = self.call(*worker, args, Some(Facts::word(i)))?;
                 if !sum {
                     out.length = n;
+                    if item.strict {
+                        let f = &self.module.functions[*worker];
+                        if let Some(Bound::Dimension(size)) = &f.signature.result {
+                            size.roots(&mut |name, _| {
+                                if name == f.params[0].0 {
+                                    Err("a vector map requires a uniform row length".into())
+                                } else {
+                                    Ok(())
+                                }
+                            })?;
+                        }
+                        out.row_length = item.length;
+                    }
                 }
             }
         }
@@ -498,7 +516,7 @@ impl Context<'_> {
                         .next()
                         .ok_or("missing binding in write analysis")?
                     {
-                        if facts.strict {
+                        if facts.strict || facts.row_length.is_some() {
                             return Err(format!("dependent vector '{k}' cannot be rebound"));
                         }
                     } else {
@@ -509,7 +527,9 @@ impl Context<'_> {
                 Stmt::Assign(a, b) => {
                     self.expr(a)?;
                     let value = self.expr(b)?;
-                    if value.strict && matches!(a.kind, Node::Var(_)) {
+                    if (value.strict || value.row_length.is_some())
+                        && matches!(a.kind, Node::Var(_))
+                    {
                         return Err("dependent vector requires a stable binding".into());
                     }
                 }
