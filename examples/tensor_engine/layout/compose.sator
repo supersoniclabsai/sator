@@ -1,0 +1,197 @@
+require "rtl"
+
+# Scalar cells expose 32 output pads. Replace their inputs with row
+# drivers and retain only the low score bits, without any internal pads.
+# Child width zero denotes a four-pair leaf. Each active slot holds at
+# most seven bits. Read both children completely before overwriting slot j.
+kernel def rowInstance(cell: Array(U32), j: U32, childWidth: U32, scores: Mut(U32), pool: Mut(U32)): Bool
+  drivers = len(cell) / 3 - 32
+  ids = buffer(drivers, 0)
+  for i in 0...drivers
+    kind = cell[3 * i]
+    a = cell[3 * i + 1]
+    b = cell[3 * i + 2]
+    if kind < 2
+      ids[i] = kind
+      continue
+    end
+    if kind == 2
+      port = a / 32
+      bit = a % 32
+      if childWidth == 0
+        ids[i] = rtlIntern(2, 64 * port + 4 * j + bit, 0, pool)
+      else
+        if bit < childWidth
+          ids[i] = scores[7 * (2 * j + port) + bit]
+        end
+      end
+      continue
+    end
+    if kind == 3
+      ids[i] = rtlNot(ids[a], pool)
+    else
+      ids[i] = rtlGate(kind, ids[a], ids[b], pool)
+    end
+  end
+  if pool[1] != 0
+    return false
+  end
+  width = select(childWidth == 0, 3, childWidth + 1)
+  for bit in 0...width
+    scores[7 * j + bit] = ids[cell[3 * (drivers + bit) + 1]]
+  end
+  return true
+end
+
+kernel def rowWidth(groups: U32): U32
+  if groups == 0 || groups > 16 || (groups & (groups - 1)) != 0
+    return 0
+  end
+  n = groups
+  width = 3
+  while n > 1
+    width = width + 1
+    n = n / 2
+  end
+  return width
+end
+
+# Validate node order, reachability, pad IDs and both complete pin sets
+# before any calls to the bit evaluator, including on externally given rows.
+kernel def rowLinks(net: Array(U32), groups: U32): Bool
+  width = rowWidth(groups)
+  n = len(net) / 3
+  if width == 0 || n <= width || n > 4096 || len(net) != 3 * n
+    return false
+  end
+  drivers = n - width
+  live = buffer(drivers, 0)
+  for bit in 0...width
+    p = 3 * (drivers + bit)
+    if net[p] != 7 || net[p + 1] >= drivers || net[p + 2] != bit
+      return false
+    end
+    live[net[p + 1]] = 1
+  end
+  pins = buffer(128, 0)
+  count = 0
+  i = drivers
+  while i > 0
+    i = i - 1
+    kind = net[3 * i]
+    a = net[3 * i + 1]
+    b = net[3 * i + 2]
+    if live[i] == 0 || kind >= 7 || (kind < 2 && a != 0) || (kind < 4 && b != 0)
+      return false
+    end
+    if kind == 2
+      if a >= 128 || a % 64 >= 4 * groups || pins[a] != 0
+        return false
+      end
+      pins[a] = 1
+      count = count + 1
+    end
+    if kind >= 3
+      if a >= i
+        return false
+      end
+      live[a] = 1
+    end
+    if kind >= 4
+      if b >= i
+        return false
+      end
+      live[b] = 1
+    end
+  end
+  return count == 8 * groups
+end
+
+kernel def rowReplay(net: Array(U32), pairs: U32, x: U64, w: U64): Bool
+  count = 0
+  for bit in 0...pairs
+    if ((x >> bit) & 1u64) == ((w >> bit) & 1u64)
+      count = count + 1
+    end
+  end
+  return rtlBitEval(net, x, w) == U64(count)
+end
+
+kernel def rowCheck(net: Array(U32), groups: U32): Bool
+  if !rowLinks(net, groups)
+    return false
+  end
+  pairs = 4 * groups
+  ones = ~0u64
+  if !rowReplay(net, pairs, ones, ones) || !rowReplay(net, pairs, ones, 0u64)
+    return false
+  end
+  # Successive mismatches exercise every attainable score and its carries.
+  mask = 0u64
+  for bit in 0...pairs
+    single = 1u64 << bit
+    if !rowReplay(net, pairs, single, 0u64) || !rowReplay(net, pairs, 0u64, single)
+      return false
+    end
+    if !rowReplay(net, pairs, mask, 0u64)
+      return false
+    end
+    mask = mask | single
+  end
+  if !rowReplay(net, pairs, mask, 0u64)
+    return false
+  end
+  # Fixed xorshift sequence. High unused input bits vary on short rows too.
+  x = 0x243f6a8885a308d3u64
+  w = 0x13198a2e03707344u64
+  for trial in 0...128
+    x = x ^ (x << 13)
+    x = x ^ (x >> 7)
+    x = x ^ (x << 17)
+    w = w ^ (w << 13)
+    w = w ^ (w >> 7)
+    w = w ^ (w << 17)
+    if !rowReplay(net, pairs, x, w)
+      return false
+    end
+  end
+  return true
+end
+
+# Inputs are the actual Verilog bytes. Check both truth tables regardless
+# of row size. Each level halves the active slots and adds one score bit.
+kernel def compose(matchSrc: Array(U32), mergeSrc: Array(U32), groups: U32): Array(U32)
+  if rowWidth(groups) == 0
+    return buffer(0, 0)
+  end
+  leaf = synthesize(matchSrc)
+  merge = synthesize(mergeSrc)
+  if !rtlValidateCell(leaf, true) || !rtlValidateCell(merge, false)
+    return buffer(0, 0)
+  end
+  pool = buffer(2 + 3 * 32768 + 65536, 0)
+  pool[0] = 2
+  pool[5] = 1
+  scores = buffer(7 * groups, 0)
+  for j in 0...groups
+    if !rowInstance(leaf, j, 0, scores, pool)
+      return buffer(0, 0)
+    end
+  end
+  width = 3
+  active = groups
+  while active > 1
+    active = active / 2
+    for j in 0...active
+      if !rowInstance(merge, j, width, scores, pool)
+        return buffer(0, 0)
+      end
+    end
+    width = width + 1
+  end
+  net = rtlCompact(scores, 0, width, pool)
+  if !rowCheck(net, groups)
+    return buffer(0, 0)
+  end
+  return net
+end
