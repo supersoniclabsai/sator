@@ -12,6 +12,7 @@ These documents describe design decisions and the evidence required to support t
 | [Assembly](assembly.md) | [Linking](link.md) · [Register allocation](registers.md) · [Native objects](objects.md) |
 | [Backend equivalence](byte-equivalence.md) | [Finite laws](truth-tables.md) · [WebAssembly bytes](wasm-bytes.md) · [Verilog and PTX text](text-bytes.md) · [C source](c-abi.md) |
 | [Independent verification](independent-verification.md) | [Source replay](../proof/VerifySource.lean) · [Verdict](../proof/Verdict.lean) · [Standalone checker](../tools/verify.py) |
+| [Dependent types](dependent-types.md) | [Dimensions and index proofs](../proof/DependentTypes.lean) · [Matrix indexing](../examples/matrix_index.sator) · [Dependent pairs](../examples/finite_pair.sator) |
 | [Indexed memory](indexed-memory.md) | [Dependent addresses and frame conditions](../proof/IndexedMemory.lean) · [Point updates](../examples/transfer.sator) · [Nested records](../examples/shift.sator) |
 | [Parallel checked updates](indexed-schedule.md) | [Work limits](indexed-dispatch.md) · [Binary frames](indexed-bytes.md) · [Execution](../proof/IndexedExecution.lean) · [Measurements](../benchmarks/checked/README.md) |
 | [Physical laws](physics.md) | [Physical proof model](../proof/Physics.lean) · [Capacitor](../examples/capacitor.sator) |
