@@ -436,6 +436,153 @@ with the same output on one input. The [isolated test](../tools/check_direct64.p
 rebuilds the compiler and checks its output with an empty PATH after
 creating the initial compiler.
 
+### Checking binary64 PTX
+
+Use [OPERA's PTX commands](../opera/README.md#binary64-ptx) for pure
+U32, Bool and F64 kernels. `--binary64 --ptx FILE` requires a concrete
+observation. The only compiler artifacts consumed by this verdict are
+PTX bytes and, optionally, the intermediate Wasm bytes. The reviewer
+reads the original source and contracts itself. It accepts no generated
+Lean code, device instructions to execute, or additional evidence bundle.
+It checks every byte, including unexecuted branches and the launch wrapper.
+
+1. [FloatPtx](../proof/FloatPtx.lean) decodes the independently checked
+   Wasm into a register schedule. It tracks stack height and assigns call
+   arguments, result slots and branch labels. The register evaluator uses
+   raw 64-bit cells and shares Soft64 arithmetic with the source and Wasm
+   models. [Operation lemmas](../proof/FloatPtxOps.lean) establish agreement
+   with the Wasm model for arbitrary appropriately typed operands.
+2. [Gpu.sound](../proof/FloatPtxFile.lean) relates the exact canonical PTX
+   text to that schedule, the source, Wasm bytes, both executions, supplied
+   result and truth of all supplied laws on this input.
+   [OperaPipeline.gpu_application](../proof/OperaApplication.lean) also
+   connects execution of the SATOR reader and writer to the same intermediate
+   when compiling directly from source.
+3. [Gpu.batch](../proof/FloatPtxBatch.lean) composes verdicts for a logical
+   batch. Every active lane needs its own accepted input for the same
+   program, contracts, Wasm and PTX. Inactive lanes keep their old outputs.
+   One accepted example gives no guarantee for a different input.
+
+[FloatSource.agreement](../proof/FloatAgreement.lean) combines two
+independent reviews for the same request. The first uses Rust evidence
+and the Rust-produced Wasm file. The second uses SATOR PTX and its own
+Wasm intermediate. The theorem derives equality of the candidates and
+the two modules, checks the Rust source and IR, and relates both reported
+observations to the same modeled answer. This does not validate native
+machine code. For example, after building `tree.ptx` as above, run these
+commands from the project root with fresh output paths.
+
+```sh
+src=examples/checked64/tree.sator
+law=examples/checked64/spec.sator
+target/debug/tenet evidence "$src" --binary64 --contract "$law" -o cpu
+target/debug/opera build "$src" --target wasm -o rust.wasm
+node tools/opera.mjs compiler.wasm "$src" --binary64 -o sator.wasm
+target/debug/tenet verify "$src" --binary64 --contract "$law" --evidence cpu --wasm rust.wasm --result 33153 -- 257 1.0000000000000002
+target/debug/tenet verify "$src" --binary64 --contract "$law" --ptx tree.ptx --wasm sator.wasm --result 33153.0 -- 257 1.0000000000000002
+```
+
+Launch `st_<entry>(inputs: u64, outputs: u64, count: u32)` with a
+one-dimensional grid. Supply distinct, aligned buffers large enough
+for the batch. Input argument j of lane k starts at byte offset
+`8 * (j * count + k)`. Its output starts at `8 * k`. Use binary64 bits
+or a zero-extended U32 or Bool (0 or 1). The layout lemmas establish
+distinct cells and bounds for relative offsets. The caller must provide
+valid base addresses, a non-wrapping range and enough threads and stack.
+
+The PTX path limits intermediate bytes to 131072, entry names to 128
+bytes, functions to 256, parameters to 64 per function, declared locals
+to 1024 per function, stack slots to 256 and PTX to 1 MiB. The writer
+can reject earlier on size or fuel. The register model allows two million
+steps and 512 levels of calls and branches. Unsupported instructions,
+exhaustion, traps and any disagreement reject the invocation.
+
+Trust the reviewed source semantics, Soft64, schedule, printer and launch
+model, Lean and the driver enforcing the premises and file limits. The
+theorems do not derive instruction semantics from the PTX ISA or cover
+assembly, cubin bytes, driver behavior, actual device execution, allocation,
+timing or stack capacity. The [CI test](../tools/check_ptx64.py) checks
+Wasm in Node and PTX in the Lean model. It injects a synthetic compiler
+fault in an isolated copy and requires rejection before output creation.
+A separate [test simulator](../tools/simulate_ptx64.mjs) interprets the
+printed PTX instructions for synthetic batches and compares output bits
+with Wasm in Node. It exercises loads, stores, calls, predicates, masked
+threads, empty batches and traps. It models a small instruction subset
+with JavaScript arithmetic and plays no role in the verdict. The [raw
+writer tests](../tools/check_ptx64_input.mjs) also compare all 256 possible
+fifth bytes of a synthetic i32 constant with Wasm validation.
+
+### Checking binary64 Verilog
+
+[Build and review a circuit](../opera/README.md#binary64-verilog) using the
+same pure source subset as binary64 Wasm. Supply the original source,
+contracts, arguments, expected observation, Verilog and optionally Wasm.
+The reviewer regenerates the Wasm in either case. No compiler-supplied
+Lean, testbench, RTL library or proof script is executed by the reviewer.
+
+[FloatCircuit](../proof/FloatCircuit.lean) decodes the module and lowers
+nested branches to absolute jumps. The first ROM words give each function's
+arity, local count and start address. Each remaining 72-bit instruction has
+an 8-bit opcode and a 64-bit operand. The machine models a single stack of
+arguments, zeroed locals and temporaries. A return restores the caller's
+frame and replaces the arguments with one result. The arithmetic model is
+shared with the register machine. The model counts instructions, not cycles.
+
+* [Circuit.sound](../proof/FloatCircuitFile.lean) connects the source, laws,
+  Wasm bytes, reported result and ROM execution for this invocation. It checks
+  the exact wrapper and every byte of the two trusted hardware files.
+* [OperaPipeline.circuit_application](../proof/OperaApplication.lean) proves
+  that the two SATOR stages ran with the same intermediate and that the
+  writer produced precisely the reviewed wrapper before library attachment.
+* [FloatSource.four_targets](../proof/FloatAgreement.lean) combines separate
+  Rust evidence, PTX and Verilog verdicts for the same request. It derives
+  equality of the three intermediate modules and of the observed values in
+  the CPU report, Wasm, PTX register and circuit instruction models.
+
+The SATOR writer limits Wasm to 131072 bytes, functions to 256, parameters
+to 64 and declared locals to 255 per function. It rejects unsupported
+instructions, excessive stack use and images over 20000 ROM words.
+The complete reviewed Verilog is limited to 1 MiB. Execution permits 1024
+data words, 63 nested calls beyond the entry and two million instruction
+fetches. An exhausted resource, division by zero on words or an invalid
+Boolean rejects the invocation. Binary64 remainder is unsupported.
+
+[Round.registers](../proof/FloatCircuitRound.lean) proves that any number
+of the modeled 57-bit right shifts with a sticky bit, followed by the 54-bit
+rounder, rounds once to nearest with ties to even at the resulting scale.
+The carry bit above the significand must already be clear when rounding.
+This is a proof about the bit-vector expressions for those stages.
+
+The review trusts the source model, Soft64, ROM semantics, canonical printer,
+the reviewed Verilog implementations, Lean and the file and process drivers.
+The theorem does not establish cycle-level equivalence of the handwritten
+Verilog, a general IEEE 754 implementation proof, equivalence after synthesis
+or the behavior of a particular bitstream, board, clock or pin assignment.
+[Arithmetic tests](../tools/check_fpu64.py) compare synthetic vectors with
+the host oracle. [Circuit tests](../tools/check_rtl64.py) simulate generated
+RTL and iCE40 cells. They also check that the reviewer rejects altered ROM
+instructions, arithmetic, memory bounds, parameter masks and trailing data.
+
+The [routing test](../tools/check_rtl64_route.py) first builds the checked
+recursive example. It runs Yosys, targets iCE40 HX8K CT256 with nextpnr
+at a 5 MHz constraint and requires an exact pack/unpack/repack round trip.
+IceStorm reconstructs logic from the unpacked image. The test uses the
+original placement symbols only to reconnect the 139 ports to the testbench.
+It simulates that circuit with Icarus and requires 33153 for the documented
+input. Automatic pins are for simulation only. The test discards the image
+and never programs a board. No physical clock rate is measured.
+
+With Python, Lean, Yosys and Icarus installed locally, use a Debian
+container for nextpnr and IceStorm as in CI.
+
+```sh
+docker pull python:3.12-slim
+python3 tools/check_rtl64_route.py --linux-container python:3.12-slim
+```
+
+Omit `--linux-container` when nextpnr-ice40, IceStorm and its chip database
+are installed on the host.
+
 ## Regression checks
 
 ```sh
@@ -443,6 +590,9 @@ python3 tools/check_verdict.py target/debug/tenet
 python3 tools/check_float_verdict.py target/debug/tenet
 python3 tools/check_float_wasm.py target/debug/tenet
 python3 tools/check_direct64.py target/debug/tenet
+python3 tools/check_ptx64.py target/debug/tenet
+python3 tools/check_fpu64.py
+python3 tools/check_rtl64.py target/debug/tenet
 python3 tools/check_observation.py target/debug/tenet
 python3 tools/check_execution.py target/debug/tenet
 python3 tools/proofs.py --core

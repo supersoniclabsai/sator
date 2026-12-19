@@ -99,8 +99,9 @@ compiler-supplied Lean code is needed.
   The MIR check rejects this substitution. The separate direct verdict
   establishes the scalar laws and module result for all modeled inputs.
 * Binary64 mode runs `lower64` from the combined compiler and float sources.
-  It emits Wasm directly. Supply the arguments and expected result. The
-  independent binary64 verifier checks the entire translation and replays
+  It emits Wasm directly. With `--ptx` or `--verilog`, a second SATOR stage
+  reads the module and emits PTX or a circuit ROM. Supply the arguments
+  and expected result. The independent binary64 verifier checks the entire translation and replays
   the call and its laws for those inputs only.
 
 `stage_sound` relates each successful stage to the typed OPERA methods
@@ -139,7 +140,7 @@ owner-only executable permissions on POSIX. Each argument is an unsigned
 decimal U32. Bool accepts only 0 and 1. Invalid arguments exit with code 2.
 Use a new output path. The target accepts the linked scalar subset, with
 at most 127 parameters and 1008 total parameter and instruction slots.
-Binary64 remains a separate Wasm target in this compiler.
+For binary64, use Wasm, [PTX](#binary64-ptx) or [Verilog](#binary64-verilog).
 
 The Node route requires an existing seed and produces an unchecked file.
 Review it before granting execute permission. The separate TENET and Python
@@ -179,7 +180,8 @@ to check MIR shape, identifiers, slot types, operand order and padding.
 The writers accept at most 128 ASCII name bytes, 127 arguments and 1008
 slots including parameters. The linked reader currently limits each
 declaration to 64 arguments. These targets accept the linked integer and
-Boolean subset. Floating-point programs require a different backend.
+Boolean subset. For F64 use [binary64 PTX](#binary64-ptx) or
+[binary64 Verilog](#binary64-verilog).
 
 To build with Python and Lean alone, choose new output paths.
 
@@ -398,6 +400,67 @@ against the source result and the reported observation on the given inputs.
 Use `--evidence DIR` as well to check the Rust text and serialized tree.
 The verdict covers the specified invocation. Decimal conversion
 inside the compiler and real engine execution have no general proof here.
+
+### Binary64 PTX
+
+The [SATOR writer](ptx64.sator) reads the closed module above and emits
+PTX 7.0 for sm_70. It maps operand stack slots to registers and preserves
+branches and recursive device calls. Each active thread evaluates one
+independent input. Recursive calls within that thread remain sequential.
+
+Build from source with Python and Lean. The launcher checks both artifacts
+before publishing `tree.ptx`. Use a fresh output path.
+
+```sh
+src=examples/checked64/tree.sator
+law=examples/checked64/spec.sator
+python3 tools/compile_sator.py "$src" --binary64 --ptx --contract "$law" --arg 257 --arg 1.0000000000000002 --result 33153 -o tree.ptx
+target/debug/tenet verify "$src" --binary64 --ptx tree.ptx --contract "$law" --result 33153 -- 257 1.0000000000000002
+```
+
+Alternatively generate an unchecked candidate with the standalone compiler
+and compare it with the Wasm file from the preceding section.
+
+```sh
+node tools/opera.mjs compiler.wasm "$src" --binary64 --ptx -o candidate.ptx
+python3 tools/verify.py "$src" --binary64 --ptx candidate.ptx --wasm tree.wasm --contract "$law" --arg 257 --arg 1.0000000000000002 --result 33153
+python3 tools/check_ptx64.py target/debug/tenet
+```
+
+Without `--wasm` the reviewer reconstructs the intermediate internally.
+This direct check excludes `--evidence`. The [verification notes](../research/independent-verification.md#checking-binary64-ptx)
+describe the batch layout, resource limits and gap between modeled execution
+and a physical GPU.
+
+### Binary64 Verilog
+
+Use `--binary64 --verilog` to build a sequential circuit for a pure kernel.
+The [SATOR writer](rtl64.sator) generates the instruction ROM and interface
+from the closed Wasm module. The launcher appends the [stack machine](rtl64.v)
+and [arithmetic unit](fpu64.v) from the reviewed checkout. The resulting
+Verilog file is self-contained.
+
+```sh
+src=examples/checked64/tree.sator
+law=examples/checked64/spec.sator
+python3 tools/compile_sator.py "$src" --binary64 --verilog --contract "$law" --arg 257 --arg 1.0000000000000002 --result 33153 -o tree.v
+target/debug/tenet verify "$src" --binary64 --verilog tree.v --contract "$law" --result 33153 -- 257 1.0000000000000002
+python3 tools/check_rtl64.py target/debug/tenet
+```
+
+For a separate producer, run `node tools/opera.mjs compiler.wasm "$src" --binary64 --verilog -o candidate.v`.
+Review the resulting file with the same TENET command. Add `--wasm tree.wasm`
+to check an externally supplied intermediate. Checked publication requires the selected
+binary64 input to finish within the modeled limits. See [the guarantees and trust boundary](../research/independent-verification.md#checking-binary64-verilog).
+
+**Interface.** Drive synchronous `reset` high for one rising edge, then pulse
+`start` for one cycle when idle. Keep the input vector stable until `done`.
+Combinationally drive `arg` with the 64-bit cell selected by `arg_index`
+(0 for unused indices). Input cells contain binary64 bits, zero-extended
+U32 or Bool. Sample `result` when `done` is high and `trap` is low. A trap
+also pulses `done` and invalidates the result. The example uses
+`64'd257` at index 0 and `64'h3ff0000000000001` at index 1. It produces
+`64'h40e0302000000000` (33153).
 
 ## Scalar Wasm backend
 

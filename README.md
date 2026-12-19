@@ -413,8 +413,14 @@ The result is `33153`. Lean replays this invocation using integer arithmetic.
 Use `--target wasm` to build a standalone module for these pure kernels.
 [Binary64 evidence](research/independent-verification.md#binary64-kernels)
 covers the Rust translation and, with `--wasm FILE`, the exact module bytes.
-For Wasm alone, the [standalone reviewer](opera/README.md#standalone-binary64-translation)
-checks the supplied invocation directly from the source, contract and binary.
+The [standalone reviewer](opera/README.md#standalone-binary64-translation)
+can check a Wasm file directly from the source, contract and observation.
+The [binary64 PTX writer](opera/README.md#binary64-ptx) uses that module
+as its intermediate. Lean checks the entire PTX file and evaluates the
+register schedule for the supplied inputs. The [binary64 Verilog writer](opera/README.md#binary64-verilog)
+generates a sequential circuit with an instruction ROM and bounded recursion.
+Lean also checks the complete Verilog file and replays the ROM. Physical devices
+and synthesis tools remain outside these proofs.
 
 ```sh
 sator run examples/checked64/tree.sator --check-f64 --contract examples/checked64/spec.sator -- 257 1.0000000000000002

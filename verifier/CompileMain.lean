@@ -8,7 +8,8 @@ open Sator.OperaPipeline
 open Lean in
 run_cmd do
   for decl in [`Sator.OperaPipeline.linked_sound, `Sator.OperaPipeline.build_sound,
-               `Sator.OperaPipeline.stage_sound] do
+               `Sator.OperaPipeline.stage_sound, `Sator.OperaPipeline.gpu_sound,
+               `Sator.OperaPipeline.device64_sound] do
     unless (← getEnv).contains decl do throwError "missing compilation theorem"
     for ax in ← Lean.collectAxioms decl do
       unless [`propext, `Classical.choice, `Quot.sound].contains ax do
@@ -32,6 +33,15 @@ def main (args : List String) : IO Unit := do
   unless !entry.isEmpty && entry.utf8ByteSize ≤ 128 && text.utf8ByteSize + entry.utf8ByteSize + 1 ≤ 131072 do
     throw (IO.userError "invalid OPERA request size")
   let base ← readSource (dir / "compiler.sator")
+  if mode == "ptx64" || mode == "rtl64" then
+    let reader := base ++ "\n" ++ (← readSource (dir / "float.sator"))
+    let writer := (← readSource (dir / "text.sator")) ++ "\n" ++ (← readSource (dir / (mode ++ ".sator")))
+    match device64 reader writer text entry contracts with
+    | .error e => throw (IO.userError ("compilation rejected: " ++ e))
+    | .ok (wasm,image) =>
+      IO.FS.writeBinFile "intermediate.wasm" ⟨wasm.toArray⟩
+      IO.FS.writeBinFile "candidate.bin" ⟨image.toArray⟩
+      return ← IO.println s!"OPERA_CANDIDATE {mode} {image.length} {wasm.length}"
   let (reader,writer) ← match mode with
     | "linked" | "elf" =>
       let writer := if mode == "elf" then "linux.sator" else "wasm.sator"

@@ -62,6 +62,24 @@ export function binary64Compiler(module) {
   return (text, entry) => runWords(reader, request(text, entry), 'lower64');
 }
 
+function binary64DeviceCompiler(module, target) {
+  const lower = binary64Compiler(module);
+  const common = [read('text.sator'), Buffer.from('\n')];
+  if (target === 'elf') common.push(read('rtl64.sator'), Buffer.from('\n'));
+  const backend = Buffer.concat([...common, read(target + '64.sator')]);
+  const method = target === 'elf' ? 'executable' : 'compile';
+  const writer = new WebAssembly.Module(compileSource(module, backend, method));
+  return (text, entry) => {
+    const wasm = lower(text, entry);
+    const image = outputBytes(writer, wasm, method);
+    const bytes = target === 'rtl' ? Buffer.concat([image, read('fpu64.v'), read('rtl64.v')]) : image;
+    return { wasm, bytes };
+  };
+}
+
+export const binary64PtxCompiler = module => binary64DeviceCompiler(module, 'ptx');
+export const binary64VerilogCompiler = module => binary64DeviceCompiler(module, 'rtl');
+
 // The scalar reader passes its complete MIR vector to the writer unchanged.
 export function scalarCompiler(module, linked = false, target = false) {
   const elf = target === true || target === 'elf';
@@ -88,6 +106,9 @@ export function scalarCompiler(module, linked = false, target = false) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const [compiler, file, ...args] = process.argv.slice(2);
+    const pair = args.slice(0, 2);
+    const device = pair.includes('--binary64') && pair.find(x => ['--ptx', '--verilog', '--elf'].includes(x));
+    if (device) args.splice(0, 2, '--binary64');
     const target = ['--elf', '--verilog', '--ptx'].includes(args[0]) && args[0].slice(2);
     const linked = !!target || args[0] === '--linked';
     const scalar = linked || args[0] === '--scalar';
@@ -95,11 +116,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (scalar || binary64) args.shift();
     const entry = args[0] === '--entry' ? args.splice(0, 2)[1] : scalar || binary64 ? 'main' : 'compile';
     if (!compiler || !file?.endsWith('.sator') || !entry || args.length !== 2 || args[0] !== '-o') {
-      throw new Error('usage: node tools/opera.mjs compiler.wasm file.sator [--scalar|--linked|--elf|--verilog|--ptx|--binary64] [--entry name] -o output');
+      throw new Error('usage: node tools/opera.mjs compiler.wasm file.sator [--scalar|--linked|--elf|--verilog|--ptx|--binary64 [--ptx|--verilog|--elf]] [--entry name] -o output');
     }
     const module = new WebAssembly.Module(readFileSync(compiler));
     const source = readFileSync(file);
     const bytes = scalar ? scalarCompiler(module, linked, target)(source, entry).bytes
+                         : device ? binary64DeviceCompiler(module, device === '--verilog' ? 'rtl' : device.slice(2))(source, entry).bytes
                          : binary64 ? binary64Compiler(module)(source, entry)
                                     : compileSource(module, source, entry);
     writeFileSync(args[1], bytes, {flag: 'wx'});

@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import tempfile
 
-from verify import verifier
+from verify import hardware, verifier
 
 
 def main():
@@ -14,14 +14,16 @@ def main():
     parser.add_argument("--entry", default="main")
     parser.add_argument("--contract", type=Path, action="append", default=[])
     target = parser.add_mutually_exclusive_group()
-    target.add_argument("--binary64", action="store_true")
+    parser.add_argument("--binary64", action="store_true", help="binary64 Wasm, PTX or Verilog with a checked observation")
     target.add_argument("--elf", action="store_true", help="emit a scalar Linux x86-64 executable")
-    target.add_argument("--verilog", action="store_true", help="emit scalar combinational RTL")
+    target.add_argument("--verilog", action="store_true", help="emit combinational scalar or sequential binary64 RTL")
     target.add_argument("--ptx", action="store_true", help="emit a scalar PTX batch kernel")
     parser.add_argument("--result")
     parser.add_argument("--arg", action="append", default=[])
     parser.add_argument("-o", required=True, type=Path, dest="output")
     args = parser.parse_args()
+    if args.binary64 and args.elf:
+        parser.error("--binary64 supports Wasm, --ptx or --verilog")
     if args.output.exists() or args.output.is_symlink():
         parser.error("output already exists")
     if args.binary64 != (args.result is not None) or (args.arg and not args.binary64):
@@ -29,6 +31,10 @@ def main():
     if len(args.contract) >= 64:
         parser.error("expected at most 63 contracts")
     mode = next((m for m in ("elf", "verilog", "ptx", "binary64") if getattr(args, m)), "linked")
+    device = None
+    if args.binary64 and (args.ptx or args.verilog):
+        device = "ptx" if args.ptx else "verilog"
+        mode = "ptx64" if args.ptx else "rtl64"
     observation = (args.result, args.arg) if args.binary64 else None
     with tempfile.TemporaryDirectory(prefix="opera-") as tmp:
         # Both readers see identical bytes even if the original path changes.
@@ -46,10 +52,20 @@ def main():
         program, *contracts = paths
         with verifier(pipeline=True) as compile_source:
             data = compile_source(program, args.entry, mode, contracts)
+        if device:
+            data, wasm = data
+            if device == "verilog":
+                data += hardware()
+            intermediate = Path(tmp, "intermediate.wasm")
+            intermediate.write_bytes(wasm)
         candidate = Path(tmp, "candidate.bin")
         candidate.write_bytes(data)
         with verifier(binary64=args.binary64) as check:
-            if mode in ("elf", "verilog", "ptx"):
+            if device:
+                result = check(None, args.entry, [program], contracts, observation,
+                               wasm=intermediate, **{device: candidate})
+                kind = "direct-binary64-" + device
+            elif mode in ("elf", "verilog", "ptx"):
                 result = check(None, args.entry, [program], contracts, **{mode: candidate})
                 kind = "direct-" + mode
             else:

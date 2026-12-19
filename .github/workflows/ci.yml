@@ -140,11 +140,27 @@ jobs:
       - *review-checkout
       - *review-tools
       - *review-build
+      - name: Compare binary64 hardware arithmetic with the synthetic Soft64 oracle
+        run: |
+          python3 tools/check_fpu64.py
+          yosys -p 'read_verilog opera/fpu64.v; synth_ice40 -top sator_fpu64; check -assert'
       - name: Check raw scalar MIR inputs and writer limits
         run: |
           target/debug/opera bootstrap -o "$RUNNER_TEMP/device-seed.wasm"
           node tools/check_device_mir.mjs "$RUNNER_TEMP/device-seed.wasm"
+      - name: Reject malformed binary64 intermediates in the SATOR PTX writer
+        run: node tools/check_ptx64_input.mjs "$RUNNER_TEMP/device-seed.wasm"
+      - name: Simulate emitted binary64 PTX and compare with Wasm
+        run: node tools/simulate_ptx64.mjs "$RUNNER_TEMP/device-seed.wasm"
       - name: Compare PTX and Verilog on synthetic scalar programs
         run: node tools/check_device_programs.mjs target/debug/tenet "$RUNNER_TEMP/device-seed.wasm"
       - name: Verify standalone PTX and Verilog and simulate the resulting circuit
         run: python3 tools/check_devices.py target/debug/tenet
+      - name: Check binary64 PTX translation, register execution and compiler fault rejection
+        run: python3 tools/check_ptx64.py target/debug/tenet
+      - name: Verify binary64 ROMs, reject hardware changes and simulate RTL and iCE40 cells
+        run: python3 tools/check_rtl64.py target/debug/tenet
+      - name: Route and simulate the binary64 kernel from its unpacked iCE40 bitstream
+        run: |
+          docker pull python:3.12-slim
+          python3 tools/check_rtl64_route.py --linux-container python:3.12-slim
