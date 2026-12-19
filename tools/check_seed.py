@@ -37,7 +37,9 @@ def main(opera, tmp):
                    check=True, timeout=120)
     if output.read_bytes() != second.read_bytes():
         raise SystemExit("recompilation differs from verified seed")
-    print("identical after self-compilation", output.stat().st_size, "bytes")
+    print("identical after self-compilation", output.stat().st_size, "bytes", flush=True)
+    subprocess.run(["node", ROOT / "tools/check_kernel_memory.mjs", second],
+                   check=True, timeout=120)
 
 
 if __name__ == "__main__":

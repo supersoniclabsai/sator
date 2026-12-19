@@ -92,7 +92,16 @@ the heap cursor update. Given a valid cursor and writable heap words,
 insufficient capacity traps. Otherwise the length word is stored, other
 words are preserved at this point, and the cursor advances by exactly
 four bytes per element plus the length word without wrapping. The
-subsequent fill loop remains outside this proof.
+subsequent loop is proved by induction in [KernelFill](../proof/KernelFill.lean).
+`vector_spec` connects reservation, initialization and reads. Every valid
+index returns the requested word, every other index traps, the length
+is preserved and unrelated words are unchanged. The zero-fill fast path
+assumes the new cells were zero, as in fresh Wasm memory with a bump
+allocator. The model assumes aligned, writable word storage and uses
+the fixed block structure and instruction subset of these helpers.
+The [engine test](../tools/check_kernel_memory.mjs) reads every element
+of synthetic vectors including exact-capacity allocations and checks
+overflow traps.
 [KernelAddress](../proof/KernelAddress.lean)
 executes the encoded address helper in a small Lean machine. For an
 in-bounds vector and a readable length word, it proves the exact byte
