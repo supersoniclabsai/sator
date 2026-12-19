@@ -132,3 +132,134 @@ kernel def validate(input: Array(U32)): Array(U32)
   end
   return kinds
 end
+
+# Shared reader for the closed lower64 Wasm dialect. Cursor fields are
+# position, error, two writer-specific slots, export start/size/id and count.
+kernel def take_byte(src: Array(U32), cur: Mut(U32)): U32
+  i = cur[0]
+  if i >= len(src) || src[i] > 255
+    cur[1] = 1
+    return 0
+  end
+  cur[0] = i + 1
+  return src[i]
+end
+
+kernel def number(src: Array(U32), cur: Mut(U32), signed: Bool): U32
+  n = 0
+  for j in 0...5
+    b = take_byte(src, cur)
+    # The fifth byte carries four payload bits. Its high bits must
+    # repeat the sign bit for i32.const and be zero for lengths.
+    if j == 4 && (b >= 128 || select(signed, b > 7 && b < 120, b > 15))
+      cur[1] = 1
+    end
+    n = n | ((b & 127) << (7 * j))
+    if b < 128
+      if signed && j < 4 && b >= 64
+        return n | (0xffffffff << (7 * (j + 1)))
+      end
+      return n
+    end
+  end
+  cur[1] = 1
+  return 0
+end
+
+kernel def section_end(src: Array(U32), cur: Mut(U32), id: U32): U32
+  if take_byte(src, cur) != id
+    cur[1] = 1
+  end
+  size = number(src, cur, false)
+  if size > len(src) - cur[0]
+    cur[1] = 1
+  end
+  return cur[0] + size
+end
+
+kernel def valid_tag(tag: U32): Bool
+  return tag == 127 || tag == 124
+end
+
+kernel def nibble(out: Mut(U32), v: U32): Unit
+  put(out, select(v < 10, v + 48, v + 87))
+end
+
+kernel def read_module(src: Array(U32), cur: Mut(U32), arity: Mut(U32), types: Mut(U32)): U32
+  if len(src) < 16 || len(src) > 131072
+    return 0
+  end
+  if src[0] != 0 || src[1] != 97 || src[2] != 115 || src[3] != 109 || src[4] != 1 || src[5] != 0 || src[6] != 0 || src[7] != 0
+    return 0
+  end
+  cur[0] = 8
+  stop = section_end(src, cur, 1)
+  count = number(src, cur, false)
+  if count == 0 || count > 256
+    return 0
+  end
+  for i in 0...count
+    if take_byte(src, cur) != 96
+      return 0
+    end
+    params = number(src, cur, false)
+    if params > 64
+      return 0
+    end
+    types[i] = cur[0]
+    arity[i] = params
+    for j in 0...params
+      if !valid_tag(take_byte(src, cur))
+        return 0
+      end
+    end
+    if take_byte(src, cur) != 1 || !valid_tag(take_byte(src, cur))
+      return 0
+    end
+  end
+  if cur[0] != stop
+    return 0
+  end
+  stop = section_end(src, cur, 3)
+  if number(src, cur, false) != count
+    return 0
+  end
+  for i in 0...count
+    if number(src, cur, false) != i
+      return 0
+    end
+  end
+  if cur[0] != stop
+    return 0
+  end
+  stop = section_end(src, cur, 7)
+  if take_byte(src, cur) != 1
+    return 0
+  end
+  size = number(src, cur, false)
+  name = cur[0]
+  if size == 0 || size > 128
+    return 0
+  end
+  for i in 0...size
+    ch = take_byte(src, cur)
+    if ch != "_" && (ch < "a" || ch > "z") && (ch < "A" || ch > "Z") && (i == 0 || ch < "0" || ch > "9")
+      return 0
+    end
+  end
+  if take_byte(src, cur) != 0
+    return 0
+  end
+  entry = number(src, cur, false)
+  if entry >= count || cur[0] != stop
+    return 0
+  end
+  if section_end(src, cur, 10) != len(src) || number(src, cur, false) != count
+    return 0
+  end
+  cur[4] = name
+  cur[5] = size
+  cur[6] = entry
+  cur[7] = count
+  return select(cur[1] == 0, count, 0)
+end

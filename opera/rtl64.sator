@@ -1,0 +1,248 @@
+# A 72-bit instruction has one opcode and one raw 64-bit operand.
+# Addresses 0..count-1 hold call descriptors. The rest are code.
+kernel def emit(code: Mut(U32), cur: Mut(U32), op: U32, lo: U32, hi: U32): Unit
+  pc = cur[2]
+  if pc >= 20000
+    cur[1] = 1
+    return
+  end
+  code[pc * 3] = op
+  code[pc * 3 + 1] = lo
+  code[pc * 3 + 2] = hi
+  cur[2] = pc + 1
+end
+
+kernel def octets(src: Array(U32), cur: Mut(U32)): U32
+  n = 0
+  for i in 0...4
+    n = n | (take_byte(src, cur) << (8 * i))
+  end
+  return n
+end
+
+kernel def fanin(op: U32): U32
+  if op == 0x1b
+    return 3
+  end
+  if op == 0x45 || op == 0x99 || op == 0x9a || op == 0x9f || op == 0xa7 || op == 0xad || op == 0xb8 || op == 0xbd || op == 0xbf || op == 0xfc
+    return 1
+  end
+  if op == 0x46 || op == 0x47 || op == 0x49 || op == 0x4b || op == 0x4d || op == 0x4f || (op >= 0x61 && op <= 0x66)
+    return 2
+  end
+  if (op >= 0x6a && op <= 0x6c) || op == 0x6e || (op >= 0x70 && op <= 0x73) || op == 0x84 || op == 0x86 || op == 0x88 || (op >= 0xa0 && op <= 0xa3)
+    return 2
+  end
+  return 0
+end
+
+# Each nested block has its own operand stack above the live parent.
+# Patch the two absolute branch addresses after emitting their arms.
+kernel def block64(code: Mut(U32), src: Array(U32), cur: Mut(U32), arity: Array(U32), results: U32, depth: U32): U32
+  if depth >= 256
+    return 0
+  end
+  sp = 0
+  while cur[0] < len(src) && cur[1] == 0 && cur[2] < 20000
+    op = take_byte(src, cur)
+    if op == 5 || op == 11
+      return select(sp == results, op, 0)
+    end
+    if op == 4
+      tag = take_byte(src, cur)
+      if sp == 0 || (tag != 64 && !valid_tag(tag))
+        return 0
+      end
+      n = select(tag == 64, 0, 1)
+      test = cur[2]
+      emit(code, cur, 4, 0, 0)
+      stop = block64(code, src, cur, arity, n, depth + 1)
+      jump = cur[2]
+      if jump >= 20000
+        return 0
+      end
+      emit(code, cur, 5, 0, 0)
+      code[test * 3 + 1] = cur[2]
+      if stop == 5
+        if block64(code, src, cur, arity, n, depth + 1) != 11
+          return 0
+        end
+      else
+        if n != 0 || stop != 11
+          return 0
+        end
+      end
+      code[jump * 3 + 1] = cur[2]
+      sp = sp - 1 + n
+    else
+      if op == 0x44
+        lo = octets(src, cur)
+        hi = octets(src, cur)
+        emit(code, cur, 0x41, lo, hi)
+        sp = sp + 1
+      else
+        if op == 0x41 || op == 0x42
+          value = number(src, cur, true)
+          if op == 0x42 && value != 32
+            return 0
+          end
+          emit(code, cur, 0x41, value, 0)
+          sp = sp + 1
+        else
+          if op == 0x10 || op == 0x20 || op == 0x21
+            id = number(src, cur, false)
+            if op == 0x10
+              if id >= cur[7] || sp < arity[id]
+                return 0
+              end
+              sp = sp - arity[id] + 1
+            else
+              if id >= cur[3] || (op == 0x21 && sp == 0)
+                return 0
+              end
+              sp = select(op == 0x20, sp + 1, sp - 1)
+            end
+            emit(code, cur, op, id, 0)
+          else
+            if op != 0
+              n = fanin(op)
+              if n == 0 || sp < n || (op == 0xfc && take_byte(src, cur) != 3)
+                return 0
+              end
+              sp = sp - n + 1
+            end
+            emit(code, cur, op, 0, 0)
+          end
+        end
+      end
+    end
+    if sp + cur[3] > 1024
+      return 0
+    end
+  end
+  return 0
+end
+
+kernel def hexword(out: Mut(U32), n: U32): Unit
+  for i in 0...8
+    nibble(out, (n >> (28 - i * 4)) & 15)
+  end
+end
+
+kernel def compile(src: Array(U32)): Array(U32)
+  cur = buffer(8, 0)
+  types = buffer(256, 0)
+  arity = buffer(256, 0)
+  count = read_module(src, cur, arity, types)
+  if count == 0
+    return buffer(0, 0)
+  end
+  code = buffer(60000, 0)
+  cur[2] = count
+  for i in 0...count
+    size = number(src, cur, false)
+    if size > len(src)
+      return buffer(0, 0)
+    end
+    endpos = cur[0] + size
+    n = number(src, cur, false)
+    if n < 4 || n > 255
+      return buffer(0, 0)
+    end
+    for j in 0...n
+      if take_byte(src, cur) != 1 || !valid_tag(take_byte(src, cur))
+        return buffer(0, 0)
+      end
+    end
+    code[3 * i] = 0xf0
+    code[3 * i + 1] = (arity[i] << 24) | (n << 16) | cur[2]
+    cur[3] = n + arity[i]
+    if block64(code, src, cur, arity, 1, 0) != 11 || cur[0] != endpos
+      return buffer(0, 0)
+    end
+    emit(code, cur, 11, 0, 0)
+  end
+  if cur[1] != 0 || cur[0] != len(src)
+    return buffer(0, 0)
+  end
+  entry = cur[6]
+  out = buffer(1024 + 48 * cur[2], 0)
+  # module st_
+  triple(out, "modu", "le s", "t_")
+  for j in 0...cur[5]
+    put(out, src[cur[4] + j])
+  end
+  # (input wire clk,reset,start,input wire [63:0] arg,output wire [5:0] arg_index,
+  triple(out, "(inp", "ut w", "ire ")
+  triple(out, "clk,", "rese", "t,st")
+  triple(out, "art,", "inpu", "t wi")
+  triple(out, "re [", "63:0", "] ar")
+  triple(out, "g,ou", "tput", " wir")
+  triple(out, "e [5", ":0] ", "arg_")
+  pair(out, "inde", "x,")
+  line(out)
+  # output wire done,trap,output wire [63:0] result);
+  triple(out, "outp", "ut w", "ire ")
+  triple(out, "done", ",tra", "p,ou")
+  triple(out, "tput", " wir", "e [6")
+  triple(out, "3:0]", " res", "ult)")
+  text(out, ";")
+  line(out)
+  # wire [15:0] pc;
+  triple(out, "wire", " [15", ":0] ")
+  text(out, "pc;")
+  line(out)
+  # reg [71:0] ins;
+  triple(out, "reg ", "[71:", "0] i")
+  text(out, "ns;")
+  line(out)
+  # always @* case(pc)
+  triple(out, "alwa", "ys @", "* ca")
+  pair(out, "se(p", "c)")
+  line(out)
+  for i in 0...cur[2]
+    # 16'd
+    text(out, "16'd")
+    decimal(out, i)
+    # : ins=72'h
+    triple(out, ": in", "s=72", "'h")
+    nibble(out, code[3 * i] >> 4)
+    nibble(out, code[3 * i] & 15)
+    hexword(out, code[3 * i + 2])
+    hexword(out, code[3 * i + 1])
+    terminate(out)
+  end
+  # default: ins=0;
+  triple(out, "defa", "ult:", " ins")
+  text(out, "=0;")
+  line(out)
+  # endcase
+  pair(out, "endc", "ase")
+  line(out)
+  # sator_rtl64 #(.ENTRY(
+  triple(out, "sato", "r_rt", "l64 ")
+  triple(out, "#(.E", "NTRY", "(")
+  decimal(out, entry)
+  # ),.COUNT(
+  triple(out, "),.C", "OUNT", "(")
+  decimal(out, arity[entry])
+  # ),.WORDS(64'b
+  triple(out, "),.W", "ORDS", "(64'")
+  text(out, "b")
+  for j in 0...64
+    k = 63 - j
+    put(out, select(k < arity[entry] && src[types[entry] + k] == 127, "1", "0"))
+  end
+  # )) core(clk,reset,start,arg,arg_index,done,trap,result,pc,ins);
+  triple(out, ")) c", "ore(", "clk,")
+  triple(out, "rese", "t,st", "art,")
+  triple(out, "arg,", "arg_", "inde")
+  triple(out, "x,do", "ne,t", "rap,")
+  triple(out, "resu", "lt,p", "c,in")
+  text(out, "s);")
+  line(out)
+  # endmodule
+  triple(out, "endm", "odul", "e")
+  line(out)
+  return finish(out)
+end
