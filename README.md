@@ -27,7 +27,7 @@ opera build
 | [ROTAS](src/kernel/rotas.rs) | Parallel kernel runtime | `ROTAS_THREADS=4 sator run examples/recursive_sum.sator` |
 | [AREPO](src/cli/arepo.rs) | Local package manager | `arepo list` |
 
-A [standalone subset of OPERA](opera/README.md) can compile its own SATOR source to WebAssembly. Run `python3 tools/seed.py opera/compiler.sator -o compiler.wasm` with Lean 4.36.0 to build and check the first generation without Rust. Check that the compiler reproduces itself in Lean with `tenet verify opera/compiler.sator --self-host --wasm compiler.wasm`. Subsequent generations need only Node and the SATOR source. To compile a scalar or binary64 application with Python and Lean alone, see [compiling applications directly from source](opera/README.md#compiling-applications-directly-from-source).
+A [standalone subset of OPERA](opera/README.md) can compile its own SATOR source to WebAssembly. Run `python3 tools/seed.py opera/compiler.sator -o compiler.wasm` with Lean 4.36.0 to build and check the first generation without Rust. Check that the compiler reproduces itself in Lean with `tenet verify opera/compiler.sator --self-host --wasm compiler.wasm`. Subsequent generations need only Node and the SATOR source. Python and Lean alone can build [scalar and binary64 Wasm applications](opera/README.md#compiling-applications-directly-from-source) and [scalar Linux x86-64 executables](opera/README.md#linux-x86-64-executables).
 
 Create a local package with `arepo new demo`. Run `arepo list demo` to see its resolved sources, then `arepo check demo` and `arepo build demo`. AREPO resolves local `require` declarations inside the package root. There is no remote registry yet.
 

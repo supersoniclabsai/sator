@@ -306,6 +306,22 @@ kernel def scan(src: Array(U32), t: Mut(U32), mode: U32): Bool
           end
         end
       end
+      # One to four printable ASCII bytes in display order, without escapes.
+      if mode == 0 && x == 34
+        while i < len(src) && src[i] != 34
+          ch = src[i]
+          if ch < 32 || ch > 126 || ch == 92 || i - start > 4
+            return false
+          end
+          v = v * 256 + ch
+          i = i + 1
+        end
+        if i == start + 1 || i == len(src)
+          return false
+        end
+        i = i + 1
+        x = 257
+      end
       t[k] = x
       t[k + 1] = v
       k = k + 2

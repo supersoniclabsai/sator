@@ -67,6 +67,31 @@ Output files must be new. Use --contract file.sator for independent proof obliga
 
 type Result<T> = std::result::Result<T, String>;
 
+#[derive(Clone, Copy)]
+enum Standalone {
+    Elf,
+    Verilog,
+    Ptx,
+}
+
+impl Standalone {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Elf => "elf",
+            Self::Verilog => "verilog",
+            Self::Ptx => "ptx",
+        }
+    }
+
+    fn description(self) -> &'static str {
+        match self {
+            Self::Elf => "Linux x86-64 ELF",
+            Self::Verilog => "combinational Verilog",
+            Self::Ptx => "PTX batch kernel",
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 struct Options {
     command: String,
@@ -81,7 +106,7 @@ struct Options {
     self_host: bool,
     tensor_wasm: bool,
     wasm_file: Option<String>,
-    elf_file: Option<String>,
+    standalone: Option<(Standalone, String)>,
     target: Option<String>,
     gpu: Option<u8>,
     bind: Option<String>,
@@ -128,8 +153,19 @@ impl Options {
                 "--tensor" if options.command == "verify" && !options.tensor_wasm => {
                     options.tensor_wasm = true
                 }
-                "--elf" if options.command == "verify" && options.elf_file.is_none() => {
-                    options.elf_file = Some(it.next().ok_or("missing Linux ELF file")?);
+                "--elf" | "--verilog" | "--ptx" if options.command == "verify" => {
+                    if options.standalone.is_some() {
+                        return Err("expected one standalone artifact".into());
+                    }
+                    let target = match arg.as_str() {
+                        "--elf" => Standalone::Elf,
+                        "--verilog" => Standalone::Verilog,
+                        _ => Standalone::Ptx,
+                    };
+                    let path = it
+                        .next()
+                        .ok_or_else(|| format!("missing {} file", target.description()))?;
+                    options.standalone = Some((target, path));
                 }
                 "--wasm" if options.command == "verify" && options.wasm_file.is_none() => {
                     options.wasm_file = Some(it.next().ok_or("missing Wasm file")?);
@@ -682,7 +718,7 @@ impl Tool {
         match self {
             Self::Sator=>HELP,
             Self::Opera=>"OPERA · SATOR compiler\n  opera build [file.sator | directory]\n  opera check [file.sator]\n  opera bootstrap [--verified opera/compiler.sator] -o compiler.wasm\n  opera help tools",
-            Self::Tenet=>"TENET · SATOR proof checker\n  tenet verify compiler.sator --self-host --wasm FILE\n  tenet verify file.sator ... --tensor --wasm FILE [--entry name]\n  tenet verify file.sator ... --kernel --wasm FILE [--entry name]\n  tenet verify file.sator --elf FILE [--entry name] [--contract spec.sator]\n  tenet verify file.sator --wasm FILE [--entry name] [--contract spec.sator] [--binary64 --result N -- values...]\n  tenet verify file.sator ... [--binary64] [--wasm FILE] [--contract spec.sator] [--entry name] --evidence DIR [--result N -- values...]\n  tenet evidence file.sator ... [--binary64] [--contract spec.sator] [--entry name] [--no-opt] -o DIR\n  tenet prove [file.sator | directory] [--contract spec.sator]\n  tenet antt file.sator [--contract spec.sator] [-o checked.antt]\n  tenet equiv [file.sator] [--entry name]\n  tenet fpga [file.sator] [--entry name] [-o ice40.v]\n  tenet certificate file.sator [-o proof.lean]",
+            Self::Tenet=>"TENET · SATOR proof checker\n  tenet verify compiler.sator --self-host --wasm FILE\n  tenet verify file.sator ... --tensor --wasm FILE [--entry name]\n  tenet verify file.sator ... --kernel --wasm FILE [--entry name]\n  tenet verify file.sator (--elf FILE | --verilog FILE | --ptx FILE) [--entry name] [--contract spec.sator]\n  tenet verify file.sator --wasm FILE [--entry name] [--contract spec.sator] [--binary64 --result N -- values...]\n  tenet verify file.sator ... [--binary64] [--wasm FILE] [--contract spec.sator] [--entry name] --evidence DIR [--result N -- values...]\n  tenet evidence file.sator ... [--binary64] [--contract spec.sator] [--entry name] [--no-opt] -o DIR\n  tenet prove [file.sator | directory] [--contract spec.sator]\n  tenet antt file.sator [--contract spec.sator] [-o checked.antt]\n  tenet equiv [file.sator] [--entry name]\n  tenet fpga [file.sator] [--entry name] [-o ice40.v]\n  tenet certificate file.sator [-o proof.lean]",
             Self::Arepo=>"AREPO · SATOR local package manager\n  arepo new NAME\n  arepo list [directory]\n  arepo check [directory]\n  arepo build [directory]"
         }
     }

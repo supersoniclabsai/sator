@@ -42,6 +42,11 @@ This dialect accepts `kernel def` with U32, Bool, Unit returns, Array(U32),
 Mut(U32), named array arguments, buffers, calls, recursion, indexing,
 assignment, if, while, for, len and scalar select. It rejects unsupported
 syntax including laws, floating point, tuples and parallel operators.
+A packed U32 literal such as `"st_"` denotes `0x73745f`. It holds one to
+four printable ASCII bytes in display order. Quotes and backslashes are
+excluded and there are no escapes. The scalar and binary64 readers do
+not accept packed words.
+
 The host uses a fresh instance per request. A vector is a byte pointer
 to a little-endian word count followed by U32 elements. At pointer zero,
 the input vector contains the entry byte count, entry bytes and source
@@ -87,7 +92,8 @@ compiler-supplied Lean code is needed.
 * Scalar mode runs `lower_linked` from the combined compiler and scalar
   sources. [OperaPipeline.linked_sound](../proof/OperaPipeline.lean) shows
   that the entire returned U32 vector equals the encoding of the independently
-  linked entry and is the input to `compile` in `wasm.sator`. This includes
+  linked entry and is the input to `compile` in `wasm.sator` or, with
+  `--elf`, in `linux.sator`. This includes
   the header, type tags, label and four words per instruction. For example,
   a Bool literal and result replaced with U32 can produce identical Wasm.
   The MIR check rejects this substitution. The separate direct verdict
@@ -114,6 +120,53 @@ termination, or the behavior of external Wasm engines.
 Run `python3 tools/check_pipeline.py target/debug/opera` after building the
 Rust binaries for a separate cross-check. The test introduces the Rust seed
 and Node only after exercising source-only compilation with an empty PATH.
+
+## Linux x86-64 executables
+
+[linux.sator](linux.sator) writes a complete static ELF from the same
+linked scalar MIR as the Wasm writer. It emits stack-based x86-64 code,
+entry and argument checks, decimal output and exit, without an assembler
+or linker. Build a checked executable with Lean and Python.
+
+```sh
+export SATOR_LEAN="$(elan which lean)"
+python3 tools/compile_sator.py examples/adder/ripple.sator --elf --entry ripple \
+  --contract examples/adder/spec.sator -o adder
+```
+
+On Linux x86-64, `./adder 15 15 1` prints `31`. The checked launcher sets
+owner-only executable permissions on POSIX. Each argument is an unsigned
+decimal U32. Bool accepts only 0 and 1. Invalid arguments exit with code 2.
+Use a new output path. The target accepts the linked scalar subset, with
+at most 127 parameters and 1008 total parameter and instruction slots.
+Binary64 remains a separate Wasm target in this compiler.
+
+The Node route requires an existing seed and produces an unchecked file.
+Review it before granting execute permission. The separate TENET and Python
+commands below perform the same review.
+
+```sh
+node tools/opera.mjs compiler.wasm examples/adder/ripple.sator --elf --entry ripple -o adder.elf
+python3 tools/verify.py examples/adder/ripple.sator --entry ripple --contract examples/adder/spec.sator --elf adder.elf
+target/debug/tenet verify examples/adder/ripple.sator --entry ripple --contract examples/adder/spec.sator --elf adder.elf
+```
+
+[linux_application](../proof/OperaApplication.lean) connects the two
+SATOR stages and their shared MIR to the Linux verdict. The [capacity
+proof](../proof/OperaLinux.lean) bounds the canonical image by the
+writer's reservation, including the cursor. A select with its store takes
+30 bytes. The allocation uses at most 37898 U32 words. These bounds apply
+to the accepted encoding. See [the trust boundary](../research/independent-verification.md#checking-a-standalone-linux-executable)
+for the assumptions about execution.
+
+Run `python3 tools/check_elf.py target/debug/tenet` on Linux x86-64 after
+building the Rust binaries. On other hosts, supply `--linux-container IMAGE`
+with a local Python 3 image capable of running x86-64 binaries. The test
+compares OPERA executed by Lean and Node with Rust's unoptimized stack
+output. It exercises both reviewed backends on 512 synthetic adder inputs,
+checks unsigned boundaries and malformed invocations, and rejects altered
+images and malformed MIR. A synthetic writer that swaps the add and
+subtract opcodes must fail review without publishing a file.
 
 ## Independent bootstrap review
 

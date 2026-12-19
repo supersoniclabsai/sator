@@ -76,6 +76,22 @@ fn tokenize<'a>(source: Source<'a>, remaining: &mut usize, kernel: bool) -> Resu
                 at += 1;
                 &source.text[pos..at]
             }
+            b'"' if kernel => {
+                while let Some(&c) = bytes.get(at) {
+                    if c == b'"' {
+                        break;
+                    }
+                    if !(32..=126).contains(&c) || c == b'\\' || at - pos > 4 {
+                        return Err(source.error(pos, "expected one to four printable ASCII bytes"));
+                    }
+                    at += 1;
+                }
+                if at == pos + 1 || bytes.get(at) != Some(&b'"') {
+                    return Err(source.error(pos, "empty or unterminated packed word"));
+                }
+                at += 1;
+                &source.text[pos..at]
+            }
             b'.' if kernel && bytes[at..].starts_with(b"..") => {
                 at += 2;
                 "..."

@@ -1,0 +1,370 @@
+# Scalar PTX 7.0. One thread per column, unsigned 64-bit lane bounds.
+kernel def header(out: Mut(U32), input: Array(U32), slots: U32): Unit
+  triple(out, ".ver", "sion", " 7.0")
+  line(out)
+  triple(out, ".tar", "get ", "sm_7")
+  text(out, "0")
+  line(out)
+  triple(out, ".add", "ress", "_siz")
+  text(out, "e 64")
+  line(out)
+  triple(out, ".vis", "ible", " .en")
+  text(out, "try ")
+  symbol(out, input)
+  # .param .u64 inputs,
+  triple(out, "  .p", "aram", " .u6")
+  triple(out, "4 in", "puts", ",")
+  line(out)
+  # .param .u64 outputs,
+  triple(out, "  .p", "aram", " .u6")
+  triple(out, "4 ou", "tput", "s,")
+  line(out)
+  # .param .u32 count
+  triple(out, "  .p", "aram", " .u3")
+  pair(out, "2 co", "unt")
+  line(out)
+  text(out, "){")
+  line(out)
+  triple(out, "  .r", "eg .", "b32 ")
+  text(out, "%v<")
+  decimal(out, slots)
+  text(out, ">")
+  terminate(out)
+  triple(out, "  .r", "eg .", "pred")
+  text(out, " %p")
+  terminate(out)
+  # .reg .b32 %t, %b, %w, %n
+  triple(out, "  .r", "eg .", "b32 ")
+  triple(out, "%t, ", "%b, ", "%w, ")
+  text(out, "%n")
+  terminate(out)
+  # .reg .b64 %in, %out, %i, %addr, %size
+  triple(out, "  .r", "eg .", "b64 ")
+  triple(out, "%in,", " %ou", "t, %")
+  triple(out, "i, %", "addr", ", %s")
+  text(out, "ize")
+  terminate(out)
+  # ld.param.u32 %n, [count]
+  triple(out, "  ld", ".par", "am.u")
+  triple(out, "32 %", "n, [", "coun")
+  text(out, "t]")
+  terminate(out)
+  # mov.u32 %t, %tid.x
+  triple(out, "  mo", "v.u3", "2 %t")
+  pair(out, ", %t", "id.x")
+  terminate(out)
+  # mov.u32 %b, %ctaid.x
+  triple(out, "  mo", "v.u3", "2 %b")
+  triple(out, ", %c", "taid", ".x")
+  terminate(out)
+  # mov.u32 %w, %ntid.x
+  triple(out, "  mo", "v.u3", "2 %w")
+  triple(out, ", %n", "tid.", "x")
+  terminate(out)
+  # cvt.u64.u32 %i, %t
+  triple(out, "  cv", "t.u6", "4.u3")
+  pair(out, "2 %i", ", %t")
+  terminate(out)
+  # mad.wide.u32 %i, %b, %w, %i
+  triple(out, "  ma", "d.wi", "de.u")
+  triple(out, "32 %", "i, %", "b, %")
+  pair(out, "w, %", "i")
+  terminate(out)
+  # cvt.u64.u32 %size, %n
+  triple(out, "  cv", "t.u6", "4.u3")
+  triple(out, "2 %s", "ize,", " %n")
+  terminate(out)
+  # setp.ge.u64 %p, %i, %size
+  triple(out, "  se", "tp.g", "e.u6")
+  triple(out, "4 %p", ", %i", ", %s")
+  text(out, "ize")
+  terminate(out)
+  triple(out, "  @%", "p br", "a DO")
+  text(out, "NE")
+  terminate(out)
+  # ld.param.u64 %out, [outputs]
+  triple(out, "  ld", ".par", "am.u")
+  triple(out, "64 %", "out,", " [ou")
+  pair(out, "tput", "s]")
+  terminate(out)
+  # cvt.u32.u64 %t, %i
+  triple(out, "  cv", "t.u3", "2.u6")
+  pair(out, "4 %t", ", %i")
+  terminate(out)
+  # mad.wide.u32 %out, %t, 4, %out
+  triple(out, "  ma", "d.wi", "de.u")
+  triple(out, "32 %", "out,", " %t,")
+  pair(out, " 4, ", "%out")
+  terminate(out)
+end
+
+kernel def base(out: Mut(U32)): Unit
+  # ld.param.u64 %in, [inputs]
+  triple(out, "  ld", ".par", "am.u")
+  triple(out, "64 %", "in, ", "[inp")
+  text(out, "uts]")
+  terminate(out)
+  # mad.wide.u32 %in, %t, 4, %in
+  triple(out, "  ma", "d.wi", "de.u")
+  triple(out, "32 %", "in, ", "%t, ")
+  pair(out, "4, %", "in")
+  terminate(out)
+end
+
+kernel def reg(out: Mut(U32), id: U32): Unit
+  text(out, "%v")
+  decimal(out, id)
+end
+
+kernel def operand(out: Mut(U32), id: U32): Unit
+  text(out, ", ")
+  reg(out, id)
+end
+
+kernel def load(out: Mut(U32), id: U32): Unit
+  if id != 0
+    triple(out, "  ma", "d.wi", "de.u")
+    triple(out, "32 %", "addr", ", %n")
+    text(out, ", ")
+    decimal(out, 4 * id)
+    pair(out, ", %", "in")
+    terminate(out)
+  end
+  triple(out, "  ld", ".glo", "bal.")
+  text(out, "u32 ")
+  reg(out, id)
+  triple(out, ", [%", select(id == 0, "in", "addr"), "]")
+  terminate(out)
+end
+
+# Group Boolean guards by four. Even unused Boolean inputs can trap.
+kernel def guard(out: Mut(U32), rows: Array(U32), n: U32): Unit
+  for j in 1...n
+    triple(out, "  or", ".b32", " %t,")
+    if j == 1
+      put(out, " ")
+      reg(out, rows[0])
+    else
+      text(out, " %t")
+    end
+    operand(out, rows[j])
+    terminate(out)
+  end
+  triple(out, "  se", "tp.g", "t.u3")
+  pair(out, "2 %p", ", ")
+  if n == 1
+    reg(out, rows[0])
+  else
+    text(out, "%t")
+  end
+  text(out, ", 1")
+  terminate(out)
+  triple(out, "  @%", "p tr", "ap")
+  terminate(out)
+end
+
+kernel def parameters(out: Mut(U32), kinds: Array(U32), live: Array(U32), params: U32): Unit
+  rows = buffer(4, 0)
+  pending = 0
+  started = false
+  for i in 0...params
+    if kinds[i] == 1 || live[i] != 0
+      if !started
+        base(out)
+        started = true
+      end
+      load(out, i)
+      if kinds[i] == 1
+        rows[pending] = i
+        pending = pending + 1
+        if pending == 4
+          guard(out, rows, 4)
+          pending = 0
+        end
+      end
+    end
+  end
+  if pending != 0
+    guard(out, rows, pending)
+  end
+end
+
+# Extend tags locally with 15 mad, 16 min, 17 max and 18 predicate reuse.
+# Fusion sees adjacent input records before slicing. Earlier results can
+# still be needed by a second consumer.
+kernel def fused(input: Array(U32), pos: U32, dst: U32, first: Bool): U32
+  tag = input[pos]
+  if first
+    return tag
+  end
+  prev = input[pos - 4]
+  a = input[pos + 1]
+  b = input[pos + 2]
+  if tag == 3 && prev == 5 && a != b && (a == dst - 1 || b == dst - 1)
+    return 15
+  end
+  if tag == 2 && prev >= 9 && a == dst - 1
+    x = input[pos - 3]
+    y = input[pos - 2]
+    c = input[pos + 3]
+    if prev >= 11 && b == x && c == y
+      return select(prev <= 12, 16, 17)
+    end
+    if prev >= 11 && b == y && c == x
+      return select(prev <= 12, 17, 16)
+    end
+    return 18
+  end
+  return tag
+end
+
+# Demand bits: 1 for a value and 2 for just the current comparison flag.
+kernel def slice(input: Array(U32), code: U32, live: Mut(U32)): Unit
+  live[input[3]] = 1
+  for j in 0...input[2]
+    i = input[2] - j - 1
+    dst = input[1] + i
+    if live[dst] != 0
+      pos = code + 4 * i
+      tag = fused(input, pos, dst, i == 0)
+      a = input[pos + 1]
+      b = input[pos + 2]
+      if tag == 15
+        live[input[pos - 3]] = 1
+        live[input[pos - 2]] = 1
+        live[select(a == dst - 1, b, a)] = 1
+      else
+        if tag == 2 || tag >= 16
+          live[b] = 1
+          live[input[pos + 3]] = 1
+          if tag == 18
+            live[a] = live[a] | 2
+          end
+          if tag == 2
+            live[a] = 1
+          end
+        else
+          if tag >= 3
+            live[a] = 1
+            live[b] = 1
+          end
+        end
+      end
+    end
+  end
+end
+
+kernel def condition(tag: U32): U32
+  if tag <= 10
+    return select(tag == 10, "ne", "eq")
+  end
+  if tag <= 12
+    return select(tag == 11, "lt", "le")
+  end
+  return select(tag == 13, "gt", "ge")
+end
+
+kernel def predicate(out: Mut(U32), tag: U32, a: U32, b: U32): Unit
+  triple(out, "  ", "setp", ".")
+  triple(out, condition(tag), ".u32", " %p")
+  operand(out, a)
+  if tag == 2
+    text(out, ", 1")
+  else
+    operand(out, b)
+  end
+  terminate(out)
+end
+
+kernel def opcode(tag: U32): U32
+  if tag < 2
+    return "mov"
+  end
+  if tag <= 5
+    return select(tag == 3, "add", select(tag == 4, "sub", "mul"))
+  end
+  if tag <= 8
+    return select(tag == 6, "and", select(tag == 7, "or", "xor"))
+  end
+  return select(tag == 15, "mad", select(tag == 16, "min", "max"))
+end
+
+kernel def instruction(out: Mut(U32), input: Array(U32), pos: U32, dst: U32, tag: U32, need: U32): Unit
+  a = input[pos + 1]
+  b = input[pos + 2]
+  c = input[pos + 3]
+  cmp = tag >= 9 && tag <= 14
+  if cmp || tag == 2
+    predicate(out, tag, a, b)
+    if need == 2
+      return
+    end
+  end
+  if cmp || tag == 2 || tag == 18
+    triple(out, "  se", "lp.b", "32 ")
+    reg(out, dst)
+    if cmp
+      pair(out, ", 1", ", 0")
+    else
+      operand(out, b)
+      operand(out, c)
+    end
+    text(out, ", %p")
+    terminate(out)
+    return
+  end
+  pair(out, "  ", opcode(tag))
+  if tag == 5 || tag == 15
+    text(out, ".lo")
+  end
+  pair(out, select(tag >= 6 && tag <= 8, ".b32", ".u32"), " ")
+  reg(out, dst)
+  if tag < 2
+    text(out, ", ")
+    decimal(out, a)
+  else
+    if tag == 15
+      operand(out, input[pos - 3])
+      operand(out, input[pos - 2])
+      operand(out, select(a == dst - 1, b, a))
+    else
+      operand(out, select(tag >= 16, b, a))
+      operand(out, select(tag >= 16, c, b))
+    end
+  end
+  terminate(out)
+end
+
+kernel def compile(input: Array(U32)): Array(U32)
+  kinds = validate(input)
+  if len(kinds) == 0
+    return buffer(0, 0)
+  end
+  params = input[1]
+  code = 5 + input[0] + params
+  live = buffer(len(kinds), 0)
+  slice(input, code, live)
+  # Space for the prologue, label and store, then at most two instructions
+  # per definition or a row address, load and Boolean guard per input.
+  out = buffer(1024 + 128 * len(kinds), 0)
+  header(out, input, len(kinds))
+  parameters(out, kinds, live, params)
+  for i in 0...input[2]
+    dst = params + i
+    if live[dst] != 0
+      pos = code + 4 * i
+      instruction(out, input, pos, dst, fused(input, pos, dst, i == 0), live[dst])
+    end
+  end
+  triple(out, "  st", ".glo", "bal.")
+  triple(out, "u32 ", "[%ou", "t]")
+  operand(out, input[3])
+  terminate(out)
+  pair(out, "DONE", ":")
+  line(out)
+  pair(out, "  ", "ret")
+  terminate(out)
+  put(out, "}")
+  line(out)
+  return finish(out)
+end

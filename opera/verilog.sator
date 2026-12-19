@@ -1,0 +1,94 @@
+# Combinational RTL. Each MIR definition drives a single typed wire.
+kernel def width(out: Mut(U32), kind: U32): Unit
+  if kind == 0
+    pair(out, "[31:", "0] ")
+  end
+end
+
+kernel def wire(out: Mut(U32), id: U32): Unit
+  put(out, "v")
+  decimal(out, id)
+end
+
+kernel def sign(tag: U32): U32
+  if tag <= 5
+    return select(tag == 3, "+", select(tag == 4, "-", "*"))
+  end
+  if tag <= 8
+    return select(tag == 6, "&", select(tag == 7, "|", "^"))
+  end
+  if tag <= 10
+    return select(tag == 9, "==", "!=")
+  end
+  if tag <= 12
+    return select(tag == 11, "<", "<=")
+  end
+  return select(tag == 13, ">", ">=")
+end
+
+kernel def driver(out: Mut(U32), tag: U32, a: U32, b: U32, c: U32): Unit
+  if tag < 2
+    text(out, select(tag == 0, "32'd", "1'b"))
+    decimal(out, a)
+    return
+  end
+  wire(out, a)
+  if tag == 2
+    text(out, " ? ")
+    wire(out, b)
+    text(out, " : ")
+    wire(out, c)
+    return
+  end
+  triple(out, " ", sign(tag), " ")
+  wire(out, b)
+end
+
+kernel def compile(input: Array(U32)): Array(U32)
+  kinds = validate(input)
+  if len(kinds) == 0
+    return buffer(0, 0)
+  end
+  params = input[1]
+  code = 5 + input[0] + params
+  # Up to four decimal digits per slot, ten per constant, 128 label bytes.
+  out = buffer(256 + 80 * len(kinds), 0)
+  pair(out, "modu", "le ")
+  symbol(out, input)
+  for i in 0...params
+    triple(out, "  in", "put ", "wire")
+    put(out, " ")
+    width(out, kinds[i])
+    wire(out, i)
+    put(out, ",")
+    line(out)
+  end
+  triple(out, "  ou", "tput", " ")
+  pair(out, "wire", " ")
+  width(out, input[4])
+  text(out, "out")
+  line(out)
+  put(out, ")")
+  terminate(out)
+  for i in 0...input[2]
+    dst = params + i
+    at = code + 4 * i
+    pair(out, "  ", "wire")
+    put(out, " ")
+    width(out, kinds[dst])
+    wire(out, dst)
+    terminate(out)
+    triple(out, "  as", "sign", " ")
+    wire(out, dst)
+    text(out, " = ")
+    driver(out, input[at], input[at + 1], input[at + 2], input[at + 3])
+    terminate(out)
+  end
+  triple(out, "  as", "sign", " out")
+  text(out, " = ")
+  wire(out, input[3])
+  terminate(out)
+  triple(out, "end", "modu", "le")
+  line(out)
+  return finish(out)
+end

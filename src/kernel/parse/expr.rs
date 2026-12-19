@@ -138,6 +138,12 @@ impl<'a> Parser<'a, '_> {
                 )
             }
             "true" | "false" => self.make(token.pos, Ty::Bool, Node::Bool(text == "true")),
+            _ if text.starts_with('"') => {
+                let word = text.as_bytes()[1..text.len() - 1]
+                    .iter()
+                    .fold(0u32, |v, &c| (v << 8) | u32::from(c));
+                self.make(token.pos, Ty::U32, Node::Word(word))
+            }
             _ if text.starts_with(|c: char| c.is_ascii_digit()) => self.literal(token, false),
             _ if (token.is_name() || builtin(text)) && self.input.take("(") => match text {
                 "par_map" | "par_sum" => self.parallel(token, depth + 1),

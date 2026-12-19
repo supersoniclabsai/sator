@@ -63,17 +63,24 @@ export function binary64Compiler(module) {
 }
 
 // The scalar reader passes its complete MIR vector to the writer unchanged.
-export function scalarCompiler(module, linked = false, elf = false) {
+export function scalarCompiler(module, linked = false, target = false) {
+  const elf = target === true || target === 'elf';
+  const device = target === 'verilog' || target === 'ptx';
+  if (target && !elf && !device) throw new Error('unsupported scalar target');
+  if (device && !linked) throw new Error('device output requires linked scalar input');
   if (elf && !linked) throw new Error('ELF requires linked scalar input');
   const readerEntry = linked ? 'lower_linked' : 'lower';
   const source = Buffer.concat([read('compiler.sator'), Buffer.from('\n'), read('scalar.sator')]);
   const reader = new WebAssembly.Module(compileSource(module, source, readerEntry));
-  const writer = new WebAssembly.Module(compileSource(module, read(elf ? 'linux.sator' : 'wasm.sator')));
+  const backend = device
+    ? Buffer.concat([read('text.sator'), Buffer.from('\n'), read(target + '.sator')])
+    : read(elf ? 'linux.sator' : 'wasm.sator');
+  const writer = new WebAssembly.Module(compileSource(module, backend));
   return (text, entry) => {
     const mir = invoke(reader, readerEntry, request(text, entry));
-    if (!elf) return { mir, bytes: runWords(writer, mir) };
+    if (!target) return { mir, bytes: runWords(writer, mir) };
     const bytes = outputBytes(writer, mir, 'compile');
-    if (bytes.length < 176 || bytes.readUInt32BE() !== 0x7f454c46) throw new Error('invalid ELF output');
+    if (elf && (bytes.length < 176 || bytes.readUInt32BE() !== 0x7f454c46)) throw new Error('invalid ELF output');
     return { mir, bytes };
   };
 }
@@ -81,18 +88,18 @@ export function scalarCompiler(module, linked = false, elf = false) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const [compiler, file, ...args] = process.argv.slice(2);
-    const elf = args[0] === '--elf';
-    const linked = elf || args[0] === '--linked';
+    const target = ['--elf', '--verilog', '--ptx'].includes(args[0]) && args[0].slice(2);
+    const linked = !!target || args[0] === '--linked';
     const scalar = linked || args[0] === '--scalar';
     const binary64 = args[0] === '--binary64';
     if (scalar || binary64) args.shift();
     const entry = args[0] === '--entry' ? args.splice(0, 2)[1] : scalar || binary64 ? 'main' : 'compile';
     if (!compiler || !file?.endsWith('.sator') || !entry || args.length !== 2 || args[0] !== '-o') {
-      throw new Error('usage: node tools/opera.mjs compiler.wasm file.sator [--scalar|--linked|--elf|--binary64] [--entry name] -o output');
+      throw new Error('usage: node tools/opera.mjs compiler.wasm file.sator [--scalar|--linked|--elf|--verilog|--ptx|--binary64] [--entry name] -o output');
     }
     const module = new WebAssembly.Module(readFileSync(compiler));
     const source = readFileSync(file);
-    const bytes = scalar ? scalarCompiler(module, linked, elf)(source, entry).bytes
+    const bytes = scalar ? scalarCompiler(module, linked, target)(source, entry).bytes
                          : binary64 ? binary64Compiler(module)(source, entry)
                                     : compileSource(module, source, entry);
     writeFileSync(args[1], bytes, {flag: 'wx'});
