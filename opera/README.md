@@ -11,7 +11,7 @@ The module imports nothing. Output paths must be new.
 
 ```sh
 cargo build --locked --bins
-target/debug/opera bootstrap -o compiler.wasm
+target/debug/opera bootstrap --verified opera/compiler.sator -o compiler.wasm
 node tools/opera.mjs compiler.wasm opera/compiler.sator -o second.wasm
 node tools/opera.mjs second.wasm opera/compiler.sator -o third.wasm
 cmp compiler.wasm second.wasm
@@ -70,7 +70,17 @@ declaration to its independently lowered method in order, checks the entry
 index and requires exact equality of the whole Wasm file, including both
 runtime routines, the heap layout and exports. The printed number counts
 source functions. This mode rejects contracts, observations, evidence
-directories and `--binary64`. The bootstrap command rejects `--verified`.
+directories and `--binary64`.
+
+`opera bootstrap --verified opera/compiler.sator -o compiler.wasm`
+runs the embedded seed implementation and checks the result against
+the independently supplied source before writing the destination. The
+supplied file is read as data. Omitting it in verified mode or changing
+a helper so its translation differs leaves the output absent. The
+unverified form is `opera bootstrap -o compiler.wasm`. To check a
+producer you do not trust, use a separate reviewed checkout with the
+Python command above. The integrated command trusts its own launcher,
+embedded Lean model, staging directory and final write.
 
 For translation identity, trust the reviewed Lean source and kernel,
 Lean execution, launcher and file I/O. The standalone reviewer does not
