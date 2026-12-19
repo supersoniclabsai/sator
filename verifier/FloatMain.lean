@@ -69,7 +69,7 @@ def main (args : List String) : IO Unit := do
     let sources ← paths.mapM source
     let bytes ← readBytes path 1048576
     unless Machine.Primitive.check sources name (bytes.data.toList.map UInt8.toNat) do
-      throw (IO.userError "expected a matching F64 Wasm entry returning x + y, x - y, x * y or x / y")
+      throw (IO.userError "expected a matching F64 Wasm entry returning x + y, x - y, x * y, x / y, min(x, y) or max(x, y)")
     return ← IO.println "TENET_ACCEPT binary64-all-inputs 0"
   let (answer,inputs) ← match rest with
     | "observe"::value::xs => pure (some value,xs)
