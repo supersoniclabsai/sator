@@ -75,6 +75,41 @@ supplied bytes to the source result. A different but semantically equivalent
 binary still fails the exact byte check. In either mode the caller must
 ensure that the bytes subsequently executed are the reviewed bytes.
 
+## Checking a standalone Linux executable
+
+Supply `--elf FILE` with original scalar sources, the entry name and any
+contracts. [Build and verify the example](../opera/README.md#linux-x86-64-executables)
+from a reviewed checkout. No evidence directory or proof script is used.
+The direct verifier accepts only the canonical unoptimized stack image.
+The full bundle protocol remains available for optimized programs.
+
+[elf_sound](../proof/Verdict.lean) checks typing, frame limits and equality
+of the entire file through EOF, including the ELF headers, argument setup,
+arithmetic body and output stub. Lean replays the supplied source laws.
+[Artifacts.image](../proof/Artifacts.lean) establishes the modeled image
+layout and the result of decoding and running the body from its actual
+offset, starting with typed inputs in their stack slots.
+[accepted_paths](../proof/LinuxBranches.lean) checks the branch opcodes
+and relative displacements in the actual input blocks. The argument count,
+initial digit, overflow, trailing character and Bool guards all target
+the same exit-2 stub. The digit loop jumps back to the multiply step.
+This covers where the branches land. Correct evaluation of their flags
+and execution of the stub are still assumed.
+
+The executable contains no source or contract identity. A different entry producing the
+same bytes may pass its own review. The reviewer must select the intended
+source and contracts.
+
+[OperaLinux.agreement](../proof/OperaAgreement.lean) takes two successful
+direct reviews on the same inputs. It proves equality of the four result
+bytes for the decoded Linux body, the decoded Wasm module, an active
+modeled GPU lane with matching arguments and the modeled combinational
+circuit. This assumes the parser and language semantics, the Lean model
+and kernel, execution of the checker, launcher and file I/O. The proof
+does not execute the Linux loader, startup argument parser, output system
+calls, physical processors, a Wasm engine, PTX or a synthesized bitstream.
+Protect the reviewed files against replacement before execution.
+
 ## Publication from OPERA
 
 A closed scalar `.sator` build with `--verified`, an external contract or an
@@ -234,7 +269,7 @@ is the number of source functions. Contracts and observed results require
 the scalar or binary64 modes.
 
 For a source-only build, [compile_sator.py](../tools/compile_sator.py)
-runs the SATOR reader and, for scalar code, its Wasm writer in Lean.
+runs the SATOR reader and, for scalar code, its Wasm or Linux writer in Lean.
 The [MIR check](../proof/OperaPipeline.lean) compares the full linked
 scalar vector before calling the writer. A separate direct verdict checks
 the final bytes and contracts. See [scope and commands](../opera/README.md#compiling-applications-directly-from-source).
