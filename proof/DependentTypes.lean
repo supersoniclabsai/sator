@@ -155,6 +155,23 @@ theorem matrix (row : r < n) (col : c < w) (fit : n * w < cap) :
       exact_word (show r * w + c < cap by omega), mul, exact_word fit]
   exact lt
 
+theorem constant_offset (h : i < n - m) (le : m ≤ n) (fit : n < cap) : add m i < n := by
+  rw [add, exact_word (show m + i < cap by omega)]
+  omega
+
+theorem constant_matrix (row : r < n / w) (col : c < w) (fit : n < cap) :
+    add (mul r w) c < n := by
+  have within : (n / w) * w ≤ n := Nat.div_mul_le_self _ _
+  have fits := Nat.lt_of_le_of_lt within fit
+  have lt := matrix row col fits
+  have eq : mul (n / w) w = (n / w) * w := exact_word fits
+  rw [eq] at lt
+  exact Nat.lt_of_lt_of_le lt within
+
+/-- A write to a different declaration cannot remove the active index. -/
+theorem independent {a b : Nat} (ne : a ≠ b) (facts : Nat → Option Nat) :
+    (fun k => if k = b then none else facts k) a = facts a := by simp [ne]
+
 theorem guard_read (a : Vector α n) (h : decide (i < n) = true) :
     a.get ⟨i, less h⟩ = a.toArray[i]'(by simpa using less h) := rfl
 theorem less_both {a b : Bool} (h : (a && b) = true) : a = true ∧ b = true := by
