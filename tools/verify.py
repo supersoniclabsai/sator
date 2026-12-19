@@ -84,7 +84,8 @@ def verifier(
             raise SystemExit(build.stdout or "verifier build failed")
 
         def verify(bundle, entry, sources, contracts, observation=None, *,
-                   wasm=None, elf=None, verilog=None, ptx=None, self_host=False, replay=None, compiler_wasm=None):
+                   wasm=None, elf=None, verilog=None, ptx=None, self_host=False, replay=None,
+                   compiler_wasm=None, unified_wasm=None):
             files = [(k, f) for k, f in (("elf", elf), ("verilog", verilog), ("ptx", ptx)) if f is not None]
             device64 = binary64 and bool(files)
             if device64:
@@ -100,6 +101,15 @@ def verifier(
             if kernel and (binary64 or contracts or bundle is not None or observation is not None or wasm is None):
                 raise ValueError("kernel review requires only sources, entry and Wasm")
             paths = [str(Path(p).absolute()) for p in [*sources, *contracts]]
+            if unified_wasm is not None:
+                if (bundle is not None or len(sources) != 1 or len(contracts) >= 64 or tensor
+                        or files or compiler_wasm is not None or self_host or wasm is None):
+                    raise ValueError("unified review requires one source and direct application Wasm")
+                mode = "kernel" if kernel else "binary64" if binary64 else "linked"
+                with verifier(pipeline=True) as compile_source:
+                    pinned, module = compile_source(paths[0], entry, mode, paths[1:],
+                                                    unified_wasm=unified_wasm, review_wasm=wasm)
+                    return verify(None, entry, pinned[:1], pinned[1:], observation, wasm=module, replay=replay)
             if tensor:
                 if bundle is not None or contracts or observation is not None or wasm is None:
                     raise ValueError("expected tensor sources and a standalone Wasm file")
@@ -157,7 +167,8 @@ def verifier(
                 raise SystemExit("seed output size mismatch")
             return int(accepted[1]), data
 
-        def compile_source(source, entry, mode, contracts, *, compiler_wasm=None, unified_wasm=None):
+        def compile_source(source, entry, mode, contracts, *, compiler_wasm=None, unified_wasm=None,
+                           review_wasm=None):
             artifact = Path(tmp, "candidate.bin")
             intermediate = Path(tmp, "intermediate.wasm")
             artifact.unlink(missing_ok=True)
@@ -166,9 +177,11 @@ def verifier(
             if unified_wasm is not None:
                 if seed or mode not in ("linked", "binary64", "kernel"):
                     raise ValueError("unified compilation requires a single compiler and Wasm output")
-                from assemble_opera import assemble
-                Path(tmp, "unified.sator").write_bytes(assemble())
                 seed = ["--unified-wasm", str(Path(unified_wasm).absolute())]
+            if review_wasm is not None:
+                if unified_wasm is None:
+                    raise ValueError("review requires a unified compiler")
+                seed = ["--review-unified", seed[1], str(Path(review_wasm).absolute())]
             result = run(*flags, "--run", driver, ROOT / "opera", mode,
                          str(Path(source).absolute()), entry, *seed, *contracts)
             if result.returncode:
@@ -181,6 +194,11 @@ def verifier(
                 if not response.startswith(marker):
                     raise SystemExit("missing OPERA stage review")
                 response = response[len(marker):]
+            if review_wasm is not None:
+                if response != f"OPERA_REVIEWED {mode} {len(contracts)}\n":
+                    raise SystemExit("unexpected unified review response")
+                review = Path(tmp, "review")
+                return [review / f"{i}.sator" for i in range(1 + len(contracts))], review / "application.wasm"
             data = artifact.read_bytes()
             if mode in ("ptx64", "rtl64", "elf64"):
                 wasm = intermediate.read_bytes()
@@ -207,6 +225,7 @@ def main():
     parser.add_argument("--evidence")
     parser.add_argument("--binary64", action="store_true")
     parser.add_argument("--kernel", action="store_true")
+    parser.add_argument("--unified-wasm", help="check the unified compiler and internal transfers")
     parser.add_argument("--compiler-wasm", help="reproduce compilation with the reviewed OPERA seed")
     parser.add_argument("--replay", nargs=2, metavar=("INPUT", "OUTPUT"), help="check a mutable kernel invocation")
     parser.add_argument("--self-host", action="store_true")
@@ -222,6 +241,11 @@ def main():
     args = parser.parse_args()
     if args.entry is None:
         args.entry = "compile" if args.self_host else "main"
+    target = next((k for k in ("elf", "ptx", "verilog") if getattr(args, k) is not None), None)
+    if args.unified_wasm is not None and (
+            args.compiler_wasm is not None or args.self_host or args.tensor or target
+            or args.evidence is not None or not args.wasm or len(args.sources) != 1 or len(args.contract) >= 64):
+        parser.error("--unified-wasm requires one source and direct application Wasm without another compiler")
     if args.self_host:
         args.kernel = True
         if len(args.sources) != 1 or args.entry != "compile":
@@ -238,7 +262,6 @@ def main():
     if args.tensor and (not args.wasm or args.binary64 or args.result is not None or args.arg
                         or args.contract or args.evidence is not None):
         parser.error("--tensor expects --wasm FILE, optional --entry and resolved sources only")
-    target = next((k for k in ("elf", "ptx", "verilog") if getattr(args, k) is not None), None)
     if args.binary64 and target:
         if args.evidence is not None:
             parser.error("binary64 device review expects a standalone artifact")
@@ -270,10 +293,13 @@ def main():
     with verifier(binary64=args.binary64, kernel=args.kernel, tensor=args.tensor) as verify:
         result = verify(args.evidence, args.entry, args.sources, args.contract, obs,
                         wasm=args.wasm, elf=args.elf, verilog=args.verilog, ptx=args.ptx, self_host=args.self_host,
-                        replay=args.replay, compiler_wasm=args.compiler_wasm)
+                        replay=args.replay, compiler_wasm=args.compiler_wasm, unified_wasm=args.unified_wasm)
     if result.returncode or not re.fullmatch(rf"TENET_ACCEPT {kind} [0-9]+\n", result.stdout):
         raise SystemExit(result.stdout or "missing verdict")
-    print(result.stdout, end="")
+    if args.unified_wasm is not None:
+        print("TENET_ACCEPT unified-" + result.stdout.removeprefix("TENET_ACCEPT "), end="")
+    else:
+        print(result.stdout, end="")
 
 
 if __name__ == "__main__":

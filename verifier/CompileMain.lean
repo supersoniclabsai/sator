@@ -28,16 +28,30 @@ def readSource (path : System.FilePath) : IO String := do
   let some src := String.fromUTF8? data | throw (IO.userError "invalid UTF-8")
   return src
 
-def readSeed (file : String) : IO (List Nat) := do
+def readWasm (file : String) : IO ByteArray := do
   let file := System.FilePath.mk file
   let info ← file.symlinkMetadata
   unless info.type == .file && info.byteSize.toNat ≤ 1048576 do
-    throw (IO.userError "expected a bounded regular compiler Wasm")
+    throw (IO.userError "expected a bounded regular Wasm file")
   let bytes ← IO.FS.readBinFile file
-  unless bytes.size == info.byteSize.toNat do throw (IO.userError "compiler changed during read")
-  return bytes.data.toList.map UInt8.toNat
+  unless bytes.size == info.byteSize.toNat do throw (IO.userError "Wasm changed during read")
+  return bytes
 
-def checkUnified (path : Option String) (mode src entry : String) (contracts : List String)
+def readSeed (file : String) : IO (List Nat) := do
+  return (← readWasm file).data.toList.map UInt8.toNat
+
+def assembleUnified (dir : System.FilePath) : IO String := do
+  let rename (file name : String) : IO String := do
+    let source ← readSource (dir / file)
+    let signature := "kernel def compile(input: Array(U32)): Array(U32)"
+    unless (source.splitOn signature).length == 2 && (source.splitOn "compile(").length == 2 do
+      throw (IO.userError "ambiguous compiler entry")
+    return source.replace signature (signature.replace "compile" name)
+  return String.intercalate "\n" [← rename "compiler.sator" "kernel_wasm",
+    ← rename "wasm.sator" "scalar_wasm", ← readSource (dir / "scalar.sator"),
+    ← readSource (dir / "float.sator"), ← readSource (dir / "driver.sator")]
+
+def checkUnified (dir : System.FilePath) (path : Option String) (mode src entry : String) (contracts : List String)
     (bytes : List UInt8) : IO Unit := do
   let some file := path | return
   let tag := match mode with
@@ -47,7 +61,7 @@ def checkUnified (path : Option String) (mode src entry : String) (contracts : L
   let name := tag ++ entry
   unless name.utf8ByteSize ≤ 128 && src.utf8ByteSize + name.utf8ByteSize + 1 ≤ 131072 do
     throw (IO.userError "oversize unified compiler request")
-  let compiler ← readSource "unified.sator"
+  let compiler ← assembleUnified dir
   let seed ← readSeed file
   let wasm := bytes.map UInt8.toNat
   let input := Sator.KernelSource.Web.Machine.request src entry
@@ -73,12 +87,32 @@ def checkStages (compiler : String) (path : Option String)
       | .ok _ => pure ()
     IO.println s!"OPERA_REBUILT {stages.length}"
 
+/-- For standalone review, pin the exact original input, contract and
+    artifact bytes for the second, independent application verdict.
+    This runs only in a fresh private reviewer directory. -/
+def finishWasm (mode src : String) (contracts : List String) (bytes : List UInt8)
+    (artifact : Option String) : IO Unit := do
+  match artifact with
+  | none =>
+    IO.FS.writeBinFile "candidate.bin" ⟨bytes.toArray⟩
+    IO.println s!"OPERA_CANDIDATE {mode} {bytes.length}"
+  | some path =>
+    let provided ← readWasm path
+    unless provided.data.toList == bytes do
+      throw (IO.userError "supplied Wasm differs from unified compilation")
+    IO.FS.createDirAll "review"
+    for (text,i) in (src :: contracts).zipIdx do
+      IO.FS.writeBinFile s!"review/{i}.sator" text.toUTF8
+    IO.FS.writeBinFile "review/application.wasm" provided
+    IO.println s!"OPERA_REVIEWED {mode} {contracts.length}"
+
 def main (args : List String) : IO Unit := do
   let root :: mode :: src :: entry :: paths := args | throw (IO.userError "expected OPERA directory, mode, source, entry")
-  let (seed,unified,paths) := match paths with
-    | "--compiler-wasm" :: file :: rest => (some file,none,rest)
-    | "--unified-wasm" :: file :: rest => (none,some file,rest)
-    | _ => (none,none,paths)
+  let (seed,unified,artifact,paths) := match paths with
+    | "--compiler-wasm" :: file :: rest => (some file,none,none,rest)
+    | "--unified-wasm" :: file :: rest => (none,some file,none,rest)
+    | "--review-unified" :: file :: wasm :: rest => (none,some file,some wasm,rest)
+    | _ => (none,none,none,paths)
   if unified.isSome && !["linked","binary64","kernel"].contains mode then
     throw (IO.userError "expected Wasm output for unified compilation")
   unless paths.length < 64 do throw (IO.userError "too many contracts")
@@ -94,9 +128,8 @@ def main (args : List String) : IO Unit := do
     match kernel base text entry with
     | .error e => throw (IO.userError ("kernel compilation rejected: " ++ e))
     | .ok bytes =>
-      checkUnified unified mode text entry contracts bytes
-      IO.FS.writeBinFile "candidate.bin" ⟨bytes.toArray⟩
-      return ← IO.println s!"OPERA_CANDIDATE kernel {bytes.length}"
+      checkUnified dir unified mode text entry contracts bytes
+      return ← finishWasm mode text contracts bytes artifact
   if mode == "ptx64" || mode == "rtl64" || mode == "elf64" then
     let reader := base ++ "\n" ++ (← readSource (dir / "float.sator"))
     let common ← if mode == "elf64" then do
@@ -129,6 +162,5 @@ def main (args : List String) : IO Unit := do
   match build reader writer text entry contracts with
   | .error e => throw (IO.userError ("compilation rejected: " ++ e))
   | .ok bytes =>
-    checkUnified unified mode text entry contracts bytes
-    IO.FS.writeBinFile "candidate.bin" ⟨bytes.toArray⟩
-    IO.println s!"OPERA_CANDIDATE {mode} {bytes.length}"
+    checkUnified dir unified mode text entry contracts bytes
+    finishWasm mode text contracts bytes artifact

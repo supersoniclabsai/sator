@@ -46,6 +46,8 @@ impl Drop for Stage {
             "input.mir",
             "output.wasm",
             "rotas.rs",
+            "compiler.sator",
+            "hardware.v",
             "Verdict.lean",
             "Verdict.olean",
             "Main.lean",

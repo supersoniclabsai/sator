@@ -306,6 +306,20 @@ pub(crate) fn kernel_wasm_model() -> String {
     model
 }
 
+pub(crate) fn unified_model() -> String {
+    let mut model = kernel_wasm_model();
+    for file in [
+        include_str!("../proof/OperaWasm.lean"),
+        include_str!("../proof/OperaTypes.lean"),
+        include_str!("../proof/OperaPipeline.lean"),
+        include_str!("../proof/OperaRebuild.lean"),
+        include_str!("../proof/OperaTrace.lean"),
+    ] {
+        append_module(&mut model, file);
+    }
+    model
+}
+
 pub(crate) fn float_model() -> String {
     let mut model = String::from("import Std\n");
     for file in [
