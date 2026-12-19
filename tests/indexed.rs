@@ -87,11 +87,16 @@ fn import_and_execute_sweeps() {
     let mut right = Vec::new();
     let mut result = Vec::new();
     for i in 0..1025u64 {
-        let x = u64::MAX - i;
+        // Mix wrapping and ordinary sums so all 1,025 rows fit in a Windows command line.
+        let (x, expected) = if i % 2 == 0 {
+            (u64::MAX - i, i + 4)
+        } else {
+            (i, 3 * i + 5)
+        };
         let y = 17 * i;
         left.push((2 * i).to_string());
         right.push(format!("{x},{y},{i}"));
-        result.push(format!("{y},{},{i}", i + 4));
+        result.push(format!("{y},{expected},{i}"));
     }
     let actual = dir.run(
         "./shift",
