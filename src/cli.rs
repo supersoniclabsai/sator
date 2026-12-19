@@ -104,6 +104,8 @@ struct Options {
     observed: Option<String>,
     binary64: bool,
     kernel_wasm: bool,
+    compiler_wasm: Option<String>,
+    kernel_replay: Option<(String, String)>,
     self_host: bool,
     tensor_wasm: bool,
     wasm_file: Option<String>,
@@ -150,6 +152,16 @@ impl Options {
                 }
                 "--kernel" if options.command == "verify" && !options.kernel_wasm => {
                     options.kernel_wasm = true
+                }
+                "--compiler-wasm"
+                    if options.command == "verify" && options.compiler_wasm.is_none() =>
+                {
+                    options.compiler_wasm = Some(it.next().ok_or("missing compiler Wasm file")?);
+                }
+                "--replay" if options.command == "verify" && options.kernel_replay.is_none() => {
+                    let input = it.next().ok_or("missing kernel replay input")?;
+                    let output = it.next().ok_or("missing kernel replay output")?;
+                    options.kernel_replay = Some((input, output));
                 }
                 "--tensor" if options.command == "verify" && !options.tensor_wasm => {
                     options.tensor_wasm = true
@@ -723,7 +735,7 @@ impl Tool {
         match self {
             Self::Sator=>HELP,
             Self::Opera=>"OPERA · SATOR compiler\n  opera build [file.sator | directory]\n  opera check [file.sator]\n  opera bootstrap [--verified opera/compiler.sator] -o compiler.wasm\n  opera help tools",
-            Self::Tenet=>"TENET · SATOR proof checker\n  tenet verify compiler.sator --self-host --wasm FILE\n  tenet verify file.sator ... --tensor --wasm FILE [--entry name]\n  tenet verify file.sator ... --kernel --wasm FILE [--entry name]\n  tenet verify file.sator (--elf FILE | --verilog FILE | --ptx FILE) [--entry name] [--contract spec.sator]\n  tenet verify file.sator --binary64 (--ptx FILE | --verilog FILE) [--wasm FILE] [--entry name] [--contract spec.sator] --result N -- values...\n  tenet verify file.sator --wasm FILE [--entry name] [--contract spec.sator] [--binary64 --result N -- values...]\n  tenet verify file.sator ... [--binary64] [--wasm FILE] [--contract spec.sator] [--entry name] --evidence DIR [--result N -- values...]\n  tenet evidence file.sator ... [--binary64] [--contract spec.sator] [--entry name] [--no-opt] -o DIR\n  tenet prove [file.sator | directory] [--contract spec.sator]\n  tenet antt file.sator [--contract spec.sator] [-o checked.antt]\n  tenet equiv [file.sator] [--entry name]\n  tenet fpga [file.sator] [--entry name] [-o ice40.v]\n  tenet certificate file.sator [-o proof.lean]",
+            Self::Tenet=>"TENET · SATOR proof checker\n  tenet verify compiler.sator --self-host --wasm FILE\n  tenet verify file.sator ... --tensor --wasm FILE [--entry name]\n  tenet verify file.sator ... --kernel --wasm FILE [--entry name] [--compiler-wasm SEED] [--replay INPUT OUTPUT]\n  tenet verify file.sator (--elf FILE | --verilog FILE | --ptx FILE) [--entry name] [--contract spec.sator]\n  tenet verify file.sator --binary64 (--elf FILE | --ptx FILE | --verilog FILE) [--wasm FILE] [--entry name] [--contract spec.sator] --result N -- values...\n  tenet verify file.sator --wasm FILE [--entry name] [--contract spec.sator] [--binary64 --result N -- values...]\n  tenet verify file.sator ... [--binary64] [--wasm FILE] [--contract spec.sator] [--entry name] --evidence DIR [--result N -- values...]\n  tenet evidence file.sator ... [--binary64] [--contract spec.sator] [--entry name] [--no-opt] -o DIR\n  tenet prove [file.sator | directory] [--contract spec.sator]\n  tenet antt file.sator [--contract spec.sator] [-o checked.antt]\n  tenet equiv [file.sator] [--entry name]\n  tenet fpga [file.sator] [--entry name] [-o ice40.v]\n  tenet certificate file.sator [-o proof.lean]",
             Self::Arepo=>"AREPO · SATOR local package manager\n  arepo new NAME\n  arepo list [directory]\n  arepo check [directory]\n  arepo build [directory]"
         }
     }
@@ -1022,11 +1034,7 @@ fn compile(o: Options, files: &[(String, String)], session: &mut Session) -> Res
             "listening on {}",
             listener.local_addr().map_err(|e| e.to_string())?
         );
-        svc.serve(
-            listener,
-            o.workers.unwrap_or(4),
-            &std::sync::atomic::AtomicBool::new(false),
-        )?;
+        svc.serve_process(listener, o.workers.unwrap_or(4))?;
         return Ok("stopped".into());
     }
     let p = if is_asm {

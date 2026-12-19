@@ -14,27 +14,34 @@ def main():
     parser.add_argument("--entry", default="main")
     parser.add_argument("--contract", type=Path, action="append", default=[])
     target = parser.add_mutually_exclusive_group()
-    parser.add_argument("--binary64", action="store_true", help="binary64 Wasm, PTX or Verilog with a checked observation")
-    target.add_argument("--elf", action="store_true", help="emit a scalar Linux x86-64 executable")
+    parser.add_argument("--binary64", action="store_true", help="binary64 Wasm, ELF, PTX or Verilog with a checked observation")
+    target.add_argument("--kernel", action="store_true", help="compile an OPERA bootstrap kernel to Wasm")
+    parser.add_argument("--compiler-wasm", help="also reproduce this kernel with a reviewed Wasm seed")
+    parser.add_argument("--replay", nargs=2, metavar=("INPUT", "OUTPUT"), help="require a matching kernel invocation")
+    target.add_argument("--elf", action="store_true", help="emit a Linux x86-64 executable")
     target.add_argument("--verilog", action="store_true", help="emit combinational scalar or sequential binary64 RTL")
-    target.add_argument("--ptx", action="store_true", help="emit a scalar PTX batch kernel")
+    target.add_argument("--ptx", action="store_true", help="emit a PTX batch kernel")
     parser.add_argument("--result")
     parser.add_argument("--arg", action="append", default=[])
     parser.add_argument("-o", required=True, type=Path, dest="output")
     args = parser.parse_args()
-    if args.binary64 and args.elf:
-        parser.error("--binary64 supports Wasm, --ptx or --verilog")
+    if args.kernel and (args.binary64 or args.contract):
+        parser.error("--kernel excludes --binary64 and contracts")
+    if args.compiler_wasm is not None and not args.kernel:
+        parser.error("--compiler-wasm requires --kernel")
+    if args.replay and not args.kernel:
+        parser.error("--replay requires --kernel")
     if args.output.exists() or args.output.is_symlink():
         parser.error("output already exists")
     if args.binary64 != (args.result is not None) or (args.arg and not args.binary64):
         parser.error("provide --result and any --arg values only with --binary64, which requires --result")
     if len(args.contract) >= 64:
         parser.error("expected at most 63 contracts")
-    mode = next((m for m in ("elf", "verilog", "ptx", "binary64") if getattr(args, m)), "linked")
+    mode = next((m for m in ("kernel", "elf", "verilog", "ptx", "binary64") if getattr(args, m)), "linked")
     device = None
-    if args.binary64 and (args.ptx or args.verilog):
-        device = "ptx" if args.ptx else "verilog"
-        mode = "ptx64" if args.ptx else "rtl64"
+    if args.binary64 and mode != "binary64":
+        device = mode
+        mode = "rtl64" if args.verilog else mode + "64"
     observation = (args.result, args.arg) if args.binary64 else None
     with tempfile.TemporaryDirectory(prefix="opera-") as tmp:
         # Both readers see identical bytes even if the original path changes.
@@ -60,8 +67,14 @@ def main():
             intermediate.write_bytes(wasm)
         candidate = Path(tmp, "candidate.bin")
         candidate.write_bytes(data)
-        with verifier(binary64=args.binary64) as check:
-            if device:
+        with verifier(binary64=args.binary64, kernel=args.kernel) as check:
+            if args.kernel:
+                result = check(None, args.entry, [program], [], wasm=candidate, replay=args.replay,
+                               compiler_wasm=args.compiler_wasm)
+                kind = "kernel-replay" if args.replay else "kernel-wasm"
+                if args.compiler_wasm is not None:
+                    kind += "-compiled"
+            elif device:
                 result = check(None, args.entry, [program], contracts, observation,
                                wasm=intermediate, **{device: candidate})
                 kind = "direct-binary64-" + device

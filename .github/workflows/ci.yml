@@ -113,6 +113,8 @@ jobs:
       - *review-build
       - name: Verify the exact compiler, reader and writer Wasm images from SATOR sources
         run: python3 tools/check_kernel_host.py target/debug/tenet
+      - name: Replay kernel compilation and reject an incorrect self-reproducing compiler
+        run: python3 tools/check_kernel_invocation.py target/debug/tenet
       - name: Rebuild the SATOR compiler twice in Wasm and review the resulting adder
         run: python3 tools/check_self_host.py target/debug/tenet
       - name: Translate scalar sources with the standalone compiler and check MIR and Wasm in Lean
@@ -158,6 +160,8 @@ jobs:
         run: python3 tools/check_devices.py target/debug/tenet
       - name: Check binary64 PTX translation, register execution and compiler fault rejection
         run: python3 tools/check_ptx64.py target/debug/tenet
+      - name: Run binary64 Linux executables and check decoded instruction groups and ELF mutations
+        run: python3 tools/check_elf64.py target/debug/tenet
       - name: Verify binary64 ROMs, reject hardware changes and simulate RTL and iCE40 cells
         run: python3 tools/check_rtl64.py target/debug/tenet
       - name: Route and simulate the binary64 kernel from its unpacked iCE40 bitstream

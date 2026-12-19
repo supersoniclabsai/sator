@@ -99,8 +99,8 @@ compiler-supplied Lean code is needed.
   The MIR check rejects this substitution. The separate direct verdict
   establishes the scalar laws and module result for all modeled inputs.
 * Binary64 mode runs `lower64` from the combined compiler and float sources.
-  It emits Wasm directly. With `--ptx` or `--verilog`, a second SATOR stage
-  reads the module and emits PTX or a circuit ROM. Supply the arguments
+  It emits Wasm directly. With `--elf`, `--ptx` or `--verilog`, a second SATOR
+  stage reads the module and emits Linux machine code, PTX or a circuit ROM. Supply the arguments
   and expected result. The independent binary64 verifier checks the entire translation and replays
   the call and its laws for those inputs only.
 
@@ -140,7 +140,7 @@ owner-only executable permissions on POSIX. Each argument is an unsigned
 decimal U32. Bool accepts only 0 and 1. Invalid arguments exit with code 2.
 Use a new output path. The target accepts the linked scalar subset, with
 at most 127 parameters and 1008 total parameter and instruction slots.
-For binary64, use Wasm, [PTX](#binary64-ptx) or [Verilog](#binary64-verilog).
+For binary64, use [Linux ELF](#binary64-linux-x86-64), Wasm, [PTX](#binary64-ptx) or [Verilog](#binary64-verilog).
 
 The Node route requires an existing seed and produces an unchecked file.
 Review it before granting execute permission. The separate TENET and Python
@@ -237,7 +237,8 @@ functions. It rejects unsupported syntax and uses a 100000-token limit.
 declaration to its independently lowered method in order, checks the entry
 index and requires exact equality of the whole Wasm file, including both
 runtime routines, the heap layout and exports. The printed number counts
-source functions. This mode rejects contracts, observations, evidence
+source functions. Use [binary frames](#replay-a-mutable-kernel) for a
+concrete invocation. This mode rejects contracts, `--result`, evidence
 directories and `--binary64`.
 
 `--self-host` adds a fixed point check for one compiler source with a
@@ -264,8 +265,8 @@ Python command above. The integrated command trusts its own launcher,
 embedded Lean model, staging directory and final write.
 
 For translation identity, trust the reviewed Lean source and kernel,
-Lean execution, launcher and file I/O. The standalone reviewer executes
-the decoded operations in Lean only in self-host mode. It never loads
+Lean execution, launcher and file I/O. Only `--self-host`, `--compiler-wasm`
+and `--replay` request execution of decoded operations in Lean. The reviewer never loads
 compiler-supplied Lean code or invokes a host Wasm engine. The seed compiler
 and Rust toolchain need not be trusted for byte identity.
 
@@ -296,6 +297,55 @@ kernel translation's execution semantics, of termination, or of the
 compiler algorithm for arbitrary inputs. Running the module still relies
 on the host ABI, memory invariants and Wasm engine. Review each output
 against its own original program and contracts.
+
+## Replay a mutable kernel
+
+The [prefix sum](../examples/scan.sator) reads an array, writes the running
+totals into a second array and returns the total. The synthetic input below
+contains `[2,3,5]` and a buffer with three zeros. Expect the return value
+10 followed by the final buffer `[2,5,10]`. Each vector starts with its length.
+
+```sh
+export SATOR_LEAN="$(elan which lean)"
+python3 - <<'PY'
+import struct
+with open("scan.in", "xb") as f:
+    f.write(struct.pack("<8I", 3,2,3,5, 3,0,0,0))
+with open("scan.out", "xb") as f:
+    f.write(struct.pack("<5I", 10, 3,2,5,10))
+PY
+python3 tools/compile_sator.py examples/scan.sator --kernel --replay scan.in scan.out -o scan.wasm
+```
+
+This runs [OPERA](compiler.sator) in Lean and publishes only after an
+independent kernel verdict. No Rust, Node or prebuilt compiler is needed.
+Review the files separately with a [seed](#standalone-compiler) as follows.
+
+```sh
+target/debug/tenet verify examples/scan.sator --kernel --wasm scan.wasm --compiler-wasm compiler.wasm --replay scan.in scan.out
+python3 tools/verify.py examples/scan.sator --kernel --wasm scan.wasm --compiler-wasm compiler.wasm --replay scan.in scan.out
+```
+
+Both optional checks also apply to `tools/compile_sator.py --kernel`.
+
+* `--compiler-wasm FILE` verifies OPERA against the reviewer's own
+  `opera/compiler.sator`, requires a byte-identical self-compilation and
+  runs that same decoded compiler on the selected entry and original
+  kernel source. Its output must equal the supplied module. This establishes
+  reproducibility. It cannot establish who originally wrote a file.
+* `--replay INPUT OUTPUT` checks one modeled call. Both files hold unsigned
+  little-endian 32-bit words without a global header. Supply parameters
+  in declaration order. Encode U32 as one word, Bool as a single 0 or 1,
+  and Array or Mut as a count followed by that many words. Output starts
+  with the return value using the same encoding. Unit contributes no words.
+  Append all final Mut vectors in declaration order, each with its count,
+  even when no element changed.
+
+Omit both flags to check just the entire translation. A failed call, invalid
+Boolean, malformed length, extra data, unsupported type, bounds error or
+exhausted replay budget rejects the replay. See [proofs and limits](../research/independent-verification.md#mutable-bootstrap-kernels).
+Run `python3 tools/check_kernel_invocation.py target/debug/tenet` for the
+synthetic execution and compiler fault cases.
 
 ## Standalone scalar translation
 
@@ -400,6 +450,43 @@ against the source result and the reported observation on the given inputs.
 Use `--evidence DIR` as well to check the Rust text and serialized tree.
 The verdict covers the specified invocation. Decimal conversion
 inside the compiler and real engine execution have no general proof here.
+
+### Binary64 Linux x86-64
+
+Build and review a static Linux executable from SATOR sources with Python
+and Lean 4.36.0. The [writer](elf64.sator) emits integer and SSE2 code
+without Rust, an assembler, a linker or a Wasm runtime in the output.
+
+```sh
+export SATOR_LEAN="$(elan which lean)"
+src=examples/checked64/tree.sator
+law=examples/checked64/spec.sator
+python3 tools/compile_sator.py "$src" --binary64 --elf --contract "$law" --arg 257 --arg 1.0000000000000002 --result 33153 -o tree
+target/debug/tenet verify "$src" --binary64 --elf tree --contract "$law" --result 33153 -- 257 1.0000000000000002
+```
+
+The reviewer takes ordinary numeric values. The executable takes and
+prints **unsigned decimal bit patterns**. A U32 occupies the low 32 bits
+and a Bool is 0 or 1. An F64 occupies all 64 bits. For example, on Linux
+x86-64, run the checked program with the bit pattern of 1.0000000000000002.
+
+```sh
+./tree 257 4607182418800017409
+# 4674789327207661568
+python3 -c 'import struct,sys; print(struct.unpack("<d", int(sys.argv[1]).to_bytes(8, "little"))[0])' "$(./tree 257 4607182418800017409)"
+# 33153.0
+```
+
+Invalid arguments and modeled traps exit with status 2. The executable
+does not enforce contracts at runtime. Review each new invocation separately.
+With a seed, `node tools/opera.mjs compiler.wasm "$src" --binary64 --elf -o candidate`
+produces an unchecked file. Pass it to the same verifier before granting
+execute permission. Supply `--wasm tree.wasm` to check the intermediate too.
+
+See [the proof and limits](../research/independent-verification.md#checking-binary64-linux-executables).
+Run `python3 tools/check_elf64.py target/debug/tenet` on Linux x86-64.
+On other hosts add `--linux-container python:3.12-slim` with a local image
+and x86-64 execution support.
 
 ### Binary64 PTX
 

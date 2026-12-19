@@ -308,8 +308,43 @@ on its own source, use `--self-host` in place of `--kernel --entry compile`.
 Lean reconstructs and decodes all methods and requires an identical output
 module. This proves a fixed point for one input, leaving general compiler
 correctness and real engine execution outside the claim. The count in this mode
-is the number of source functions. Contracts and observed results require
-the scalar or binary64 modes.
+is the number of source functions. Kernel replay does not accept laws.
+The scalar and binary64 modes handle their own contract languages.
+
+[Replay a mutable kernel](../opera/README.md#replay-a-mutable-kernel) with
+`--kernel --replay INPUT OUTPUT`. [Invocation.sound](../proof/KernelInvocation.lean)
+requires the canonical translation and equality of decoded and independently
+lowered methods. The decoded program must return the exact output bytes
+at the supplied input. The `execution` theorem exposes the input word array,
+prepared methods, memory, execution and output construction. The `effects`
+theorem checks the length and bounds of every vector, preservation of shared
+vectors on return, and the complete final contents of every Mut parameter.
+[KernelRegions](../proof/KernelRegions.lean) proves that the input vectors,
+including length words, are pairwise disjoint, bounded by the heap start,
+and their lengths can be read back at the computed addresses.
+
+Input and output are bounded regular files of at most 2 MiB and 4 MiB
+respectively. No pointers or code are supplied by the frames. A fresh
+32 MiB linear memory starts with the input and zero padding up to the
+2 MiB heap cursor. The decoder allows 4096 instructions per method.
+Each modeled call has a budget of 64 million steps and 512 saved calls.
+The interpreter models the checked runtime primitives. A real engine's
+call stack, host ABI and allocation behavior remain external assumptions.
+
+With `--compiler-wasm`, the [compilation proof](../proof/KernelCompiler.lean)
+requires equality to the reviewed compiler image, reproduction of that
+image, and reproduction of the client module from the client's source
+using the same decoded methods. The original source check on the client
+remains mandatory. The Rust relay embeds the compiler source. The Python
+relay uses its own checkout. [OperaPipeline.kernel_application](../proof/OperaPipeline.lean)
+connects direct source-only generation to the same reviewed client and
+invocation. These checks assume stable inputs, the trusted reviewer,
+its semantics and the file launcher. They establish neither correctness
+for untested invocations nor general correctness of the source lowering.
+The [regression test](../tools/check_kernel_invocation.py) includes a
+synthetic compiler that reproduces itself exactly and emits a valid
+subtraction module for an addition source. The two programs even agree
+on the chosen input. The independent compilation check rejects it.
 
 For a source-only build, [compile_sator.py](../tools/compile_sator.py)
 runs the SATOR reader and, for scalar code, its Wasm or Linux writer in Lean.
@@ -435,6 +470,59 @@ checks both against Lean. It also substitutes a different valid binary
 with the same output on one input. The [isolated test](../tools/check_direct64.py)
 rebuilds the compiler and checks its output with an empty PATH after
 creating the initial compiler.
+
+### Checking binary64 Linux executables
+
+Use [the checked builder](../opera/README.md#binary64-linux-x86-64) or
+`tenet verify source.sator --binary64 --elf FILE --result VALUE -- INPUTS...`.
+Supply contracts with `--contract`. The reviewer accepts a regular file up
+to 1 MiB. It independently derives a closed Wasm from the source, checks
+any supplied `--wasm` file against it, decodes the module and checks the
+reported result and all supplied laws for the given arguments. The direct
+protocol accepts neither an evidence directory nor a proof script.
+
+[Native.sound](../proof/FloatElf.lean) requires the exact header, startup,
+every code block, padding and EOF. The flat program decoded from Wasm must
+evaluate to the same bits as the source and the decoded Wasm. An additional
+[decoder](../proof/FloatX86.lean) reads the ELF itself without source, Wasm
+or a compiler schedule. It extracts the entry pointer, word mask,
+displacements, constants, condition codes and arithmetic operations. Its
+execution on raw arguments must agree as well. It groups fixed sequences
+into operations and assumes their canonical shape, so it must run together
+with the exact file check. It is unsuitable for general x86 executables.
+[FloatX86Ops](../proof/FloatX86Ops.lean) proves agreement for the encoded
+six F64 comparisons and four binary arithmetic sequences for all operand
+bits in the grouped model, including unordered comparisons.
+
+[OperaPipeline.native_application](../proof/OperaApplication.lean) joins the
+two executed SATOR stages to acceptance. The caller must pass the same
+source bytes, laws, invocation and artifacts across the I/O boundary.
+[standalone_targets](../proof/FloatAgreement.lean) relates independently
+accepted Linux, PTX and Verilog artifacts for a common request. The three
+intermediate modules are identical. ELF and Verilog encode the same flat
+program. The source, Wasm, decoded CPU groups, PTX register and ROM models
+agree on this input.
+
+The binary64 Wasm subset applies, with a 128 KiB intermediate, at most
+256 functions, 64 arguments per function, 4 to 255 local slots per
+function including scratch space, and at most 16378 fixed 64-byte blocks.
+[FloatX86Layout](../proof/FloatX86Layout.lean) proves a total size of
+384 bytes plus 64 per block, bounded by 1 MiB for every successful encoding.
+It also proves that reading the four displacement bytes recovers the
+intended block index for in-range relative targets, including backward jumps.
+The runtime checks 1024 data slots, 63 nested calls and 2000000 executed
+blocks. Other compiler, source and replay budgets can reject inputs earlier.
+
+Trust remains in the source specification, Soft64 operations, instruction
+group semantics, ABI, Linux startup and I/O, Lean, the launcher and the
+identity of the reviewed and executed file. The model begins with decoded
+numeric arguments and ends at the outer return. The proof does not cover
+individual x86 instructions, real SSE2 behavior, OS execution, termination
+or other invocations. The [Linux tests](../tools/check_elf64.py) execute
+trusted fixtures, compare synthetic boundary cases against host arithmetic
+and require rejection of altered files and valid code for the wrong source.
+A separate Lean-only test changes an addition to subtraction and checks the
+decoded result without the file equality gate.
 
 ### Checking binary64 PTX
 
@@ -590,6 +678,8 @@ python3 tools/check_verdict.py target/debug/tenet
 python3 tools/check_float_verdict.py target/debug/tenet
 python3 tools/check_float_wasm.py target/debug/tenet
 python3 tools/check_direct64.py target/debug/tenet
+python3 tools/check_kernel_invocation.py target/debug/tenet
+python3 tools/check_elf64.py target/debug/tenet
 python3 tools/check_ptx64.py target/debug/tenet
 python3 tools/check_fpu64.py
 python3 tools/check_rtl64.py target/debug/tenet

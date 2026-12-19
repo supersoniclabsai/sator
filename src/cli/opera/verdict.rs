@@ -22,13 +22,14 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
             "expected tenet verify file.sator [--contract spec.sator] --evidence DIR".into(),
         );
     }
+    if o.compiler_wasm.is_some() && (!o.kernel_wasm || o.self_host) {
+        return Err("--compiler-wasm requires --kernel and excludes --self-host".into());
+    }
+    if o.kernel_replay.is_some() && (!o.kernel_wasm || o.self_host) {
+        return Err("--replay INPUT OUTPUT requires --kernel and excludes --self-host".into());
+    }
     if let Some((target, _)) = &o.standalone {
-        if o.binary64
-            && matches!(
-                target,
-                crate::cli::Standalone::Ptx | crate::cli::Standalone::Verilog
-            )
-        {
+        if o.binary64 && o.observed.is_some() {
             if o.kernel_wasm || o.tensor_wasm || o.evidence.is_some() {
                 return Err(
                     "binary64 device review expects only sources, contracts, observation and optional Wasm"
@@ -44,7 +45,7 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
             || !o.args.is_empty()
         {
             return Err(format!(
-                "--{} requires only scalar sources, contracts and an entry",
+                "--{} requires only scalar sources, contracts and an entry unless --binary64 and --result are both set",
                 target.name()
             ));
         }
@@ -92,13 +93,20 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
         .collect::<Result<Vec<_>>>()?;
     let n = Reviewer::new(o.binary64, o.kernel_wasm)?.verify(&dir, o, o.inputs.len(), &files)?;
     if o.kernel_wasm {
-        let replay = if o.self_host {
+        let compiled = if o.compiler_wasm.is_some() {
+            "\nLean replay reproduced the compiler and this kernel Wasm"
+        } else {
+            ""
+        };
+        let replay = if o.kernel_replay.is_some() {
+            "\nLean replay matched the return value and all mutable vectors"
+        } else if o.self_host {
             "\nLean replay reproduced the compiler Wasm"
         } else {
             ""
         };
         return Ok(format!(
-            "checked kernel {} ({n} functions, exact Wasm translation){replay}",
+            "checked kernel {} ({n} functions, exact Wasm translation){compiled}{replay}",
             o.entry
         ));
     }
@@ -108,10 +116,10 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
                 "checked binary64 {} for this invocation ({n} {}, direct {}{})",
                 o.entry,
                 if n == 1 { "contract" } else { "contracts" },
-                if matches!(target, crate::cli::Standalone::Verilog) {
-                    "Verilog"
-                } else {
-                    "PTX"
+                match target {
+                    crate::cli::Standalone::Verilog => "Verilog",
+                    crate::cli::Standalone::Ptx => "PTX",
+                    crate::cli::Standalone::Elf => "Linux x86-64 ELF",
                 },
                 if o.wasm_file.is_some() {
                     " and Wasm"
@@ -389,7 +397,7 @@ impl Reviewer {
                 ),
             )
             .map_err(|e| e.to_string())?;
-        } else if o.binary64 && !matches!(dir, "--direct-wasm" | "--direct-ptx") {
+        } else if o.binary64 && !matches!(dir, "--direct-wasm" | "--direct-ptx" | "--direct-elf") {
             fs::write(
                 self.stage.0.join("rotas.rs"),
                 include_str!("../../kernel/rotas.rs"),
@@ -416,8 +424,31 @@ impl Reviewer {
             standalone = absolute(file)?;
             args.extend([target.name(), standalone.as_str()]);
         }
+        let seed;
+        if let Some(path) = &o.compiler_wasm {
+            fs::write(
+                self.stage.0.join("compiler.sator"),
+                include_bytes!("../../../opera/compiler.sator"),
+            )
+            .map_err(|e| e.to_string())?;
+            seed = absolute(path)?;
+            args.extend(["compiler", seed.as_str()]);
+        }
+        let frames;
+        if let Some((input, output)) = &o.kernel_replay {
+            frames = (absolute(input)?, absolute(output)?);
+            args.extend(["replay", frames.0.as_str(), frames.1.as_str()]);
+        }
         args.extend(files.iter().map(String::as_str));
-        let kind = if o.self_host {
+        let kind = if o.compiler_wasm.is_some() {
+            if o.kernel_replay.is_some() {
+                "kernel-replay-compiled"
+            } else {
+                "kernel-wasm-compiled"
+            }
+        } else if o.kernel_replay.is_some() {
+            "kernel-replay"
+        } else if o.self_host {
             args.push("self-host");
             "self-host"
         } else if o.kernel_wasm {
@@ -427,6 +458,7 @@ impl Reviewer {
             args.extend(o.args.iter().map(String::as_str));
             match (o.binary64, wasm.is_some()) {
                 (true, _) if dir == "--direct-verilog" => "direct-binary64-verilog",
+                (true, _) if dir == "--direct-elf" => "direct-binary64-elf",
                 (true, _) if dir == "--direct-ptx" => "direct-binary64-ptx",
                 (true, true) if dir == "--direct-wasm" => "direct-binary64-wasm",
                 (true, true) => "binary64-wasm",
