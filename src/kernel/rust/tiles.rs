@@ -184,6 +184,19 @@ impl Emitter<'_> {
             return false;
         }
 
+        // The stream element is U32, but the consumer can return a different
+        // integer type. Use the same conversion in both shapes. Signed joins
+        // keep the bits at their own width until the final observation.
+        let (op, partial, joined) = match (*sum, &use_site.ty) {
+            (false, Ty::Array(_)) => ("map", "", ""),
+            (true, Ty::U32) => ("sum", "", ""),
+            (true, Ty::U64) => ("sum64", "", ""),
+            (true, Ty::I32) => ("sum", " as u32", " as i32"),
+            (true, Ty::I64) => ("sum64", " as u64", " as i64"),
+            (true, Ty::Nat) => ("sum_nat", "", ""),
+            _ => return false,
+        };
+
         // Evaluate the count and producer captures once. The remaining
         // arguments are scalar copies. A shape mismatch or overflow retains
         // the original full-buffer map, including optional slot reuse.
@@ -214,17 +227,16 @@ impl Emitter<'_> {
         } else {
             "map"
         };
-        let op = if *sum { "sum" } else { "map" };
         let _ = writeln!(out, "{op}(st_blocks,false,|b| {{");
         out.push_str("let first = b * st_width;\nlet part: Vec<u32> = (first..first+st_width).map(st_word).collect();\n");
-        let _ = writeln!(out, "f{consume}(0,&part,st_width) }})");
+        let _ = writeln!(out, "f{consume}(0,&part,st_width){partial} }}){joined}");
         let _ = writeln!(
             out,
             "}} else {{ v_{stream} = {fill}(st_count,true,st_word);"
         );
         let _ = writeln!(
             out,
-            "{op}(st_blocks,false,|b| f{consume}(b,&v_{stream},st_width))"
+            "{op}(st_blocks,false,|b| f{consume}(b,&v_{stream},st_width){partial}){joined}"
         );
         out.push_str("}\n};\n");
         true
