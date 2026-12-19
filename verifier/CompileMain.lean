@@ -28,17 +28,17 @@ def readSource (path : System.FilePath) : IO String := do
   let some src := String.fromUTF8? data | throw (IO.userError "invalid UTF-8")
   return src
 
-def readWasm (file : String) : IO ByteArray := do
+def readArtifact (file : String) : IO ByteArray := do
   let file := System.FilePath.mk file
   let info ← file.symlinkMetadata
   unless info.type == .file && info.byteSize.toNat ≤ 1048576 do
-    throw (IO.userError "expected a bounded regular Wasm file")
+    throw (IO.userError "expected a bounded regular artifact")
   let bytes ← IO.FS.readBinFile file
-  unless bytes.size == info.byteSize.toNat do throw (IO.userError "Wasm changed during read")
+  unless bytes.size == info.byteSize.toNat do throw (IO.userError "artifact changed during read")
   return bytes
 
 def readSeed (file : String) : IO (List Nat) := do
-  return (← readWasm file).data.toList.map UInt8.toNat
+  return (← readArtifact file).data.toList.map UInt8.toNat
 
 def assembleUnified (dir : System.FilePath) : IO String := do
   let rename (file name : String) : IO String := do
@@ -52,7 +52,7 @@ def assembleUnified (dir : System.FilePath) : IO String := do
     ← readSource (dir / "float.sator"), ← readSource (dir / "driver.sator")]
 
 def checkUnified (dir : System.FilePath) (path : Option String) (mode src entry : String) (contracts : List String)
-    (bytes : List UInt8) : IO Unit := do
+    (bytes : List UInt8) (backend : Option (String × String) := none) : IO Unit := do
   let some file := path | return
   let tag := match mode with
     | "linked" => "scalar:"
@@ -72,7 +72,12 @@ def checkUnified (dir : System.FilePath) (path : Option String) (mode src entry 
     | _ => .error "unsupported unified mode"
   match verdict with
   | .error e => throw (IO.userError ("unified compiler rejected: " ++ e))
-  | .ok _ => IO.println "OPERA_UNIFIED"
+  | .ok _ =>
+    if let some (writer,method) := backend then
+      match rebuild compiler seed writer method with
+      | .error e => throw (IO.userError ("unified writer rejected: " ++ e))
+      | .ok _ => pure ()
+    IO.println "OPERA_UNIFIED"
 
 def checkStages (compiler : String) (path : Option String)
     (stages : List (String × String)) : IO Unit := do
@@ -97,7 +102,7 @@ def finishWasm (mode src : String) (contracts : List String) (bytes : List UInt8
     IO.FS.writeBinFile "candidate.bin" ⟨bytes.toArray⟩
     IO.println s!"OPERA_CANDIDATE {mode} {bytes.length}"
   | some path =>
-    let provided ← readWasm path
+    let provided ← readArtifact path
     unless provided.data.toList == bytes do
       throw (IO.userError "supplied Wasm differs from unified compilation")
     IO.FS.createDirAll "review"
@@ -113,8 +118,14 @@ def main (args : List String) : IO Unit := do
     | "--unified-wasm" :: file :: rest => (none,some file,none,rest)
     | "--review-unified" :: file :: wasm :: rest => (none,some file,some wasm,rest)
     | _ => (none,none,none,paths)
-  if unified.isSome && !["linked","binary64","kernel"].contains mode then
-    throw (IO.userError "expected Wasm output for unified compilation")
+  let device := ["ptx64","rtl64","elf64"].contains mode
+  let (target,paths) := match paths with
+    | "--device" :: file :: rest => (some file,rest)
+    | _ => (none,paths)
+  if target.isSome != (artifact.isSome && device) then
+    throw (IO.userError "missing or unexpected unified target")
+  if unified.isSome && !device && !["linked","binary64","kernel"].contains mode then
+    throw (IO.userError "expected unified Wasm or binary64 output")
   unless paths.length < 64 do throw (IO.userError "too many contracts")
   let contracts ← paths.mapM (fun p => readSource (System.FilePath.mk p))
   let dir := System.FilePath.mk root
@@ -130,7 +141,7 @@ def main (args : List String) : IO Unit := do
     | .ok bytes =>
       checkUnified dir unified mode text entry contracts bytes
       return ← finishWasm mode text contracts bytes artifact
-  if mode == "ptx64" || mode == "rtl64" || mode == "elf64" then
+  if device then
     let reader := base ++ "\n" ++ (← readSource (dir / "float.sator"))
     let common ← if mode == "elf64" then do
       pure ((← readSource (dir / "rtl64.sator")) ++ "\n")
@@ -142,6 +153,19 @@ def main (args : List String) : IO Unit := do
     match emit64 method reader writer text entry contracts with
     | .error e => throw (IO.userError ("compilation rejected: " ++ e))
     | .ok (wasm,image) =>
+      checkUnified dir unified "binary64" text entry contracts wasm (some (writer,method))
+      if let some file := target then
+        let raw ← readArtifact file
+        let expected : ByteArray := ⟨image.toArray⟩
+        let full ← if mode == "rtl64" then do
+          let top ← IO.FS.readBinFile (dir / "fpu64.v")
+          let rom ← IO.FS.readBinFile (dir / "rtl64.v")
+          pure (expected ++ top ++ rom)
+        else pure expected
+        unless raw == full do throw (IO.userError "supplied device artifact differs from unified compilation")
+        IO.FS.createDirAll "review"
+        IO.FS.writeBinFile "review/target.bin" raw
+        return ← finishWasm mode text contracts wasm artifact
       IO.FS.writeBinFile "intermediate.wasm" ⟨wasm.toArray⟩
       IO.FS.writeBinFile "candidate.bin" ⟨image.toArray⟩
       return ← IO.println s!"OPERA_CANDIDATE {mode} {image.length} {wasm.length}"

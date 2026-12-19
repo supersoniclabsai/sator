@@ -29,8 +29,8 @@ def main():
     args = parser.parse_args()
     if args.kernel and (args.binary64 or args.contract):
         parser.error("--kernel excludes --binary64 and contracts")
-    if args.unified_wasm is not None and (args.elf or args.verilog or args.ptx):
-        parser.error("--unified-wasm requires Wasm output")
+    if args.unified_wasm is not None and not args.binary64 and (args.elf or args.verilog or args.ptx):
+        parser.error("--unified-wasm requires Wasm or binary64 output")
     if args.replay and not args.kernel:
         parser.error("--replay requires --kernel")
     if args.output.exists() or args.output.is_symlink():
@@ -102,6 +102,8 @@ def main():
         print("Lean replay reproduced the compiler and all selected OPERA stages")
     if args.unified_wasm is not None:
         print("Lean replay reproduced the unified compiler and the application Wasm")
+        if device:
+            print("Lean replay reproduced the binary64 writer")
     print(result.stdout, end="")
     print(f"OPERA wrote {args.output} ({len(data)} bytes)")
 

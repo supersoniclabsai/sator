@@ -132,7 +132,7 @@ Add [`--replay INPUT OUTPUT`](#replay-a-mutable-kernel) to the kernel
 command to check one call. Both launchers support all three modes.
 For binary64, Python takes one `--arg` per argument. Provide one application
 source and up to 63 contract files. Mutable bootstrap kernels exclude
-contracts. The unified option only handles direct Wasm and excludes
+contracts. The unified option requires direct Wasm for review and excludes
 `--compiler-wasm`, `--self-host`, tensors and evidence directories.
 
 [OperaUnified](../proof/OperaUnified.lean) relates the decoded compilation,
@@ -142,7 +142,39 @@ both the reader return and the writer call. The [transfer proof](../proof/OperaT
 binds these observations to the execution producing the checked bytes.
 For F64 the reviewer checks the exact input to `lower64` and its Wasm return.
 The compiler supplies no trace. See [scope and trust assumptions](../research/independent-verification.md#unified-wasm-review).
-For ELF, PTX and Verilog, use [stage rebuilding](#rebuilding-the-compiler-stages).
+For scalar ELF, PTX and Verilog, use [stage rebuilding](#rebuilding-the-compiler-stages).
+
+### Unified binary64 targets
+
+In binary64 mode the same unified compiler also builds the selected
+device writer through its bootstrap kernel path. Use the Wasm from
+the previous example as the intermediate for review. Choose one of
+`--elf`, `--ptx` or `--verilog`. For example, generate and check a PTX
+file with no Rust or Node installation.
+
+```sh
+src=examples/checked64/tree.sator
+law=examples/checked64/spec.sator
+python3 tools/compile_sator.py "$src" --binary64 --unified-wasm unified.wasm \
+  --contract "$law" --ptx --arg 257 --arg 1.0000000000000002 --result 33153 -o tree.ptx
+python3 tools/verify.py "$src" --binary64 --unified-wasm unified.wasm \
+  --contract "$law" --wasm tree.wasm --ptx tree.ptx \
+  --arg 257 --arg 1.0000000000000002 --result 33153
+```
+
+With the Rust launcher the corresponding review command is
+
+```sh
+target/debug/tenet verify "$src" --binary64 --unified-wasm unified.wasm \
+  --contract "$law" --wasm tree.wasm --ptx tree.ptx --result 33153 -- 257 1.0000000000000002
+```
+
+Each review checks the supplied application Wasm, the regenerated
+writer module and the entire supplied target file. The [cross-target
+proof](../proof/OperaUnifiedTargets.lean) joins three such reviews of
+the same request. It covers the reported invocation in the Lean models.
+The Verilog writer emits the ROM wrapper and the launcher appends
+the reviewed hardware sources. No GPU or FPGA is required for this check.
 
 ## Compiling applications directly from source
 

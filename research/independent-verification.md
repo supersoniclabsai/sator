@@ -413,6 +413,26 @@ The [synthetic regression](../tools/check_transfers.py) covers a compiler
 that reproduces itself, changes a Bool MIR to U32 or alters a comment
 before F64 lowering, and still emits byte-identical applications.
 
+### Unified device review
+
+A [binary64 device check](../opera/README.md#unified-binary64-targets)
+also reproduces the selected writer from its SATOR source using that
+same unified seed. This uses its unprefixed kernel path. The reviewer
+requires exact translation and equality of the decoded writer methods
+to the independently lowered ones. It checks the writer's output,
+the supplied intermediate and final files, then runs the existing
+target verdict on the matched snapshots. RTL review includes the
+fixed hardware source bytes in addition to the generated wrapper.
+
+[unified_targets](../proof/OperaUnifiedTargets.lean) composes ELF, PTX and
+RTL verdicts for a common request, intermediate, compiler and result.
+It connects the observed F64 lowering to the three reproduced writers,
+their exact outputs, source evaluation, laws, the decoded Wasm and
+x86-64 results, PTX register execution and the circuit ROM model.
+Only the supplied invocation is covered. This leaves OS loading,
+the host floating-point environment, a GPU driver, HDL synthesis,
+physical routing and actual devices outside the theorem.
+
 ## Binary64 kernels
 
 Use this separate protocol to check one call. Supply the original files,

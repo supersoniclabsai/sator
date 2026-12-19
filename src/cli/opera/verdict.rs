@@ -50,7 +50,42 @@ fn unified(o: &Options, compiler: &str, wasm: &str, files: &[String]) -> Result<
     ] {
         fs::write(root.join(format!("{name}.sator")), source).map_err(|e| e.to_string())?;
     }
-    let mode = if o.kernel_wasm {
+    let mode = if let Some((target, _)) = o.standalone {
+        use crate::cli::Standalone;
+        for (name, bytes) in [
+            (
+                "text.sator",
+                include_bytes!("../../../opera/text.sator").as_slice(),
+            ),
+            (
+                "ptx64.sator",
+                include_bytes!("../../../opera/ptx64.sator").as_slice(),
+            ),
+            (
+                "elf64.sator",
+                include_bytes!("../../../opera/elf64.sator").as_slice(),
+            ),
+            (
+                "rtl64.sator",
+                include_bytes!("../../../opera/rtl64.sator").as_slice(),
+            ),
+            (
+                "fpu64.v",
+                include_bytes!("../../../opera/fpu64.v").as_slice(),
+            ),
+            (
+                "rtl64.v",
+                include_bytes!("../../../opera/rtl64.v").as_slice(),
+            ),
+        ] {
+            fs::write(root.join(name), bytes).map_err(|e| e.to_string())?;
+        }
+        match target {
+            Standalone::Elf => "elf64",
+            Standalone::Verilog => "rtl64",
+            Standalone::Ptx => "ptx64",
+        }
+    } else if o.kernel_wasm {
         "kernel"
     } else if o.binary64 {
         "binary64"
@@ -72,6 +107,11 @@ fn unified(o: &Options, compiler: &str, wasm: &str, files: &[String]) -> Result<
         &seed,
         &module,
     ];
+    let device;
+    if let Some((_, file)) = &o.standalone {
+        device = absolute(file)?;
+        args.extend(["--device", &device]);
+    }
     args.extend(files[1..].iter().map(String::as_str));
     let response = reviewer.invoke(&args)?.replace("\r\n", "\n");
     if response
@@ -89,7 +129,13 @@ fn unified(o: &Options, compiler: &str, wasm: &str, files: &[String]) -> Result<
     let snapshots = (0..files.len())
         .map(|i| path(&format!("{i}.sator")))
         .collect::<Result<Vec<_>>>()?;
-    Reviewer::new(o.binary64, o.kernel_wasm)?.verify("--direct-wasm", &direct, 1, &snapshots)
+    let dir = if let Some((target, file)) = &mut direct.standalone {
+        *file = path("target.bin")?;
+        format!("--direct-{}", target.name())
+    } else {
+        "--direct-wasm".to_owned()
+    };
+    Reviewer::new(o.binary64, o.kernel_wasm)?.verify(&dir, &direct, 1, &snapshots)
 }
 
 pub(in crate::cli) fn run(o: &Options) -> Result<String> {
@@ -105,7 +151,7 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
             || o.self_host
             || o.tensor_wasm
             || o.evidence.is_some()
-            || o.standalone.is_some()
+            || (o.standalone.is_some() && !o.binary64)
             || o.wasm_file.is_none()
             || (!o.binary64 && !o.args.is_empty()))
     {
@@ -212,7 +258,7 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
     if let Some((target, _)) = &o.standalone {
         if o.binary64 {
             return Ok(format!(
-                "checked binary64 {} for this invocation ({n} {}, direct {}{})",
+                "checked binary64 {} for this invocation ({n} {}, direct {}{}){traced}",
                 o.entry,
                 if n == 1 { "contract" } else { "contracts" },
                 match target {

@@ -103,13 +103,20 @@ def verifier(
             paths = [str(Path(p).absolute()) for p in [*sources, *contracts]]
             if unified_wasm is not None:
                 if (bundle is not None or len(sources) != 1 or len(contracts) >= 64 or tensor
-                        or files or compiler_wasm is not None or self_host or wasm is None):
+                        or (files and not binary64) or compiler_wasm is not None or self_host or wasm is None):
                     raise ValueError("unified review requires one source and direct application Wasm")
                 mode = "kernel" if kernel else "binary64" if binary64 else "linked"
+                device = None
+                if files:
+                    kind, device = files[0]
+                    mode = "rtl64" if kind == "verilog" else kind + "64"
                 with verifier(pipeline=True) as compile_source:
                     pinned, module = compile_source(paths[0], entry, mode, paths[1:],
-                                                    unified_wasm=unified_wasm, review_wasm=wasm)
-                    return verify(None, entry, pinned[:1], pinned[1:], observation, wasm=module, replay=replay)
+                                                    unified_wasm=unified_wasm, review_wasm=wasm,
+                                                    review_device=device)
+                    target = {kind: module.with_name("target.bin")} if files else {}
+                    return verify(None, entry, pinned[:1], pinned[1:], observation, wasm=module,
+                                  replay=replay, **target)
             if tensor:
                 if bundle is not None or contracts or observation is not None or wasm is None:
                     raise ValueError("expected tensor sources and a standalone Wasm file")
@@ -168,20 +175,24 @@ def verifier(
             return int(accepted[1]), data
 
         def compile_source(source, entry, mode, contracts, *, compiler_wasm=None, unified_wasm=None,
-                           review_wasm=None):
+                           review_wasm=None, review_device=None):
             artifact = Path(tmp, "candidate.bin")
             intermediate = Path(tmp, "intermediate.wasm")
             artifact.unlink(missing_ok=True)
             intermediate.unlink(missing_ok=True)
             seed = [] if compiler_wasm is None else ["--compiler-wasm", str(Path(compiler_wasm).absolute())]
             if unified_wasm is not None:
-                if seed or mode not in ("linked", "binary64", "kernel"):
-                    raise ValueError("unified compilation requires a single compiler and Wasm output")
+                if seed or mode not in ("linked", "binary64", "kernel", "elf64", "rtl64", "ptx64"):
+                    raise ValueError("unified compilation requires a single compiler and Wasm or binary64 output")
                 seed = ["--unified-wasm", str(Path(unified_wasm).absolute())]
             if review_wasm is not None:
                 if unified_wasm is None:
                     raise ValueError("review requires a unified compiler")
                 seed = ["--review-unified", seed[1], str(Path(review_wasm).absolute())]
+            if review_device is not None:
+                if review_wasm is None:
+                    raise ValueError("expected a Wasm intermediate")
+                seed += ["--device", str(Path(review_device).absolute())]
             result = run(*flags, "--run", driver, ROOT / "opera", mode,
                          str(Path(source).absolute()), entry, *seed, *contracts)
             if result.returncode:
@@ -243,7 +254,7 @@ def main():
         args.entry = "compile" if args.self_host else "main"
     target = next((k for k in ("elf", "ptx", "verilog") if getattr(args, k) is not None), None)
     if args.unified_wasm is not None and (
-            args.compiler_wasm is not None or args.self_host or args.tensor or target
+            args.compiler_wasm is not None or args.self_host or args.tensor or (target and not args.binary64)
             or args.evidence is not None or not args.wasm or len(args.sources) != 1 or len(args.contract) >= 64):
         parser.error("--unified-wasm requires one source and direct application Wasm without another compiler")
     if args.self_host:
