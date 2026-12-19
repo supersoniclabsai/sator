@@ -475,7 +475,16 @@ Run `sator run examples/finite_pair.sator -- 7 23` to get **2**. The caller hand
 
 `sator check` checks the types and reports the number of dependent obligations. `tenet lean` shows the generated proof. `tenet prove` checks these obligations and any induction laws with Lean 4.36.0. Use `emit :proof` in a build file to save a checked script. The [proofs](proof/DependentTypes.lean) cover local bounds and shape equations under the supplied premises. They rely on the compiler to translate the program and its control flow correctly.
 
-The native CPU backend checks each computed dimension for `U32` overflow at method entry and keeps runtime array bounds checks. The CLI also checks incoming finite indices. GPU kernels reject dimensions that require dynamic addition or multiplication. The [current rules](research/dependent-types.md) can reject safe programs when they cannot derive the required bound.
+Native CPU, CUDA C++ and [direct PTX](research/gpu-dimensions.md) check computed dimensions for `U32` overflow at each method entry. Runtime array bounds checks remain in place. The CLI checks incoming finite indices. The [current rules](research/dependent-types.md) can reject safe programs when they cannot derive the required bound.
+
+The [row dot product example](examples/row_dot.sator) uses a flat 33 × 129 matrix and an index of type `Fin(rows)` per worker. Both commands below produce a program that prints **63525**. The second requires the [GPU toolchain](#direct-gpu-assembly).
+
+```sh
+sator build examples/row_dot.sator -o rows
+sator build examples/row_dot.sator --target cuda -o rows-gpu
+```
+
+Device helpers check dimensions only when called. A failed worker reports an error before the host reduces the result or passes a retained array to another worker. A launch with zero elements never enters a worker.
 
 ### Binary kernel output
 
