@@ -1,0 +1,19 @@
+def wrap(n: U32, offset: U32): Sigma(k: U32, Fin(k))
+  pack(n, offset % n)
+end
+
+def position(size: U32, index: Fin(size)): U32
+  index
+end
+
+def read(cursor: Sigma(limit: U32, Fin(limit))): U32
+  position(cursor.0, cursor.1)
+end
+
+def main(size: U32, offset: U32): U32
+  if size > 0
+    read(wrap(size, offset))
+  else
+    0
+  end
+end

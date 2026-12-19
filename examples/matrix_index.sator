@@ -1,0 +1,20 @@
+def pixel(i: Fin(h * w), h: U32, w: U32): I64
+  I64(i) - 20
+end
+
+def image(rows: U32, width: U32): Vec(I64, rows * width)
+  par_map(width * rows, pixel, rows, width)
+end
+
+def at(rows: U32, width: U32, data: Vec(I64, rows * width), r: Fin(rows), c: Fin(width)): I64
+  data[r * width + c]
+end
+
+def main(rows: U32, width: U32, row: U32, column: U32): I64
+  if row < rows && column < width
+    data = image(rows, width)
+    at(rows, width, data, row, column)
+  else
+    0
+  end
+end
