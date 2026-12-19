@@ -23,7 +23,14 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
         );
     }
     if let Some((target, _)) = &o.standalone {
-        if o.wasm_file.is_some()
+        if o.binary64 && matches!(target, crate::cli::Standalone::Ptx) {
+            if o.kernel_wasm || o.tensor_wasm || o.evidence.is_some() {
+                return Err(
+                    "binary64 PTX expects only sources, contracts, observation and optional Wasm"
+                        .into(),
+                );
+            }
+        } else if o.wasm_file.is_some()
             || o.binary64
             || o.kernel_wasm
             || o.tensor_wasm
@@ -91,6 +98,18 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
         ));
     }
     if let Some((target, _)) = &o.standalone {
+        if o.binary64 {
+            return Ok(format!(
+                "checked binary64 {} for this invocation ({n} {}, direct PTX{})",
+                o.entry,
+                if n == 1 { "contract" } else { "contracts" },
+                if o.wasm_file.is_some() {
+                    " and Wasm"
+                } else {
+                    ""
+                }
+            ));
+        }
         return Ok(format!(
             "verified scalar {} ({n} {}, {})",
             o.entry,
@@ -351,7 +370,7 @@ impl Reviewer {
     }
 
     fn verify(&self, dir: &str, o: &Options, inputs: usize, files: &[String]) -> Result<usize> {
-        if o.binary64 && dir != "--direct-wasm" {
+        if o.binary64 && !matches!(dir, "--direct-wasm" | "--direct-ptx") {
             fs::write(
                 self.stage.0.join("rotas.rs"),
                 include_str!("../../kernel/rotas.rs"),
@@ -388,6 +407,7 @@ impl Reviewer {
             args.extend(["observe", answer.as_str()]);
             args.extend(o.args.iter().map(String::as_str));
             match (o.binary64, wasm.is_some()) {
+                (true, _) if dir == "--direct-ptx" => "direct-binary64-ptx",
                 (true, true) if dir == "--direct-wasm" => "direct-binary64-wasm",
                 (true, true) => "binary64-wasm",
                 (true, false) => "binary64",

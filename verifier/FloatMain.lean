@@ -9,7 +9,7 @@ open Lean in
 run_cmd do
   for decl in [`Sator.FloatSource.accepted_sound, `Sator.FloatSource.Web.direct_sound,
                `Sator.FloatSource.Web.accepted_wasm_sound, `Sator.FloatSource.Machine.run_sound,
-               `Sator.FloatSource.Machine.bundle_direct] do
+               `Sator.FloatSource.Machine.bundle_direct, `Sator.FloatSource.Gpu.sound] do
     unless (← getEnv).contains decl do throwError "missing binary64 theorem"
     for ax in ← Lean.collectAxioms decl do
       unless [`propext, `Classical.choice, `Quot.sound].contains ax do
@@ -47,6 +47,10 @@ def main (args : List String) : IO Unit := do
   let (wasm,paths) := match paths with
     | "wasm" :: file :: rest => (some file,rest)
     | _ => (none,paths)
+  let (ptx,paths) := match paths with
+    | "ptx" :: file :: rest => (some file,rest)
+    | _ => (none,paths)
+  unless ptx.isSome == (dir == "--direct-ptx") do throw (IO.userError "unexpected PTX request")
   let (paths,rest) := paths.span (fun path => path != "observe" && path != "predict")
   unless 0 < n && n ≤ paths.length && paths.length ≤ 64 do throw (IO.userError "invalid file count")
   let (answer,inputs) ← match rest with
@@ -59,9 +63,9 @@ def main (args : List String) : IO Unit := do
   let c ← match derive r with
     | .ok c => pure c
     | .error e => throw (IO.userError ("binary64 source or evaluation rejected: " ++ e))
-  let direct := dir == "--direct-wasm"
+  let direct := dir == "--direct-wasm" || dir == "--direct-ptx"
   if direct then
-    unless answer.isSome && wasm.isSome do throw (IO.userError "expected Wasm and an observation")
+    unless answer.isSome && (wasm.isSome || ptx.isSome) do throw (IO.userError "expected a file and an observation")
     unless c.entry.decl.name == r.name do throw (IO.userError "binary64 entry mismatch")
     unless c.program.laws.all (holds c.program c.entry c.args) do
       throw (IO.userError "binary64 contract false or unsupported for these arguments")
@@ -80,13 +84,24 @@ def main (args : List String) : IO Unit := do
     IO.println s!"TENET_ACCEPT prediction {c.program.laws.length}"
   | some v =>
     unless matchesValue c v do throw (IO.userError "binary64 result mismatch")
-    if let some path := wasm then
-      let file ← readBytes path 1048576
-      let raw := file.data.toList.map UInt8.toNat
+    if wasm.isSome || ptx.isSome then
+      let raw ← match wasm with
+        | some path => do
+          let file ← readBytes path 1048576
+          pure (file.data.toList.map UInt8.toNat)
+        | none => do
+          let some data := Web.image c.program r.name c.id |
+            throw (IO.userError "unsupported binary64 Wasm intermediate")
+          pure data
       unless Web.checkBytes c raw do
         throw (IO.userError "binary64 Wasm artifact mismatch or unsupported operation")
       unless Machine.agrees c raw do
         throw (IO.userError "binary64 Wasm execution failed or disagrees with the source")
+      if let some path := ptx then
+        let file ← readBytes path 1048576
+        unless Gpu.check c raw (file.data.toList.map UInt8.toNat) do
+          throw (IO.userError "binary64 PTX artifact, limits or register execution mismatch")
+        return ← IO.println s!"TENET_ACCEPT direct-binary64-ptx {c.program.laws.length}"
       let kind := if direct then "direct-binary64-wasm" else "binary64-wasm"
       IO.println s!"TENET_ACCEPT {kind} {c.program.laws.length}"
     else IO.println s!"TENET_ACCEPT binary64 {c.program.laws.length}"
