@@ -129,7 +129,7 @@ python3 tools/verify.py examples/checked64/tree.sator --binary64 --contract exam
 ```
 
 For [F64 arithmetic chains and direct min/max](../research/independent-verification.md#universal-binary64-arithmetic-translations),
-pass `--all-inputs` without a contract, result or arguments. This checks
+pass `--all-inputs` without a result or arguments. This checks
 the selected device artifact and the Wasm for every pair of input bits.
 Use `--all-targets ELF PTX VERILOG` with `--wasm` and `--unified-wasm`
 to [check the whole set](../proof/OperaReview.lean) in one invocation.
@@ -183,7 +183,12 @@ python3 tools/verify.py examples/checked64/tree.sator --binary64 --contract exam
 ```
 
 For [universal F64 arithmetic](../research/independent-verification.md#universal-binary64-arithmetic-translations)
-use `--binary64 --all-inputs` without contracts, observations or arguments.
+use `--binary64 --all-inputs` without observations or arguments.
+Add [`--contract spec.sator`](../research/independent-verification.md#proving-an-exact-f64-contract-for-all-inputs)
+to prove exact result laws for every input pair.
+For expressions such as `(x + y) * (x - y)`, you can also pass
+[`--reference reference.sator`](../research/independent-verification.md#checking-against-an-independent-f64-kernel)
+with `--all-targets`. TENET compares both ordered trees and checks all four outputs.
 See the [joint guarantee and trust boundary](../research/independent-verification.md#joint-portable-review).
 
 ## One compiler module for three Wasm targets
@@ -723,9 +728,13 @@ python3 tools/check_float_host.py target/debug/tenet
 The subset has U32, Bool and F64 parameters and returns, calls, recursion,
 immutable local bindings, terminal if/else, lazy Boolean operators and
 select, arithmetic, comparisons, conversions, sqrt, abs, min, max and
-two-word bit operations. Use `1.0f64` for a literal. The reader requires
-digits on both sides of the point, at most 1200 characters including
-the point, and the lowercase suffix. It rejects overflow, floating
+two-word bit operations. Use `1.0f64`, `1.0_f64` or `F64(1.0)` for a literal.
+The last form reads the decimal directly at binary64 precision and permits
+a leading minus, including `F64(-0.0)`. A fraction without a suffix must be
+the sole argument of `F64`. For example, write `F64(1.0) + x` instead of
+`F64(1.0 + x)`. The reader requires digits on both sides of the point,
+at most 1200 characters including the point, and lowercase suffixes
+when present. It rejects overflow, floating
 remainder, shifts, integer negation, loops, arrays and mutable locals.
 
 The decimal converter uses U32 operations to extract powers of two,
@@ -739,8 +748,12 @@ The standalone reviewer reconstructs the kernel tree directly from the
 source. It decodes the supplied Wasm and checks its modeled execution
 against the source result and the reported observation on the given inputs.
 Use `--evidence DIR` as well to check the Rust text and serialized tree.
-The verdict covers the specified invocation. Decimal conversion
-inside the compiler and real engine execution have no general proof here.
+The verdict above covers the specified invocation. The [decimal proof](../research/independent-verification.md#binary64-decimal-literals)
+covers digit arithmetic and rounding. The compiler's scratch arrays,
+early termination and real engine execution remain outside that proof.
+Run `python3 tools/check_decimal64.py target/debug/tenet` on Linux x86-64
+with Node and Icarus Verilog. Other hosts can supply
+`--linux-container python:3.12-slim` with a local image and x86-64 support.
 
 ### Binary64 Linux x86-64
 

@@ -1,6 +1,7 @@
 # OPERA bootstrap compiler. Request words: entry size, entry bytes, source bytes.
 # Tokens: ASCII punctuation, packed big-endian operators, 256 name, 257
-# number, 300..319 keywords. Each token has a second word (symbol or value).
+# integer, 258 explicit F64, 259 bare fraction, 300..329 keywords.
+# The second word holds a symbol, integer value or decimal start offset.
 # Interning checks full spelling even when two identifiers hash to one slot.
 
 kernel def letter(x: U32): Bool
@@ -258,15 +259,29 @@ kernel def scan(src: Array(U32), t: Mut(U32), mode: U32): Bool
               while i < len(src) && digit(src[i])
                 i = i + 1
               end
-              if first == i || i + 2 >= len(src) || src[i] != 102 || src[i + 1] != 54 || src[i + 2] != 52
+              if first == i
                 return false
               end
-              i = i + 3
-              x = 258
+              # A bare fraction is legal only as the direct argument
+              # of F64. Keep it distinct until fp_intrinsic checks it.
+              x = 259
+              if i < len(src) && letter(src[i])
+                if src[i] == 95
+                  i = i + 1
+                end
+                if i + 2 >= len(src) || src[i] != 102 || src[i + 1] != 54 || src[i + 2] != 52
+                  return false
+                end
+                i = i + 3
+                if i < len(src) && (letter(src[i]) || digit(src[i]))
+                  return false
+                end
+                x = 258
+              end
               v = start
             end
           end
-          if x != 258
+          if x != 258 && x != 259
             base = 10
             i = start
             if mode != 1 && x == 48 && (y == 120 || y == 88)

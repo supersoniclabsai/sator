@@ -46,15 +46,25 @@ def wordLiteral (s : String) : Option Nat := do
   guard (n < 2^32)
   return n
 
-def decimalLiteral (token : String) (direct : Bool) : Option Term := do
+/-- The unsigned significand and number of fractional decimal places.
+    A leading minus is a separate unary operation, including for zero. -/
+def decimalParts (token : String) (direct : Bool) : Option (Nat × Nat) := do
   let raw ← if token.endsWith "_f64" then some (token.dropEnd 4).toString
     else if token.endsWith "f64" then some (token.dropEnd 3).toString
     else if direct then some token else none
+  guard (raw.utf8ByteSize ≤ 1200)
   let [a,b] := raw.splitOn "." | none
   guard (!a.isEmpty && !b.isEmpty && a.toList.all Char.isDigit && b.toList.all Char.isDigit)
-  let v ← Soft64.decimal raw
-  guard (!Soft64.infinite v)
-  return .lit 64 v.toNat
+  return (← (a ++ b).toNat?, b.length)
+
+def finiteLiteral (v : Binary64.Bits) : Option Nat :=
+  if Soft64.infinite v then none else some v.toNat
+
+def unsignedLiteral (n d : Nat) : Option Term :=
+  (finiteLiteral (Soft64.ratio false n d)).map (.lit 64)
+
+def decimalLiteral (token : String) (direct : Bool) : Option Term :=
+  (decimalParts token direct).bind fun p => unsignedLiteral (p.1 * Soft64.scale) (10^p.2)
 
 def intrinsic (op : String) (ts : List Nat) : Option Nat :=
   match op, ts with

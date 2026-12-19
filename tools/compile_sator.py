@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import tempfile
 
-from verify import hardware, require_scalar_wasm, verifier
+from verify import hardware, require_scalar_wasm, require_universal, verifier
 
 
 def publish_targets(directory, files):
@@ -33,6 +33,7 @@ def main():
     parser.add_argument("--contract", type=Path, action="append", default=[])
     target = parser.add_mutually_exclusive_group()
     parser.add_argument("--binary64", action="store_true", help="binary64 Wasm, ELF, PTX or Verilog with --result or --all-inputs")
+    parser.add_argument("--reference", type=Path, help="match an independent two-argument F64 kernel for all inputs")
     parser.add_argument("--all-inputs", action="store_true", help="require a universal F64 arithmetic translation")
     target.add_argument("--kernel", action="store_true", help="compile an OPERA bootstrap kernel to Wasm")
     seed = parser.add_mutually_exclusive_group()
@@ -50,6 +51,8 @@ def main():
     parser.add_argument("--arg", action="append", default=[])
     parser.add_argument("-o", required=True, type=Path, dest="output")
     args = parser.parse_args()
+    if args.reference is not None and not (args.all_inputs and args.all_targets):
+        parser.error("--reference requires --all-inputs and --all-targets")
     if args.from_source and not args.all_targets:
         parser.error("--from-source requires --all-targets")
     if args.all_targets and not (args.unified_wasm or args.from_source):
@@ -60,9 +63,8 @@ def main():
         parser.error("--replay requires --kernel")
     if args.output.exists() or args.output.is_symlink():
         parser.error("output already exists")
-    if args.all_inputs and (not args.binary64 or args.contract
-                            or args.arg or args.result is not None):
-        parser.error("--all-inputs requires --binary64 and Wasm, ELF, PTX or Verilog without contracts or observations")
+    if args.all_inputs and (not args.binary64 or args.arg or args.result is not None):
+        parser.error("--all-inputs requires --binary64 without observations")
     if args.binary64 != (args.result is not None or args.all_inputs) or (args.arg and not args.binary64):
         parser.error("provide --result and any --arg values only with --binary64, which requires --result")
     if len(args.contract) >= 64:
@@ -76,7 +78,10 @@ def main():
     with tempfile.TemporaryDirectory(prefix="opera-") as tmp:
         # Both readers see identical bytes even if the original path changes.
         paths = []
-        for i, source in enumerate([args.source, *args.contract]):
+        inputs = [args.source, *args.contract]
+        if args.reference is not None:
+            inputs.append(args.reference)
+        for i, source in enumerate(inputs):
             if source.suffix != ".sator" or source.is_symlink() or not source.is_file():
                 parser.error(f"expected a regular .sator file at {source}")
             snapshot = Path(tmp, f"input-{i}.sator")
@@ -86,6 +91,7 @@ def main():
                 parser.error(f"{source} exceeds 131072 bytes")
             snapshot.write_bytes(text)
             paths.append(snapshot)
+        reference = paths.pop() if args.reference is not None else None
         program, *contracts = paths
         if args.all_targets:
             compiler = None
@@ -100,7 +106,7 @@ def main():
                 compiler = Path(tmp, "portable.wasm")
                 compiler.write_bytes(data)
             with verifier(portable=args.binary64, portable_scalar=not args.binary64, emit=True) as build:
-                verdict, files = build(program, args.entry, compiler, contracts, observation)
+                verdict, files = build(program, args.entry, compiler, contracts, observation, reference)
             try:
                 publish_targets(args.output, files)
             except OSError as error:
@@ -131,7 +137,7 @@ def main():
                     kind += "-compiled"
             elif args.all_inputs:
                 files = {device: candidate} if device else {}
-                result = check(None, args.entry, [program], [], wasm=intermediate if device else candidate,
+                result = check(None, args.entry, [program], contracts, wasm=intermediate if device else candidate,
                                all_inputs=True, **files)
                 kind = "binary64-all-inputs" + ("-" + device if device else "")
             elif device:
@@ -146,7 +152,9 @@ def main():
             else:
                 result = check(None, args.entry, [program], contracts, observation, wasm=candidate)
                 kind = "direct-binary64-wasm" if args.binary64 else "direct-wasm"
-        if result.returncode or not re.fullmatch(rf"TENET_ACCEPT {kind} [0-9]+\n", result.stdout):
+        if args.all_inputs:
+            require_universal(result, kind, contracts)
+        elif result.returncode or not re.fullmatch(rf"TENET_ACCEPT {kind} [0-9]+\n", result.stdout):
             raise SystemExit(result.stdout or "missing TENET verdict")
     try:
         with args.output.open("xb") as output:

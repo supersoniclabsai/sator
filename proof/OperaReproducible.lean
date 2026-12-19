@@ -1,6 +1,6 @@
 import OperaScalarReview
 import OperaCallReview
-import OperaReview
+import OperaLaws64
 
 import OperaSourceBuild
 
@@ -43,6 +43,25 @@ theorem rebuild_universal {compiler src entry : String} {seed wasm elf ptx veril
   rw [← file]
   exact rebuild_fp web cpu.1 gpu.1 rtl.1
 
+/-- A reference can veto a build but cannot supply different bytes.
+    The deterministic rebuild is independent of the specification. -/
+theorem rebuild_reference {compiler src entry ref : String} {seed wasm elf ptx verilog library : Data}
+    (ok : reviewReference compiler seed src entry ref wasm elf ptx verilog library) :
+    rebuildFiles compiler src entry true library = some (seed,wasm,elf,ptx,verilog) :=
+  rebuild_universal (reviewReference_sound ok).2.1
+
+theorem rebuild_laws {compiler src entry : String} {contracts : List String} {ref : Option String}
+    {seed wasm elf ptx verilog library : Data} {count : Nat}
+    (ok : reviewLaws compiler seed src entry contracts ref wasm elf ptx verilog library = some count) :
+    rebuildFiles compiler src entry true library = some (seed,wasm,elf,ptx,verilog) :=
+  rebuild_universal (reviewLaws_sound ok).2.2.1
+
+theorem reference_independent {compiler src entry ref other : String} {a w e p v b x y z r library : Data}
+    (first : reviewReference compiler a src entry ref w e p v library)
+    (second : reviewReference compiler b src entry other x y z r library) :
+    (a,w,e,p,v) = (b,x,y,z,r) :=
+  Option.some.inj ((rebuild_reference first).symm.trans (rebuild_reference second))
+
 /-- An observation cannot select another compiler or any other bytes
     for a program that also passes universal review. -/
 theorem call_matches_universal {compiler src entry out : String} {contracts inputs : List String}
@@ -52,6 +71,9 @@ theorem call_matches_universal {compiler src entry out : String} {contracts inpu
     (a,w,e,p,v) = (b,x,y,z,r) :=
   Option.some.inj ((rebuild_call call).symm.trans (rebuild_universal universal))
 
+#print axioms rebuild_laws
+#print axioms rebuild_reference
+#print axioms reference_independent
 #print axioms rebuild_scalar
 #print axioms rebuild_call
 #print axioms rebuild_universal

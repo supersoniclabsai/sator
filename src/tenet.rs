@@ -359,6 +359,8 @@ pub(crate) fn portable_model() -> String {
     for file in [
         include_str!("../proof/OperaAllInputs.lean"),
         include_str!("../proof/OperaReview.lean"),
+        include_str!("../proof/OperaReference.lean"),
+        include_str!("../proof/OperaLaws64.lean"),
         include_str!("../proof/FloatAgreement.lean"),
         include_str!("../proof/OperaUnifiedTargets.lean"),
         include_str!("../proof/OperaPortableFloat.lean"),
@@ -404,10 +406,14 @@ fn append_float_modules(model: &mut String) {
         include_str!("../proof/FloatChain.lean"),
         include_str!("../proof/FloatChainEval.lean"),
         include_str!("../proof/FloatChainWasm.lean"),
+        include_str!("../proof/FloatFormula.lean"),
+        include_str!("../proof/FloatFormulaWasm.lean"),
+        include_str!("../proof/FloatFormulaStack.lean"),
         include_str!("../proof/FloatPrimitive.lean"),
         include_str!("../proof/FloatPtx.lean"),
         include_str!("../proof/FloatPtxFile.lean"),
         include_str!("../proof/FloatPtxBatch.lean"),
+        include_str!("../proof/FloatFormulaPtx.lean"),
         include_str!("../proof/FloatPtxPrimitive.lean"),
         include_str!("../proof/FloatCircuit.lean"),
         include_str!("../proof/FloatCircuitFile.lean"),
@@ -416,6 +422,9 @@ fn append_float_modules(model: &mut String) {
         include_str!("../proof/FloatElf.lean"),
         include_str!("../proof/FloatX86Ops.lean"),
         include_str!("../proof/FloatX86Primitive.lean"),
+        include_str!("../proof/FloatLaw.lean"),
+        include_str!("../proof/FloatLawCheck.lean"),
+        include_str!("../proof/FloatLawTarget.lean"),
     ] {
         append_module(model, file);
     }

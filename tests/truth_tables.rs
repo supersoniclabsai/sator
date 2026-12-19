@@ -1,5 +1,5 @@
-//! A four-bit carry chain exercises nine logical inputs in 32-bit ABI slots.
-use sator::{hir, mir, prove};
+//! Finite laws over masked words and Boolean arguments in 32-bit ABI slots.
+use sator::{hir, mir, prove, service};
 
 const RIPPLE: &str = concat!(
     include_str!("../examples/adder/ripple.sator"),
@@ -40,6 +40,29 @@ fn obligations(src: &str) -> prove::Obligations {
     prove::obligations(&p).unwrap()
 }
 
+const WEIGHT_LIMIT: &str = r#"law reject_overweight(rush: Bool)
+  quote(100, 10, 90, 303, 122, 76, 5001, 4, rush) == 0
+end
+"#;
+
+const SURCHARGE: &str = r#"law surcharge(rush: Bool, booked: Bool, priority: Bool)
+  premium = rush & booked & priority
+  expected = if premium
+    21884
+  else
+    21484
+  end
+  quote(100, 10, 90, 303, 122, 76, 5000, 4, premium) == expected
+end
+"#;
+
+fn fleet(laws: &str) -> service::Service {
+    let (defs, _) = include_str!("../examples/fleet/fleet.sator")
+        .split_once("law no_motion")
+        .unwrap();
+    service::compile(&[("fleet.sator", &format!("{defs}{laws}"))]).unwrap()
+}
+
 fn broken() -> String {
     RIPPLE.replace("(a3 & b3) | (p3 & c2)", "(a3 & b3) & (p3 & c2)")
 }
@@ -69,6 +92,53 @@ fn all_rows_and_arbitrary_high_bits() {
     for optimize in [false, true] {
         let f = mir::lower(&p, &p.laws[0], optimize).unwrap();
         assert_eq!(mir::reduce(&f, &[8, 8, 0]).unwrap(), 0);
+    }
+}
+
+#[test]
+fn boolean_guards_cover_every_input_of_both_schedules() {
+    let svc = fleet(&format!("{WEIGHT_LIMIT}{SURCHARGE}"));
+    let program = svc.program();
+    let proof = prove::obligations(program).unwrap();
+    assert_eq!(proof.script().matches("theorem stTable").count(), 2);
+    assert!(proof.script().contains(") 2) 2) 2 := by decide +kernel"));
+
+    // Changing only the premium fee makes the last of eight rows false.
+    let bad = fleet(&SURCHARGE.replace("21884", "21885"));
+    for optimize in [false, true] {
+        let weight = mir::lower(program, &program.laws[0], optimize).unwrap();
+        let valid = mir::lower(program, &program.laws[1], optimize).unwrap();
+        let altered = mir::lower(bad.program(), &bad.program().laws[0], optimize).unwrap();
+        for i in 0..8_u32 {
+            let row = [i & 1, (i >> 1) & 1, i >> 2];
+            assert_eq!(mir::reduce(&weight, &row[..1]).unwrap(), 1);
+            assert_eq!(mir::reduce(&valid, &row).unwrap(), 1);
+            assert_eq!(mir::reduce(&altered, &row).unwrap(), u32::from(i != 7));
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires Lean 4.36.0"]
+fn kernel_checks_boolean_service_guards_and_rejects_changed_rows() {
+    let valid = fleet(&format!("{WEIGHT_LIMIT}{SURCHARGE}"));
+    prove::obligations(valid.program())
+        .unwrap()
+        .verify()
+        .unwrap();
+    for law in [
+        WEIGHT_LIMIT.replace("5001", "5000"),
+        SURCHARGE.replace("21884", "21885"),
+    ] {
+        let bad = fleet(&law);
+        let failure = prove::obligations(bad.program())
+            .unwrap()
+            .verify()
+            .unwrap_err();
+        assert!(
+            failure.contains("TruthTable.row") && failure.contains("is false"),
+            "{failure}"
+        );
     }
 }
 

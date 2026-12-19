@@ -33,7 +33,8 @@ def locals (x y : Bits) := (Value.double x :: Value.double y :: Extrema.slots).t
 theorem wasm_step (fs : Array Func) (x y z : Bits) (op : Action) (tail : List Ins) (n : Nat) :
     execute fs 512 (n+3) (locals x y) (.literal (.double z) :: (wasm op ++ tail)) =
     execute fs 512 (n+3-(wasm op).length) (locals x y) (.literal (.double (action x y op z)) :: tail) := by
-  rw [execute,execute]
+  unfold execute
+  rw [executeFrom,executeFrom]
   cases op <;> simp only [wasm,List.cons_append,List.nil_append,List.forIn_cons]
   case binary b r => cases b <;> cases r <;> rfl
   all_goals rfl
@@ -67,7 +68,8 @@ theorem code_ok (fs : Array Func) (x y : Bits) (p : Path) :
   have start (tail : List Ins) :
       execute fs 512 2000000 (locals x y) (.read 0 :: tail) =
       execute fs 512 2000000 (locals x y) (.literal (.double x) :: tail) := by
-    rw [execute,execute]
+    unfold execute
+    rw [executeFrom,executeFrom]
     simp only [List.forIn_cons]
     rfl
   rw [code,start]

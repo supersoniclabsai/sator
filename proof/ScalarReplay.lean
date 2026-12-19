@@ -91,7 +91,11 @@ def circuitProof (ts : List Ty) (name : String) (c : Circuit) (masks : List Nat)
       projected := projected ++ arg y
       lemmas := lemmas.push s!"TruthTable.{lemma} {masks[i]!} {m} ({x}) rfl"
   s := s ++ " : W :=\n" ++ c.locals ++
-    s!"theorem {name}Linked (ρ : Env) : result {name} ρ = {name}Circuit{linked} := by rfl\n"
+    s!"theorem {name}Linked (ρ : Env) : result {name} ρ = {name}Circuit{linked} := by\n" ++
+    -- Resolve concrete register reads when direct reduction gets stuck.
+    "  first\n  | rfl\n" ++
+    s!"  | simp only [result, {name}, {name}Circuit, execute, run, Sator.TruthTable.read_put,\n" ++
+    "      Nat.reduceAdd, Nat.reduceBEq, Bool.cond_true, Bool.cond_false]\n"
   s := s ++ s!"def {name}Eval"
   let mut indices := ""
   for (mask,i) in masks.zipIdx do

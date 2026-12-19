@@ -495,7 +495,7 @@ Both launchers use a single read of each input and one compiler identity.
   arguments and result to the same decoded Wasm, ELF, PTX schedule and
   circuit ROM. Every F64 contract holds **at this invocation**. The
   independent reader rejects unsupported methods. The separate
-  `--all-inputs` mode below covers arithmetic chains and direct min/max.
+  `--all-inputs` mode below covers chains, direct min/max and arithmetic trees with exact laws or a reference.
 
 With `--from-source`, [rebuildFiles](../proof/OperaSourceBuild.lean)
 translates the reviewed SATOR compiler once in Lean, runs its `compile`
@@ -656,10 +656,122 @@ zero. Two NaNs yield a canonical NaN on return. The
 synthetic module, runs it to observe the changed sign and requires
 the independent verifier to reject it.
 
-This mode rejects contracts, result observations and
-unsupported shapes including `y - x`, `x + (y * x)`, calls to other
-methods, nested min/max, local bindings, branches and recursion. Use the invocation checker below for those source forms
-within its accepted subset.
+Universal mode excludes result observations. The application entry must
+be a single return without helper calls, nested min/max, local bindings,
+branches or recursion. Without an exact law or reference, it also rejects
+reversed inputs and computed right operands.
+The invocation checker below supports more source forms for one call.
+
+### Proving an exact F64 contract for all inputs
+
+For a single source file, pass `--contract` with
+`--binary64 --all-inputs`. The [example law](../examples/formula64/spec.sator)
+specifies the ordered arithmetic of the selected entry.
+
+```sator
+law exact_product(a: F64, b: F64)
+  expected = (a + b) * (a - b)
+  actual = main(a, b)
+  bits_lo(actual) == bits_lo(expected) && bits_hi(actual) == bits_hi(expected)
+end
+```
+
+```sh
+export SATOR_LEAN="$(elan which lean)"
+src=examples/formula64/main.sator
+spec=examples/formula64/spec.sator
+python3 tools/compile_sator.py "$src" --binary64 --all-inputs --contract "$spec" \
+  --from-source --all-targets -o exact
+target/debug/tenet verify "$src" --binary64 --all-inputs --contract "$spec" \
+  --unified-wasm exact/portable.wasm --wasm exact/app.wasm \
+  --all-targets exact/app.elf exact/app.ptx exact/app.v
+```
+
+For direct review, keep the intermediate Wasm and optionally select one
+of `--elf`, `--ptx` or `--verilog`. The [direct theorem](../proof/FloatLawTarget.lean)
+uses that same Wasm to relate the checked source and laws to the selected
+device model. Add `--unified-wasm` to replay the compiler as well.
+
+```sh
+target/debug/tenet verify "$src" --binary64 --all-inputs --contract "$spec" \
+  --wasm exact/app.wasm --elf exact/app.elf
+python3 tools/verify.py "$src" --binary64 --all-inputs --contract "$spec" \
+  --wasm exact/app.wasm --verilog exact/app.v
+```
+
+Use two distinct F64 parameters. Bind the expected expression first,
+then call the selected entry with both parameters in order. Compare
+both 32-bit words as shown, low first. Names may differ. The expected
+expression follows the arithmetic tree rules below. Comparing the
+published bits distinguishes signed zeros and treats every NaN payload
+as the canonical NaN. Floating-point `==` alone would conflate the
+zeros and fail on NaN. Other predicates, altered operand order, helper
+calls, extra statements and partial word checks are rejected.
+
+Every contract file must contain at least one law. All supplied laws
+must pass. Joint review can also include `--reference` to require both checks.
+The reference and contracts are read by the verifier only. Keep them
+under independent review. The verdict reports the total law count.
+
+[law_run](../proof/FloatLaw.lean) proves the result of evaluating the
+actual law, including the call, both comparisons and the interpreter
+budgets. [certify_sound](../proof/FloatLawCheck.lean) checks the selected
+declaration and all parsed laws. [law_results](../proof/OperaLaws64.lean)
+relates every input pair to the same observed value on all four models
+and every matching active PTX lane. [rebuild_laws](../proof/OperaReproducible.lean)
+fixes the bytes independently of the laws. The trusted reader, arithmetic
+model and execution limits above still apply. These rules cover exact
+arithmetic specifications only. General F64 propositions and recursive
+programs still require invocation checks within the supported subset.
+
+### Checking against an independent F64 kernel
+
+For a joint review, give TENET a second file containing exactly one
+two-argument F64 kernel with the same entry name. The reference is
+reviewer input. OPERA only receives the application source.
+
+```sh
+export SATOR_LEAN="$(elan which lean)"
+src=examples/formula64/main.sator
+ref=examples/formula64/reference.sator
+python3 tools/compile_sator.py "$src" --binary64 --all-inputs --reference "$ref" \
+  --from-source --all-targets -o formula
+target/debug/tenet verify "$src" --binary64 --all-inputs --reference "$ref" \
+  --unified-wasm formula/portable.wasm --wasm formula/app.wasm \
+  --all-targets formula/app.elf formula/app.ptx formula/app.v
+```
+
+The [application](../examples/formula64/main.sator) computes
+`(x + y) * (x - y)`. The [reference](../examples/formula64/reference.sator)
+uses `a` and `b`. Parameters are compared by position and literals by their
+parsed binary64 bits. Both operands of `+`, `-`, `*` and `/` may be
+expressions. Either parameter or a literal can occur anywhere. Negation,
+`abs` and `sqrt` can wrap a subtree. The 120-operation limit applies to
+the whole tree, with at most 241 node visits and the same parser bounds
+as above. The two direct min/max forms remain available. An algebraic
+identity with a different evaluation order fails this structural check.
+
+[reference_results](../proof/OperaReference.lean) proves that for every
+pair of F64 bit patterns the observed reference result equals the results
+of the decoded Wasm, x86 groups, PTX register program and circuit ROM.
+[reviewReference_sound](../proof/OperaReference.lean) also supplies the
+source correspondence, compiler replay and batch lane guarantees.
+The [source proof](../proof/FloatFormula.lean) counts each subtree.
+[Wasm](../proof/FloatFormulaWasm.lean) preserves the incoming stack and
+[PTX](../proof/FloatFormulaPtx.lean) preserves lower registers. The
+[x86 and ROM proof](../proof/FloatFormulaStack.lean) accounts for the
+1024-word stack and applies separately checked instruction rules.
+
+[reference_independent](../proof/OperaReproducible.lean) proves that
+two accepted references for the same reviewed compiler, application,
+entry and library yield identical compiler and output bytes.
+
+The reviewer must select and protect the reference. Reusing the source
+as its own reference only checks translation. A matching pair of faulty
+specifications can pass. The same trusted reader, Soft64 and device-model
+limits apply. The [reference tests](../tools/check_reference64.py)
+substitute a complete valid compilation, change the specification alone,
+swap individual files and reject an unsupported call.
 
 ## Binary64 kernels
 
@@ -678,8 +790,8 @@ ROTAS_THREADS=4 target/debug/sator run "$src" --check-f64 --contract "$law" -- 2
 
 The [reader](../proof/FloatSource.lean) accepts immutable `kernel def`
 functions over F64, U32 and Bool, local bindings, terminal two-way branches,
-calls and bounded recursion. Use explicit decimal fractions with `f64` or
-`F64(1.25)`. The [interpreter](../proof/FloatEval.lean) includes arithmetic,
+calls and bounded recursion. Use `1.25f64`, `1.25_f64` or `F64(1.25)`.
+The [interpreter](../proof/FloatEval.lean) includes arithmetic,
 comparisons, short-circuit logic, select, min, max, abs, sqrt, conversions
 and word splitting and joining. The [integer model](binary64.md) preserves
 signed zero and normalizes observed NaNs. F32, buffers, dependent types,
@@ -687,6 +799,53 @@ loops, assignments to existing bindings, explicit parallel operators and
 tensors are outside this protocol. A run exceeding 128 nested calls, 128
 expression levels during evaluation or 100,000 evaluation steps per entry
 or law fails. Reader limits can reject programs sooner.
+
+### Binary64 decimal literals
+
+The [source reader](../proof/FloatSource.lean) parses contiguous digits
+on both sides of the point. It requires the suffix unless the literal
+is the direct argument of `F64`, optionally preceded by a minus. The
+unsigned decimal including the point is limited to 1200 bytes. A leading
+minus is a separate operation, preserving negative zero. Source literals
+cannot use the exponent, infinity or NaN syntax allowed for CLI observations.
+
+For significand `n` and `k` fractional digits the exact value in least
+subnormal units is `n * 2^1074 / 10^k`. Lean uses natural numbers until
+the final rounding. The following proofs relate the source reader to
+the arithmetic used in [OPERA](../opera/float.sator).
+
+* [literal](../proof/FloatDecimal.lean) relates rounding to nearest with
+  ties to even to the guard bit, sticky bit, low-word increment, carry
+  and rejection when the rounded value would be infinite.
+* [literal_digits](../proof/FloatDigits.lean) derives these bits by
+  doubling the fractional remainder and dropping low bits one at a time.
+* [literal_passes](../proof/FloatDigitPass.lean) proves agreement for
+  decimal digit lists representing the parsed fraction. Each doubling
+  preserves the number of decimal places. `half_step` separately proves
+  the quotient and remainder of the whole-number digit pass.
+
+The model expands all 1074 fractional positions before discarding bits.
+The SATOR code stops early once it has enough information. The proof
+does not establish that optimization, the scanner or the mutable scratch
+array implements the model for every possible file. Universal review
+checks the actual compiled constants against the independently parsed
+expression for each supported entry. Physical devices remain outside
+the execution model.
+
+The [example](../examples/decimal64/main.sator) uses both direct and
+suffixed literals. Its [law](../examples/decimal64/spec.sator) spells
+the constants separately. With both inputs equal to one the result is
+`2^-52`. Passing through F32 first would give zero.
+
+```sh
+python3 tools/compile_sator.py examples/decimal64/main.sator --binary64 --all-inputs \
+  --contract examples/decimal64/spec.sator --from-source --all-targets -o decimal
+target/debug/tenet verify examples/decimal64/main.sator --binary64 --all-inputs \
+  --contract examples/decimal64/spec.sator --unified-wasm decimal/portable.wasm \
+  --wasm decimal/app.wasm --all-targets decimal/app.elf decimal/app.ptx decimal/app.v
+```
+
+### Invocation evidence
 
 Contracts are optional separate `law` files. Each law takes the entry's
 parameter types in order. Its final expression is a Bool in the same

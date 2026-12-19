@@ -1,3 +1,4 @@
+import FloatFormulaStack
 import FloatPtxPrimitive
 import FloatCircuitFile
 
@@ -70,6 +71,33 @@ def chainSteps : Machine.Chain.Action → List Instruction
 def chainCode (path : Machine.Chain.Path) :=
   rd 0 :: (path.steps.reverse.flatMap chainSteps ++ publish)
 
+def formulaOps : Machine.Formula.StackOps Instruction :=
+  ⟨chainInput,fun o => op o.wasm,fun o => op o.wasm⟩
+
+theorem formulaRules : Machine.Formula.Rules formulaOps block where
+  read a x y mem tail n z hx hy room after := by
+    refine more _ ?_ after
+    intro pc
+    cases a <;> simp [formulaOps,chainInput,issue,rd,guard,room,bits,hx,hy,Machine.Chain.Arg.value]
+  unary o x mem tail n z after := by
+    refine more _ ?_ after
+    intro pc
+    cases o <;> simp [formulaOps,Machine.Formula.Unary.wasm,op,issue,Gpu.decodeOp,Gpu.Alu.arity,guard,Array.extract_push,Gpu.Alu.eval,Machine.Formula.Unary.apply]
+  binary o x y mem tail n z after := by
+    refine more _ ?_ after
+    intro pc
+    cases o <;> simp [formulaOps,Machine.Chain.Binary.wasm,op,issue,Gpu.decodeOp,Gpu.Alu.arity,guard,Array.extract_push,Array.getElem?_push,Gpu.Alu.eval,Machine.Chain.Binary.apply]
+
+theorem formula_ok (plan : Machine.Formula.Plan) (x y : Bits) :
+    block (formulaOps.emit plan.tree ++ publish) #[x,y,0,0,0,0] 1999999
+      (observe (Machine.Formula.value x y plan.tree)) := by
+  have size := plan.size
+  obtain ⟨n,h⟩ : ∃ n, 1999999 = n+8+Machine.Formula.cost plan.tree :=
+    ⟨1999991-Machine.Formula.cost plan.tree,by omega⟩
+  rw [h]
+  exact formulaRules.run plan.tree x y _ _ _ _ rfl rfl (by change 6 + _ ≤ _; omega)
+    (publish_ok x y 0 0 _ n)
+
 def body : Op → List Instruction
   | .add => arithmetic 0xa0
   | .sub => arithmetic 0xa1
@@ -78,6 +106,7 @@ def body : Op → List Instruction
   | .minimum => extrema true
   | .maximum => extrema false
   | .chain p => chainCode p
+  | .formula p => formulaOps.emit p.tree ++ publish
 
 theorem select_ok (small : Bool) (x y : Bits) :
     block (extrema small) #[x,y,0,0,0,0] 1999999
@@ -129,6 +158,7 @@ theorem chain_run (x y z : Bits) (xs : List Machine.Chain.Action)
 theorem body_ok (o : Op) (x y : Bits) :
     block (body o) #[x,y,0,0,0,0] 1999999 (observe (eval o x y)) := by
   cases o
+  case formula p => exact formula_ok p x y
   case chain path =>
     have bound := path.bound
     refine more #[x,y,0,0,0,0,x] (fun _ => rfl) ?_
