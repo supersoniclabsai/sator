@@ -1,4 +1,4 @@
-//! Modular U64 arithmetic. Keep the low-first ABI shared with F64.
+//! Modular word arithmetic. U64, I64 and F64 share the low-first ABI.
 use super::{Emitter, Expr, Result, Ty, Value};
 
 impl Emitter<'_> {
@@ -17,6 +17,7 @@ impl Emitter<'_> {
             "-" => "sub.u64",
             "*" => "mul.lo.u64",
             "<<" => "shl.b64",
+            ">>" if a.ty.signed() => "shr.s64",
             ">>" => "shr.u64",
             "&" => "and.b64",
             "|" => "or.b64",
@@ -24,6 +25,9 @@ impl Emitter<'_> {
             "/" | "%" => {
                 let zero = self.pred("eq.u64", format_args!("{y}, 0"))?;
                 self.line(format_args!("@{zero} bra ZERO_DIVISOR;"))?;
+                if a.ty.signed() {
+                    return self.signed_div(64, op, &x, &y);
+                }
                 if op == "/" {
                     "div.u64"
                 } else {
@@ -32,15 +36,16 @@ impl Emitter<'_> {
             }
             _ => {
                 let cmp = match op {
-                    "==" => "eq.u64",
-                    "!=" => "ne.u64",
-                    "<" => "lt.u64",
-                    "<=" => "le.u64",
-                    ">" => "gt.u64",
-                    ">=" => "ge.u64",
-                    _ => return Err("unknown U64 operation".into()),
+                    "==" => "eq",
+                    "!=" => "ne",
+                    "<" => "lt",
+                    "<=" => "le",
+                    ">" => "gt",
+                    ">=" => "ge",
+                    _ => return Err("unknown 64-bit operation".into()),
                 };
-                let test = self.pred(cmp, format_args!("{x}, {y}"))?;
+                let suffix = if a.ty.signed() { "s64" } else { "u64" };
+                let test = self.pred(&format!("{cmp}.{suffix}"), format_args!("{x}, {y}"))?;
                 let bit = self.word("selp.b32", format_args!("1, 0, {test}"))?;
                 return Ok(Value::Data(vec![bit]));
             }
@@ -93,6 +98,10 @@ impl Emitter<'_> {
             "F32" => {
                 let x = self.pair_value(a)?;
                 return Ok(Value::Data(vec![self.word("cvt.rn.f32.u64", x)?]));
+            }
+            "-" if a.ty.signed() => {
+                let x = self.pair_value(a)?;
+                self.wide("sub.u64", format_args!("0, {x}"))?
             }
             "F64" | "-" | "~" => {
                 let x = self.pair_value(a)?;

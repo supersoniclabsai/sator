@@ -114,18 +114,21 @@ fn lit(v: u32) -> Expr {
 }
 fn named(k: &str, ty: &Ty) -> Expr {
     Expr {
+        contextual: false,
         ty: ty.clone(),
         kind: Node::Var(k.into()),
     }
 }
 fn field(e: Expr, j: usize, ty: &Ty) -> Expr {
     Expr {
+        contextual: false,
         ty: ty.clone(),
         kind: Node::Field(Box::new(e), j),
     }
 }
 fn cmp(op: &str, x: Expr, y: Expr) -> Expr {
     Expr {
+        contextual: false,
         ty: Ty::Bool,
         kind: Node::Binary(op.into(), Box::new(x), Box::new(y)),
     }
@@ -138,12 +141,14 @@ fn ret(e: Expr) -> Stmt {
 }
 fn pack(value: Expr, depth: Expr) -> Expr {
     Expr {
+        contextual: false,
         ty: Ty::Tuple(vec![value.ty.clone(), Ty::U32]),
         kind: Node::Builtin("pack".into(), vec![value, depth]),
     }
 }
 fn dispatch(worker: usize, count: Expr, args: Vec<Expr>, ty: &Ty) -> Expr {
     Expr {
+        contextual: false,
         ty: ty.clone(),
         kind: Node::Parallel {
             worker,
@@ -231,6 +236,7 @@ impl Tree<'_> {
         // Paths with an early stop are replicated. A depth tag prevents
         // evaluating the user's operator on padding, even for division.
         let fetch = |i| Expr {
+            contextual: false,
             ty: record.clone(),
             kind: Node::Index(Box::new(named(&table, &rows)), Box::new(i)),
         };
@@ -239,6 +245,7 @@ impl Tree<'_> {
         let x = field(named(&left, &record), 0, &f.ret);
         let y = field(named(&right, &record), 0, &f.ret);
         let merged = Expr {
+            contextual: false,
             ty: f.ret.clone(),
             kind: match &self.join.kind {
                 Node::Binary(op, ..) => Node::Binary(op.clone(), Box::new(x), Box::new(y)),

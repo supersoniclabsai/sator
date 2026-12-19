@@ -29,11 +29,11 @@ impl Emitter<'_> {
                     self.capture_value(t, values)?;
                 }
             }
-            Ty::F64 | Ty::U64 => {
+            Ty::F64 | Ty::U64 | Ty::I64 => {
                 let x = self.parameter(true)?;
                 values.extend(self.split_double(&x)?);
             }
-            Ty::Bool | Ty::U32 | Ty::F32 => values.push(self.parameter(false)?),
+            Ty::Bool | Ty::U32 | Ty::I32 | Ty::F32 => values.push(self.parameter(false)?),
             _ => return Err("invalid GPU capture".into()),
         }
         Ok(())

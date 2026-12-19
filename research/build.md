@@ -10,6 +10,12 @@ Choose stable output names below a build directory alongside the root. Restrict 
 
 [Build.lean](../proof/Build.lean) checks stable plan composition, default product selection, all-or-failure validation and publication in a pure model. Directory races, target file systems and the implementations of external tools require separate review.
 
+## Kernel products
+
+Kernel Rust output is host source. Reject an explicit CUDA or Wasm target for this product before writing a file or printing source. This includes a target inherited from a manifest. In a host build, `emit :wasm, :rust` requests a Wasm module and host Rust separately. Each product receives its own options, so the order of those requests does not change either target.
+
+For `emit :proof`, check the generated induction script in Lean before staging those same bytes. The [word](../proof/Induction.lean) and [natural](../proof/NaturalInduction.lean) theorems require the base and successor equations of each recurrence. Their conclusions cover those recurrences alone. A verified executable or a separate contract needs its own checks. Keep plain `tenet lean` available for inspecting an unchecked script. Following the [staging model](../proof/Build.lean), a failed check leaves earlier products unpublished and preserves any previous successful build.
+
 ## Project manifest
 
 The [Cargo manifest](https://doc.rust-lang.org/cargo/reference/manifest.html) separates a project's identity and build targets from its source modules. Keep the SATOR project file declarative, with the existing build block, local dependencies and numeric budgets. Name the file `sator.sator`. Use the current or explicitly named directory. Never search ancestors. An explicit source skips project discovery. A manifest, if present, owns its settings and failures. An unreadable or malformed manifest cannot silently select another program. When there is no manifest, use the existing `main.sator` convention.

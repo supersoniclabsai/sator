@@ -89,7 +89,11 @@ fn matches_sum(f: &Function, id: usize) -> Option<()> {
 }
 
 fn word(kind: Node) -> Expr {
-    Expr { ty: Ty::U32, kind }
+    Expr {
+        ty: Ty::U32,
+        kind,
+        contextual: false,
+    }
 }
 fn read(key: &str) -> Expr {
     word(Node::Var(key.into()))
@@ -123,6 +127,7 @@ pub(super) fn lower(module: &mut Module) {
         params[1].0 = base.clone();
         let mut args = vec![read(&lo)];
         args.extend(f.params[2..].iter().map(|(k, t)| Expr {
+            contextual: false,
             ty: t.clone(),
             kind: Node::Var(k.clone()),
         }));
@@ -138,6 +143,7 @@ pub(super) fn lower(module: &mut Module) {
         f.body.truncate(1);
         let ret = f.ret.clone();
         f.body.push(Stmt::Return(Some(Expr {
+            contextual: false,
             ty: ret.clone(),
             kind: Node::Parallel {
                 sum: true,

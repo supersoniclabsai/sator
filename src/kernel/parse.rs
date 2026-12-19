@@ -20,6 +20,59 @@ const MAX_METHODS: usize = 8192;
 const MAX_NODES: usize = 1 << 18;
 const MAX_TYPES: usize = 1 << 20;
 
+/// A number type in an annotation, a conversion, or a suffix selects
+/// structured arithmetic. Scalar code can use these names as identifiers.
+fn numeric_tokens<'a>(files: impl Iterator<Item = &'a [Token<'a>]>) -> bool {
+    let mut conversions = HashSet::new();
+    let mut names = HashSet::new();
+    for tokens in files {
+        let mut previous = "";
+        let mut header = false;
+        for (i, token) in tokens.iter().enumerate() {
+            let t = token.text;
+            if t == "def" {
+                header = true;
+            } else if t == "\n" {
+                header = false;
+            }
+            if matches!(t, "I32" | "I64" | "Nat") {
+                let next = tokens.get(i + 1).map(|t| t.text);
+                if matches!(previous, "def" | "law") {
+                    names.insert(t);
+                } else if next == Some("(") {
+                    conversions.insert(t);
+                } else if header && next != Some(":") && matches!(previous, ":" | "(" | ",") {
+                    return true;
+                }
+            } else if t.as_bytes().first().is_some_and(u8::is_ascii_digit)
+                && ["i32", "i64", "nat"]
+                    .iter()
+                    .any(|suffix| t.ends_with(suffix))
+            {
+                return true;
+            }
+            previous = t;
+        }
+    }
+    !conversions.is_subset(&names)
+}
+
+pub(crate) fn numeric_source(sources: &[(&str, &str)]) -> bool {
+    if !sources.iter().any(|(_, s)| {
+        ["I32", "I64", "Nat", "i32", "i64", "nat"]
+            .iter()
+            .any(|t| s.contains(t))
+    }) {
+        return false;
+    }
+    let mut left = 1_000_000;
+    let files = sources
+        .iter()
+        .map(|&(file, text)| kernel_tokens(Source { file, text }, &mut left))
+        .collect::<Result<Vec<_>>>();
+    files.is_ok_and(|files| numeric_tokens(files.iter().map(Vec::as_slice)))
+}
+
 /// Check a closed group of kernel methods. Recursive calls are legal.
 pub fn parse(sources: &[(&str, &str)]) -> Result<Module> {
     let mut files = Vec::new();
@@ -35,12 +88,21 @@ pub fn parse(sources: &[(&str, &str)]) -> Result<Module> {
             files.push((source, stream));
         }
     }
+    if !files
+        .iter()
+        .any(|(_, stream)| stream.iter().any(|t| t.text == "kernel"))
+        && !numeric_tokens(files.iter().map(|(_, stream)| stream.as_slice()))
+    {
+        return Err("expected a kernel method or a numeric definition".into());
+    }
     let mut module = Module::default();
     let mut bodies = Vec::new();
     let mut budget = Budget {
         nodes: MAX_NODES,
         types: MAX_TYPES,
         has_u64: false,
+        has_signed: false,
+        has_nat: false,
     };
     for (source, tokens) in &files {
         let mut input = Cursor {
@@ -49,16 +111,17 @@ pub fn parse(sources: &[(&str, &str)]) -> Result<Module> {
         };
         input.skip_lines();
         while !input.tokens.is_empty() {
+            let implicit = input.peek().text == "def";
             let f = signature(&mut input, &mut module)?;
             for ty in f.params.iter().map(|p| &p.1).chain([&f.ret]) {
                 budget
                     .charge(ty)
                     .map_err(|e| input.source.error(input.peek().pos, e))?;
             }
-            bodies.push(input);
+            bodies.push((input, implicit));
             module.functions.push(f);
-            // "kernel" is reserved and can only begin a new declaration.
-            while !matches!(input.peek().text, "kernel" | "") {
+            // Both tokens are reserved outside method headers.
+            while !matches!(input.peek().text, "kernel" | "def" | "") {
                 input.next();
             }
         }
@@ -67,8 +130,8 @@ pub fn parse(sources: &[(&str, &str)]) -> Result<Module> {
         return Err("expected at least one kernel method".into());
     }
     let mut labels = HashSet::new();
-    for (id, input) in bodies.iter().copied().enumerate() {
-        let (body, law) = Parser::method(input, &module, id, &mut budget)?;
+    for (id, (input, implicit)) in bodies.iter().copied().enumerate() {
+        let (body, law) = Parser::method(input, &module, id, &mut budget, implicit)?;
         if let Some(law) = law {
             if !labels.insert(law.label.clone()) {
                 return input.fail("duplicate induction law");
@@ -78,7 +141,7 @@ pub fn parse(sources: &[(&str, &str)]) -> Result<Module> {
         module.functions[id].body = body;
     }
     if super::dependent::active(&module) {
-        for (id, input) in bodies.iter().enumerate() {
+        for (id, (input, _)) in bodies.iter().enumerate() {
             let f = &module.functions[id];
             super::dependent::check(&module, f).map_err(|e| {
                 input
@@ -88,12 +151,14 @@ pub fn parse(sources: &[(&str, &str)]) -> Result<Module> {
         }
     }
     module.has_u64 = budget.has_u64;
+    module.has_nat = budget.has_nat;
+    module.has_signed = budget.has_signed;
     super::recursive::lower(&mut module);
     Ok(module)
 }
 
 fn signature(input: &mut Cursor<'_>, module: &mut Module) -> Result<Function> {
-    input.require("kernel")?;
+    input.take("kernel");
     input.require("def")?;
     if module.len() >= MAX_METHODS {
         return input.fail("kernel method limit exceeded");
@@ -145,11 +210,15 @@ struct Budget {
     nodes: usize,
     types: usize,
     has_u64: bool,
+    has_signed: bool,
+    has_nat: bool,
 }
 
 impl Budget {
     fn charge(&mut self, ty: &Ty) -> Result<()> {
         self.has_u64 |= types::uses_u64(ty);
+        self.has_nat |= ty.contains(&Ty::Nat);
+        self.has_signed |= ty.contains(&Ty::I32) || ty.contains(&Ty::I64);
         self.nodes = self
             .nodes
             .checked_sub(1)
@@ -179,6 +248,7 @@ struct Parser<'a, 'm> {
     input: Cursor<'a>,
     module: &'m Module,
     ret: &'m Ty,
+    implicit: bool,
     budget: &'m mut Budget,
     locals: HashMap<String, Binding>,
     scope: Vec<String>,
@@ -215,6 +285,7 @@ impl<'a, 'm> Parser<'a, 'm> {
         module: &'m Module,
         id: usize,
         budget: &'m mut Budget,
+        implicit: bool,
     ) -> Result<(Vec<Stmt>, Option<Law>)> {
         let method = &module.functions[id];
         let mut parser = Self {
@@ -222,6 +293,7 @@ impl<'a, 'm> Parser<'a, 'm> {
             module,
             budget,
             ret: &method.ret,
+            implicit,
             locals: HashMap::new(),
             scope: Vec::new(),
             loans: Vec::new(),
@@ -246,7 +318,7 @@ impl<'a, 'm> Parser<'a, 'm> {
         } else {
             None
         };
-        let body = parser.block(0, false)?;
+        let body = parser.block(0, false, implicit && method.ret != Ty::Unit)?;
         let law = claim
             .map(|(label, eq, key)| {
                 Law::check(method, id, &body, label.text, eq, key.text)
@@ -261,7 +333,7 @@ impl<'a, 'm> Parser<'a, 'm> {
         parser.input.require("end")?;
         if !parser.input.tokens.is_empty() {
             parser.input.newline()?;
-            if !matches!(parser.input.peek().text, "" | "kernel") {
+            if !matches!(parser.input.peek().text, "" | "kernel" | "def") {
                 return parser.input.fail("unexpected text after 'end'");
             }
         }
@@ -279,7 +351,28 @@ impl<'a, 'm> Parser<'a, 'm> {
         }
     }
 
-    fn block(&mut self, depth: usize, in_loop: bool) -> Result<Vec<Stmt>> {
+    // Check the enclosing continuation before making branch results implicit.
+    // Only terminal conditionals need this bounded lookahead.
+    fn final_if(&self) -> bool {
+        let mut cursor = self.input;
+        let mut nested = 1usize;
+        loop {
+            match cursor.next().text {
+                "if" | "while" | "for" => nested += 1,
+                "end" => {
+                    nested -= 1;
+                    if nested == 0 {
+                        cursor.skip_lines();
+                        return matches!(cursor.peek().text, "end" | "else");
+                    }
+                }
+                "kernel" | "def" | "" => return false,
+                _ => {}
+            }
+        }
+    }
+
+    fn block(&mut self, depth: usize, in_loop: bool, terminal: bool) -> Result<Vec<Stmt>> {
         if depth >= MAX_DEPTH {
             return self.input.fail("kernel block nesting limit exceeded");
         }
@@ -292,14 +385,35 @@ impl<'a, 'm> Parser<'a, 'm> {
             self.budget
                 .charge(&Ty::Unit)
                 .map_err(|e| self.input.source.error(self.input.peek().pos, e))?;
-            statements.push(self.statement(depth, in_loop)?);
+            statements.push(self.statement(depth, in_loop, terminal)?);
             self.input.newline()?;
         }
         self.leave(mark);
         Ok(statements)
     }
 
-    fn statement(&mut self, depth: usize, in_loop: bool) -> Result<Stmt> {
+    fn returned(&self, pos: usize, mut value: Expr) -> Result<Stmt> {
+        literals::at_type(&mut value, self.ret);
+        literals::check(&value, self.implicit).map_err(|e| self.input.source.error(pos, e))?;
+        if &value.ty != self.ret {
+            return Err(self.input.source.error(
+                pos,
+                format_args!("expected return type {:?}, found {:?}", self.ret, value.ty),
+            ));
+        }
+        if array(&value.ty).is_some()
+            && !fresh(&value)
+            && !matches!(&value.kind, Node::Var(key) if self.locals[key].access == Access::Local)
+        {
+            return Err(self
+                .input
+                .source
+                .error(pos, "cannot return borrowed array storage"));
+        }
+        Ok(Stmt::Return(Some(value)))
+    }
+
+    fn statement(&mut self, depth: usize, in_loop: bool, terminal: bool) -> Result<Stmt> {
         let token = self.input.peek();
         match token.text {
             "return" => {
@@ -307,36 +421,22 @@ impl<'a, 'm> Parser<'a, 'm> {
                 if self.ret == &Ty::Unit && self.input.peek().text == "\n" {
                     return Ok(Stmt::Return(None));
                 }
-                let value = self.typed_expression(Some(self.ret))?;
-                if &value.ty != self.ret {
-                    return Err(self.input.source.error(
-                        token.pos,
-                        format_args!("expected return type {:?}, found {:?}", self.ret, value.ty),
-                    ));
-                }
-                if array(&value.ty).is_some()
-                    && !fresh(&value)
-                    && !matches!(&value.kind, Node::Var(key) if self.locals[key].access == Access::Local)
-                {
-                    return Err(self
-                        .input
-                        .source
-                        .error(token.pos, "cannot return borrowed array storage"));
-                }
-                Ok(Stmt::Return(Some(value)))
+                let value = self.expr(1, 0)?;
+                self.returned(token.pos, value)
             }
             "if" | "while" => {
                 self.input.next();
                 let cond = self.required(Ty::Bool)?;
                 self.input.newline()?;
-                let first = self.block(depth + 1, in_loop || token.text == "while")?;
+                let final_arms = terminal && token.text == "if" && self.final_if();
+                let first = self.block(depth + 1, in_loop || token.text == "while", final_arms)?;
                 if token.text == "while" {
                     self.input.require("end")?;
                     return Ok(Stmt::While(cond, first));
                 }
                 let second = if self.input.take("else") {
                     self.input.newline()?;
-                    self.block(depth + 1, in_loop)?
+                    self.block(depth + 1, in_loop, final_arms)?
                 } else {
                     Vec::new()
                 };
@@ -356,10 +456,13 @@ impl<'a, 'm> Parser<'a, 'm> {
                 let lo = self.required(Ty::U32)?;
                 self.input.require("...")?;
                 let hi = self.required(Ty::U32)?;
+                if !literals::extent(&lo) || !literals::extent(&hi) {
+                    return self.input.fail("negative loop bound");
+                }
                 self.input.newline()?;
                 let mark = self.scope.len();
                 self.declare(counter.text, Ty::U32, Access::Counter);
-                let body = self.block(depth + 1, true)?;
+                let body = self.block(depth + 1, true, false)?;
                 self.leave(mark);
                 self.input.require("end")?;
                 Ok(Stmt::For(counter.text.into(), lo, hi, body))
@@ -412,7 +515,16 @@ impl<'a, 'm> Parser<'a, 'm> {
                 Ok(Stmt::Let(local.text.into(), init))
             }
             _ => {
-                let lhs = self.expression()?;
+                let lhs = self.expr(1, 0)?;
+                if terminal && self.input.peek().text == "\n" {
+                    let mut rest = self.input;
+                    rest.skip_lines();
+                    if matches!(rest.peek().text, "end" | "else") {
+                        return self.returned(token.pos, lhs);
+                    }
+                }
+                literals::check(&lhs, self.implicit)
+                    .map_err(|e| self.input.source.error(token.pos, e))?;
                 if !self.input.take("=") {
                     if !matches!(lhs.kind, Node::Call(..)) {
                         return Err(self
@@ -458,7 +570,7 @@ impl<'a, 'm> Parser<'a, 'm> {
         if let Some(ty) = target {
             literals::at_type(&mut e, ty);
         }
-        literals::check(&e).map_err(|err| self.input.source.error(pos, err))?;
+        literals::check(&e, self.implicit).map_err(|err| self.input.source.error(pos, err))?;
         Ok(e)
     }
 

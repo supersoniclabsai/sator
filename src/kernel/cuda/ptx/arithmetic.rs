@@ -15,14 +15,22 @@ impl Emitter<'_> {
                 &Ty::Bool,
             );
         }
-        if a.ty == Ty::U64 {
+        if matches!(a.ty, Ty::U64 | Ty::I64) {
             return self.binary_u64(op, a, b);
         }
         if a.ty == Ty::F64 {
             return self.binary_double(op, a, b);
         }
         let x = self.expr(a)?.scalar()?;
-        let mut y = self.expr(b)?.scalar()?;
+        let mut y = if matches!(op, "<<" | ">>") && b.ty == Ty::U64 {
+            self.expr(b)?
+                .data()?
+                .into_iter()
+                .next()
+                .ok_or("empty GPU shift count")?
+        } else {
+            self.expr(b)?.scalar()?
+        };
         let fp = a.ty == Ty::F32;
         let op = match (op, fp) {
             ("+", true) => "add.rn.f32",
@@ -40,6 +48,8 @@ impl Emitter<'_> {
                 y = self.word("and.b32", format_args!("{y}, 31"))?;
                 if op == "<<" {
                     "shl.b32"
+                } else if a.ty.signed() {
+                    "shr.s32"
                 } else {
                     "shr.u32"
                 }
@@ -47,6 +57,9 @@ impl Emitter<'_> {
             ("/" | "%", false) => {
                 let bad = self.pred("eq.u32", format_args!("{y}, 0"))?;
                 self.line(format_args!("@{bad} bra ZERO_DIVISOR;"))?;
+                if a.ty.signed() {
+                    return self.signed_div(32, op, &x, &y);
+                }
                 if op == "/" {
                     "div.u32"
                 } else {
@@ -64,7 +77,13 @@ impl Emitter<'_> {
                     ">=" => "ge",
                     _ => return Err("unknown PTX operation".into()),
                 };
-                let ty = if fp { "f32" } else { "u32" };
+                let ty = if fp {
+                    "f32"
+                } else if a.ty.signed() {
+                    "s32"
+                } else {
+                    "u32"
+                };
                 let test = self.pred(&format!("{cmp}.{ty}"), format_args!("{x}, {y}"))?;
                 let v = self.word("selp.b32", format_args!("1, 0, {test}"))?;
                 return Ok(Value::Data(vec![v]));
@@ -86,6 +105,9 @@ impl Emitter<'_> {
             "len" => return Ok(Value::Data(vec![self.expr(&args[0])?.slice()?.len])),
             "buffer" => return self.buffer(args),
             _ => {}
+        }
+        if ty.signed() || args[0].ty.signed() {
+            return self.signed_builtin(name, args, ty);
         }
         if *ty == Ty::U64 || args[0].ty == Ty::U64 {
             return self.u64_builtin(name, args);
@@ -145,6 +167,7 @@ impl Emitter<'_> {
     }
     fn expression(&mut self, e: &Expr) -> Result<Value> {
         let x = match &e.kind {
+            Node::BigNat(_) => return Err("Nat is outside the fixed-width GPU profile".into()),
             Node::Word(v) => self.word("mov.b32", v)?,
             Node::WideWord(v) => {
                 return Ok(Value::Data(vec![
@@ -161,7 +184,7 @@ impl Emitter<'_> {
             Node::Float(v) => self.word("mov.b32", format_args!("0x{:08x}", v.to_bits()))?,
             Node::Bool(v) => self.word("mov.b32", u8::from(*v))?,
             Node::Var(name) => return self.lookup(name),
-            Node::Unary(op, a) if a.ty == Ty::U64 => {
+            Node::Unary(op, a) if matches!(a.ty, Ty::U64 | Ty::I64) => {
                 return self.u64_builtin(op, std::slice::from_ref(a));
             }
             Node::Unary(_, a) if a.ty == Ty::F64 => {
@@ -173,6 +196,7 @@ impl Emitter<'_> {
                     "!" => self.word("xor.b32", format_args!("{x}, 1"))?,
                     "~" => self.word("not.b32", x)?,
                     "-" if a.ty == Ty::F32 => self.word("neg.f32", x)?,
+                    "-" if a.ty.signed() => self.word("sub.u32", format_args!("0, {x}"))?,
                     "-" => self.word("neg.s32", x)?,
                     _ => return Err("unknown PTX unary operator".into()),
                 }

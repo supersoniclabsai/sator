@@ -7,6 +7,15 @@ use crate::cli::{opera, Options, Result};
 use inputs::Files;
 use std::path::Path;
 
+// Keep explicit binding targets visible to the selected backend. A
+// separate :wasm product sets the target only on its own cloned options.
+fn binding_target(command: &str, target: Option<&str>) -> bool {
+    matches!(
+        (command, target),
+        ("rust", Some("cuda" | "wasm")) | ("header", Some("cuda"))
+    )
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Product {
     Binary,
@@ -112,8 +121,7 @@ impl Product {
         ) {
             o.limit_set = false;
         }
-        let gpu_binding = matches!(self, Self::Header | Self::Rust) && opera::target(o) == "cuda";
-        if !gpu_binding
+        if !binding_target(command, o.target.as_deref())
             && !matches!(
                 self,
                 Self::Binary | Self::Library | Self::Wasm | Self::Object
@@ -221,8 +229,7 @@ pub(super) fn execute(mut o: Options) -> Result<String> {
         o.workers = o.workers.or(plan.workers);
     }
     if matches!(o.command.as_str(), "obj" | "lib" | "build")
-        || (matches!(o.command.as_str(), "header" | "rust")
-            && plan.target.as_deref() == Some("cuda"))
+        || binding_target(&o.command, plan.target.as_deref())
     {
         o.target = o.target.or(plan.target);
     }
