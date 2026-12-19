@@ -1,0 +1,183 @@
+require "ascii"
+
+# Link with opera/compiler.sator and opera/scalar.sator. The OPERA reader
+# takes a name length, the entry name and the original source bytes.
+# See research/layout-source.md and proof/LayoutSource.lean.
+kernel def cellLetter(matches: Bool, i: U32): U32
+  if i == 0
+    return "m"
+  end
+  if i == 1
+    return select(matches, "a", "e")
+  end
+  if i == 2
+    return select(matches, "t", "r")
+  end
+  if i == 3
+    return select(matches, "c", "g")
+  end
+  if i == 4
+    return select(matches, "h", "e")
+  end
+  return "4"
+end
+
+# Kind 0 is a word, 1 is a bit and 2 signals a failed type check.
+# All live operands must precede this instruction in the linked MIR.
+kernel def cellKind(kinds: Array(U32), dst: U32, tag: U32, a: U32, b: U32, c: U32): U32
+  if tag < 2
+    return select((tag == 1 && a > 1) || b != 0 || c != 0, 2, tag)
+  end
+  if tag > 14 || a >= dst || b >= dst
+    return 2
+  end
+  if tag == 2
+    if c >= dst || kinds[a] != 1 || kinds[b] != kinds[c]
+      return 2
+    end
+    return kinds[b]
+  end
+  if c != 0 || kinds[a] != kinds[b] || (kinds[a] == 1 && (tag <= 5 || tag > 10))
+    return 2
+  end
+  return select(tag > 8, 1, kinds[a])
+end
+
+kernel def cellDecimal(out: Mut(U32), n: U32): Unit
+  place = 1
+  while n / place >= 10
+    place = place * 10
+  end
+  while place > 0
+    wrapByte(out, "0" + (n / place) % 10)
+    place = place / 10
+  end
+end
+
+kernel def cellWire(out: Mut(U32), id: U32): Unit
+  wrapText(out, "v")
+  cellDecimal(out, id)
+end
+
+# Binary tags 3 through 14 follow opera/verilog.sator.
+kernel def cellOp(tag: U32): U32
+  if tag <= 5
+    return select(tag == 3, "+", select(tag == 4, "-", "*"))
+  end
+  if tag <= 8
+    return select(tag == 6, "&", select(tag == 7, "|", "^"))
+  end
+  if tag <= 10
+    return select(tag == 9, "==", "!=")
+  end
+  if tag <= 12
+    return select(tag == 11, "<", "<=")
+  end
+  return select(tag == 13, ">", ">=")
+end
+
+kernel def cellDriver(out: Mut(U32), tag: U32, a: U32, b: U32, c: U32): Unit
+  if tag < 2
+    wrapText(out, select(tag == 0, "32'd", "1'b"))
+    cellDecimal(out, a)
+    return
+  end
+  cellWire(out, a)
+  if tag == 2
+    wrapText(out, " ? ")
+    cellWire(out, b)
+    wrapText(out, " : ")
+    cellWire(out, c)
+  else
+    wrapPart(out, " ", cellOp(tag), " ", 0)
+    cellWire(out, b)
+  end
+end
+
+# Both cells have two 32-bit ports and a 32-bit result. OPERA lowers
+# narrow integers to explicit masks. Retain every wire, including masks.
+kernel def cellVerilog(mir: Array(U32), matches: Bool): Array(U32)
+  label = select(matches, 6, 5)
+  base = 7 + label
+  if len(mir) < base || mir[0] != label || mir[1] != 2 || mir[2] > 1006
+    return buffer(0, 0)
+  end
+  count = mir[2]
+  if len(mir) != base + 4 * count || mir[3] >= count + 2 || mir[4] != 0
+    return buffer(0, 0)
+  end
+  if mir[base - 2] != 0 || mir[base - 1] != 0
+    return buffer(0, 0)
+  end
+  out = buffer(256 + 80 * count, 0)
+  wrapPart(out, "modu", "le ", "st_", 0)
+  for i in 0...label
+    if mir[5 + i] != cellLetter(matches, i)
+      return buffer(0, 0)
+    end
+    wrapByte(out, mir[5 + i])
+  end
+  wrapLine(out, "(", 0, 0, 0)
+  for i in 0...2
+    wrapPart(out, "  in", "put ", "wire", " ")
+    wrapLine(out, "[31:", "0] v", "0" + i, ",")
+  end
+  wrapPart(out, "  ou", "tput", " ", "wire")
+  wrapLine(out, " ", "[31:", "0] ", "out")
+  wrapLine(out, ");", 0, 0, 0)
+
+  kinds = buffer(2 + count, 0)
+  for i in 0...count
+    at = base + 4 * i
+    tag = mir[at]
+    a = mir[at + 1]
+    b = mir[at + 2]
+    c = mir[at + 3]
+    dst = i + 2
+    kind = cellKind(kinds, dst, tag, a, b, c)
+    if kind == 2
+      return buffer(0, 0)
+    end
+    kinds[dst] = kind
+    wrapPart(out, "  ", "wire", " ", 0)
+    if kind == 0
+      wrapText(out, "[31:")
+      wrapText(out, "0] ")
+    end
+    cellWire(out, dst)
+    wrapLine(out, ";", 0, 0, 0)
+    wrapPart(out, "  as", "sign", " ", 0)
+    cellWire(out, dst)
+    wrapText(out, " = ")
+    cellDriver(out, tag, a, b, c)
+    wrapLine(out, ";", 0, 0, 0)
+  end
+  if kinds[mir[3]] != 0
+    return buffer(0, 0)
+  end
+  wrapPart(out, "  as", "sign", " out", " = ")
+  cellWire(out, mir[3])
+  wrapLine(out, ";", 0, 0, 0)
+  wrapLine(out, "end", "modu", "le", 0)
+  return wrapFinish(out)
+end
+
+kernel def cellSource(src: Array(U32), matches: Bool): Array(U32)
+  n = select(matches, 6, 5)
+  if len(src) == 0 || len(src) > 131071 - n
+    return buffer(0, 0)
+  end
+  request = buffer(1 + n + len(src), 0)
+  request[0] = n
+  for i in 0...n
+    request[1 + i] = cellLetter(matches, i)
+  end
+  for i in 0...len(src)
+    if src[i] > 255
+      return buffer(0, 0)
+    end
+    request[1 + n + i] = src[i]
+  end
+  mir = lower_linked(request)
+  return cellVerilog(mir, matches)
+end
