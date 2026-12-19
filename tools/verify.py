@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @contextmanager
-def verifier():
+def verifier(*, bootstrap=False):
     lean = os.environ.get("SATOR_LEAN", "lean")
     if os.path.dirname(lean):
         lean = str(Path(lean).resolve(strict=True))
@@ -42,7 +42,7 @@ def verifier():
                 visit(dep)
             modules.append(re.sub(r"^(import |#print ).*$", "", source, flags=re.M))
 
-        visit("Verdict")
+        visit("Bootstrap")
         visit("ArithmeticRewrite")
         visit("TruthTable")
         Path(tmp, "Verdict.lean").write_text("\n".join(modules), encoding="utf8")
@@ -56,7 +56,12 @@ def verifier():
             return run(*flags, "--run", ROOT / "verifier/Main.lean", lean,
                        Path(bundle).absolute(), entry, str(len(sources)), *paths)
 
-        yield verify
+        def check_module(src, contract, order, masks, module):
+            paths = [str(Path(p).absolute()) for p in (src, contract, order, masks, module)]
+            return run(*flags, "--run", ROOT / "verifier/Main.lean",
+                       lean, "--bootstrap", *paths)
+
+        yield check_module if bootstrap else verify
 
 
 def main():

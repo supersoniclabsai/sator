@@ -165,7 +165,7 @@ def replay (c : Candidate) (raw : Octets) : String := Id.run do
   s := s ++ "theorem replayed : Replay ts src dst plan raw " ++ quoteList id claims ++
     " := ⟨preservation,payload," ++ evidence ++ "⟩\n"
   return s ++ "open Lean\nrun_cmd do
-  for decl in [`replayed, `Sator.Verdict.accepted_sound] do
+  for decl in [`replayed, `Sator.Verdict.accepted_sound, `Sator.Bootstrap.module_sound] do
     unless (← getEnv).contains decl do throwError \"missing theorem\"
     for ax in ← Lean.collectAxioms decl do
       unless [`propext, `Classical.choice, `Quot.sound].contains ax do
@@ -204,23 +204,43 @@ def readData (dir : System.FilePath) : IO Data := do
     ← readText (dir / "target.ir"), ← readText (dir / "proof"), ← readRaw "body.x86",
     ← outputNames.mapM readRaw⟩
 
-def verify (lean : String) (i : Input) (d : Data) : IO Unit := do
+def review (i : Input) (d : Data) : IO Candidate := do
   let c ← match derive i d with
     | .ok c => pure c
     | .error e => throw (IO.userError ("source or evidence rejected: " ++ e))
   unless binding i d c do throw (IO.userError "source, contract, IR or proof binding mismatch")
   unless gate i d c do throw (IO.userError "scalar type, limit or artifact mismatch")
+  return c
+
+def checkProof (lean : String) (c : Candidate) (d : Data) : IO Unit := do
   let out ← IO.Process.output {cmd := lean, args := #["--stdin","-M4096","-DwarningAsError=true"]} (replay c d.x86)
   unless out.exitCode == 0 && out.stdout.trimAscii == "TENET_KERNEL_OK".toSlice && out.stderr.isEmpty do
     throw (IO.userError ("kernel replay failed\n" ++ ((out.stdout ++ out.stderr).take 2000).toString))
-  IO.println s!"TENET_ACCEPT scalar {c.book.laws.length}"
+
+def bootstrap (lean src spec order masks file : String) : IO Unit := do
+  let sources := [← sourceFile src]
+  let contracts := [← sourceFile spec]
+  let d ← readData order
+  let e ← readData masks
+  let a ← review ⟨sources,contracts,"decide_lt"⟩ d
+  let b ← review ⟨sources,contracts,"disjoint"⟩ e
+  unless Bootstrap.checkModule a b (← readText file) do
+    throw (IO.userError "bootstrap signature, operation or Rust module mismatch")
+  checkProof lean a d
+  checkProof lean b e
+  IO.println "TENET_ACCEPT bootstrap 2"
 
 end ReplayDriver
 
 def main (args : List String) : IO Unit := do
+  if let [lean,"--bootstrap",src,spec,order,masks,file] := args then
+    return ← ReplayDriver.bootstrap lean src spec order masks file
   let lean :: dir :: entry :: count :: paths := args | throw (IO.userError "missing verifier arguments")
   let some n := count.toNat? | throw (IO.userError "invalid source count")
   unless 0 < n && n ≤ paths.length && paths.length ≤ 64 do throw (IO.userError "invalid file count")
   let sources ← (paths.take n).mapM ReplayDriver.sourceFile
   let contracts ← (paths.drop n).mapM ReplayDriver.sourceFile
-  ReplayDriver.verify lean ⟨sources,contracts,entry⟩ (← ReplayDriver.readData dir)
+  let data ← ReplayDriver.readData dir
+  let c ← ReplayDriver.review ⟨sources,contracts,entry⟩ data
+  ReplayDriver.checkProof lean c data
+  IO.println s!"TENET_ACCEPT scalar {c.book.laws.length}"

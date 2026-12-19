@@ -101,7 +101,7 @@ def isIdent (s : String) : Bool :=
 def allowedName (s : String) : Parser Bool := do
   if !isIdent s then return false
   if !(← get).kernel then return true
-  return s.length ≤ 128 && !["buffer","len","pack","float","double","bits_lo","bits_hi",
+  return s.length ≤ 128 && !["buffer","len","pack","float","double","bits_lo","bits_hi","bits64",
     "as_double","word","bits","as_float","abs","sqrt","min","max","select","par_map",
     "par_sum","swap","F32","F64","Unit","Tuple","Array","Mut","kernel","for","in",
     "while","return","continue","break"].contains s
