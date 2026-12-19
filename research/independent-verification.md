@@ -463,6 +463,25 @@ It checks every byte, including unexecuted branches and the launch wrapper.
    program, contracts, Wasm and PTX. Inactive lanes keep their old outputs.
    One accepted example gives no guarantee for a different input.
 
+[FloatSource.agreement](../proof/FloatAgreement.lean) combines two
+independent reviews for the same request. The first uses Rust evidence
+and the Rust-produced Wasm file. The second uses SATOR PTX and its own
+Wasm intermediate. The theorem derives equality of the candidates and
+the two modules, checks the Rust source and IR, and relates both reported
+observations to the same modeled answer. This does not validate native
+machine code. For example, after building `tree.ptx` as above, run these
+commands from the project root with fresh output paths.
+
+```sh
+src=examples/checked64/tree.sator
+law=examples/checked64/spec.sator
+target/debug/tenet evidence "$src" --binary64 --contract "$law" -o cpu
+target/debug/opera build "$src" --target wasm -o rust.wasm
+node tools/opera.mjs compiler.wasm "$src" --binary64 -o sator.wasm
+target/debug/tenet verify "$src" --binary64 --contract "$law" --evidence cpu --wasm rust.wasm --result 33153 -- 257 1.0000000000000002
+target/debug/tenet verify "$src" --binary64 --contract "$law" --ptx tree.ptx --wasm sator.wasm --result 33153.0 -- 257 1.0000000000000002
+```
+
 Launch `st_<entry>(inputs: u64, outputs: u64, count: u32)` with a
 one-dimensional grid. Supply distinct, aligned buffers large enough
 for the batch. Input argument j of lane k starts at byte offset
