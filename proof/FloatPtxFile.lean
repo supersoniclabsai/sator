@@ -54,9 +54,11 @@ def call (base id n : Nat) : String :=
   let args := String.intercalate "," ((List.range n).map fun i => s!"%s{base+i}")
   s!"call (%rv), f{id}, ({args});\n"
 
-def lines : List Step → String
-  | [] => ""
-  | step::rest =>
+-- Accumulate flat instruction streams in tail position. Only nested
+-- branches, already depth-limited by lower, need recursive descent.
+def lines : List Step → String → String
+  | [], acc => acc
+  | step::rest, acc =>
     let line := match step with
     | .literal d v => s!"mov.b64 %s{d}, {literal v};\n"
     | .read d i => s!"mov.b64 %s{d}, %l{i};\n"
@@ -64,9 +66,9 @@ def lines : List Step → String
     | .compute op d => op.line d
     | .call base id n => call base id n ++ s!"mov.b64 %s{base}, %rv;\n"
     | .branch test label yes no =>
-      s!"setp.eq.u64 %p, %s{test}, 0;\n@%p bra N{label};\n" ++ lines yes ++
-      s!"bra E{label};\nN{label}:\n" ++ lines no ++ s!"E{label}:\n"
-    line ++ lines rest
+      s!"setp.eq.u64 %p, %s{test}, 0;\n@%p bra N{label};\n" ++ lines yes "" ++
+      s!"bra E{label};\nN{label}:\n" ++ lines no "" ++ s!"E{label}:\n"
+    lines rest (acc ++ line)
 
 def signature (m : Method) (id : Nat) : String :=
   let args := String.intercalate "," ((List.range m.args.length).map fun i => s!".reg .b64 %a{i}")
@@ -79,7 +81,7 @@ def function (m : Method) (id : Nat) : String :=
     let value := if i < m.args.length then s!"%a{i}" else "0"
     s!"mov.b64 %l{i}, {value};\n")
   signature m id ++ "{\n" ++ registers ++ s!".reg .b64 %l<{m.locals}>;\n" ++
-    ".reg .b32 %u, %v;\n.reg .pred %p;\n" ++ init ++ lines m.code ++ "mov.b64 %r, %s0;\nret;\n}\n"
+    ".reg .b32 %u, %v;\n.reg .pred %p;\n" ++ init ++ lines m.code "" ++ "mov.b64 %r, %s0;\nret;\n}\n"
 
 def load (tag i : Nat) : String :=
   s!"mad.wide.u32 %addr, %n, {8*i}, %base;\nld.global.b64 %s{i}, [%addr];\n" ++
