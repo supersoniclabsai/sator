@@ -7,7 +7,8 @@ open Sator.OperaPipeline
 
 open Lean in
 run_cmd do
-  for decl in [`Sator.OperaPipeline.rebuilt_scalar,
+  for decl in [`Sator.KernelSource.Web.Machine.Compilation.sound,
+               `Sator.OperaPipeline.rebuilt_scalar,
                `Sator.OperaPipeline.rebuilt_binary64, `Sator.OperaPipeline.rebuilt_device64,
                `Sator.OperaPipeline.kernel_application,
                `Sator.OperaPipeline.linked_sound, `Sator.OperaPipeline.build_sound,
@@ -27,16 +28,29 @@ def readSource (path : System.FilePath) : IO String := do
   let some src := String.fromUTF8? data | throw (IO.userError "invalid UTF-8")
   return src
 
-def checkStages (compiler : String) (path : Option String)
-    (stages : List (String × String)) : IO Unit := do
-  let some file := path | return
+def readSeed (file : String) : IO (List Nat) := do
   let file := System.FilePath.mk file
   let info ← file.symlinkMetadata
   unless info.type == .file && info.byteSize.toNat ≤ 1048576 do
     throw (IO.userError "expected a bounded regular compiler Wasm")
   let bytes ← IO.FS.readBinFile file
   unless bytes.size == info.byteSize.toNat do throw (IO.userError "compiler changed during read")
-  let seed := bytes.data.toList.map UInt8.toNat
+  return bytes.data.toList.map UInt8.toNat
+
+def checkUnified (path : Option String) (src name : String) (bytes : List UInt8) : IO Unit := do
+  let some file := path | return
+  unless name.utf8ByteSize ≤ 128 && src.utf8ByteSize + name.utf8ByteSize + 1 ≤ 131072 do
+    throw (IO.userError "oversize unified compiler request")
+  let compiler ← readSource "unified.sator"
+  let seed ← readSeed file
+  match Sator.KernelSource.Web.Machine.Compilation.certify compiler seed src name (bytes.map UInt8.toNat) with
+  | .error e => throw (IO.userError ("unified compiler rejected: " ++ e))
+  | .ok _ => IO.println "OPERA_UNIFIED"
+
+def checkStages (compiler : String) (path : Option String)
+    (stages : List (String × String)) : IO Unit := do
+  let some file := path | return
+  let seed ← readSeed file
   match Sator.KernelSource.Web.Machine.replay compiler seed with
   | .error e => throw (IO.userError ("compiler replay failed: " ++ e))
   | .ok _ =>
@@ -48,9 +62,12 @@ def checkStages (compiler : String) (path : Option String)
 
 def main (args : List String) : IO Unit := do
   let root :: mode :: src :: entry :: paths := args | throw (IO.userError "expected OPERA directory, mode, source, entry")
-  let (seed,paths) := match paths with
-    | "--compiler-wasm" :: file :: rest => (some file,rest)
-    | _ => (none,paths)
+  let (seed,unified,paths) := match paths with
+    | "--compiler-wasm" :: file :: rest => (some file,none,rest)
+    | "--unified-wasm" :: file :: rest => (none,some file,rest)
+    | _ => (none,none,paths)
+  if unified.isSome && !["linked","binary64","kernel"].contains mode then
+    throw (IO.userError "expected Wasm output for unified compilation")
   unless paths.length < 64 do throw (IO.userError "too many contracts")
   let contracts ← paths.mapM (fun p => readSource (System.FilePath.mk p))
   let dir := System.FilePath.mk root
@@ -64,6 +81,7 @@ def main (args : List String) : IO Unit := do
     match kernel base text entry with
     | .error e => throw (IO.userError ("kernel compilation rejected: " ++ e))
     | .ok bytes =>
+      checkUnified unified text entry bytes
       IO.FS.writeBinFile "candidate.bin" ⟨bytes.toArray⟩
       return ← IO.println s!"OPERA_CANDIDATE kernel {bytes.length}"
   if mode == "ptx64" || mode == "rtl64" || mode == "elf64" then
@@ -98,5 +116,7 @@ def main (args : List String) : IO Unit := do
   match build reader writer text entry contracts with
   | .error e => throw (IO.userError ("compilation rejected: " ++ e))
   | .ok bytes =>
+    let tag := if mode == "binary64" then "binary64:" else "scalar:"
+    checkUnified unified text (tag ++ entry) bytes
     IO.FS.writeBinFile "candidate.bin" ⟨bytes.toArray⟩
     IO.println s!"OPERA_CANDIDATE {mode} {bytes.length}"

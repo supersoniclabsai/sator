@@ -157,12 +157,18 @@ def verifier(
                 raise SystemExit("seed output size mismatch")
             return int(accepted[1]), data
 
-        def compile_source(source, entry, mode, contracts, *, compiler_wasm=None):
+        def compile_source(source, entry, mode, contracts, *, compiler_wasm=None, unified_wasm=None):
             artifact = Path(tmp, "candidate.bin")
             intermediate = Path(tmp, "intermediate.wasm")
             artifact.unlink(missing_ok=True)
             intermediate.unlink(missing_ok=True)
             seed = [] if compiler_wasm is None else ["--compiler-wasm", str(Path(compiler_wasm).absolute())]
+            if unified_wasm is not None:
+                if seed or mode not in ("linked", "binary64", "kernel"):
+                    raise ValueError("unified compilation requires a single compiler and Wasm output")
+                from assemble_opera import assemble
+                Path(tmp, "unified.sator").write_bytes(assemble())
+                seed = ["--unified-wasm", str(Path(unified_wasm).absolute())]
             result = run(*flags, "--run", driver, ROOT / "opera", mode,
                          str(Path(source).absolute()), entry, *seed, *contracts)
             if result.returncode:
@@ -170,6 +176,8 @@ def verifier(
             response = result.stdout
             if seed:
                 marker = f"OPERA_REBUILT {1 if mode == 'binary64' else 2}\n"
+                if unified_wasm is not None:
+                    marker = "OPERA_UNIFIED\n"
                 if not response.startswith(marker):
                     raise SystemExit("missing OPERA stage review")
                 response = response[len(marker):]

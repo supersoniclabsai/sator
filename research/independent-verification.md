@@ -370,6 +370,14 @@ compares the artifacts with Node and exercises a synthetic compiler defect
 that changes only a writer build. The existing application verdict and
 its assumptions still apply.
 
+With [a single compiler module](../opera/README.md#one-compiler-module-for-three-wasm-targets),
+`--unified-wasm` requires a second compilation with the decoded unified
+seed on the same source. [OperaUnified](../proof/OperaUnified.lean)
+connects this execution to the separately checked final bytes. Only the
+separate scalar pipeline exposes its MIR. The unified compiler's internal
+MIR and arbitrary future invocations remain outside the theorem. Inspect
+the assembled compiler source or trust the reviewed packaging script.
+
 ## Binary64 kernels
 
 Use this separate protocol to check one call. Supply the original files,

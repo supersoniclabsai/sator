@@ -69,6 +69,61 @@ source and contract, then runs all 512 inputs. Reproducibility cannot
 exclude shared bugs. This adder verdict covers the adder artifact.
 Review the compiler itself separately before running it.
 
+## One compiler module for three Wasm targets
+
+The [SATOR driver](driver.sator) joins the bootstrap compiler, linked
+scalar frontend, scalar Wasm writer and binary64 frontend in one module.
+The [packager](../tools/assemble_opera.py) renames the two standalone
+`compile` declarations to `kernel_wasm` and `scalar_wasm` and concatenates
+the sources. Keep the assembled file for independent inspection.
+
+```sh
+export SATOR_LEAN="$(elan which lean)"
+python3 tools/assemble_opera.py -o unified.sator
+python3 tools/seed.py unified.sator -o unified.wasm
+target/debug/tenet verify unified.sator --self-host --wasm unified.wasm
+```
+
+The first two commands require only Python and Lean. The third repeats the
+self-host check through the Rust launcher. To compile on a separate machine,
+take the Wasm and [Node host](../tools/opera.mjs). There is no need to
+ship the readers or writers as separate files.
+
+```sh
+node tools/opera.mjs unified.wasm unified.sator -o next.wasm
+node tools/opera.mjs unified.wasm examples/scan.sator --entry main -o scan.wasm
+node tools/opera.mjs unified.wasm examples/linked/main.sator --entry scalar:main -o linked.wasm
+node tools/opera.mjs unified.wasm examples/checked64/tree.sator --entry binary64:main -o tree.wasm
+```
+
+This host compiles without checking contracts. An unprefixed name selects
+a bootstrap kernel, including `compile` for the compiler itself. The driver
+removes `scalar:` or `binary64:` before looking up the application entry.
+The 128-byte name and 131072-byte request limits include the prefix.
+
+For checked Wasm output, use a reviewed checkout and `--unified-wasm`.
+Give the actual application name as `--entry` (default `main`). The
+launcher chooses the prefix, requires the seed to match the assembled
+source and replay itself, and compares its output with the separate
+pipeline. It also requires a direct application verdict before publication.
+
+```sh
+python3 tools/compile_sator.py examples/linked/main.sator --unified-wasm unified.wasm \
+  --contract examples/linked/spec.sator -o checked-linked.wasm
+python3 tools/compile_sator.py examples/checked64/tree.sator --binary64 --unified-wasm unified.wasm \
+  --contract examples/checked64/spec.sator --arg 257 --arg 1.0000000000000002 \
+  --result 33153 -o checked-tree.wasm
+```
+
+[OperaUnified](../proof/OperaUnified.lean) relates both executions and
+the separate application verdict. Scalar laws cover modeled inputs.
+Binary64 laws apply to the supplied call. The scalar MIR comparison
+is on the separate pipeline. Only the final module is compared with
+the unified compiler. The trust boundary includes packaging the source,
+the reviewed checkout, the launcher and Lean. A host engine and its
+external execution remain outside the proof. For ELF, PTX and Verilog,
+use [stage rebuilding](#rebuilding-the-compiler-stages).
+
 ## Compiling applications directly from source
 
 Python and Lean 4.36.0 can run the compiler's SATOR code directly. Start
