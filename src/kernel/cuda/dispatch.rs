@@ -10,7 +10,7 @@ fn stores(out: &mut String, ty: &Ty, path: &str, index: &mut usize) {
         for (k, t) in ts.iter().enumerate() {
             stores(out, t, &format!("{path}.f{k}"), index);
         }
-    } else if ty == &Ty::U64 {
+    } else if matches!(ty, Ty::U64 | Ty::I64) {
         for shift in [0, 32] {
             let _ = writeln!(
                 out,
@@ -46,7 +46,7 @@ fn load(ty: &Ty, index: &mut usize) -> Result<String> {
             .map(|t| load(t, index))
             .collect::<Result<Vec<_>>>()?;
         Ok(format!("{}{{{}}}", value_type(ty)?, args.join(", ")))
-    } else if ty == &Ty::U64 {
+    } else if matches!(ty, Ty::U64 | Ty::I64) {
         let lo = *index;
         *index += 2;
         Ok(format!(
@@ -175,7 +175,7 @@ pub(super) fn decode(out: &mut String, result: &Ty, storage: &Storage, width: us
         let _=writeln!(out,"    auto data = words.download();\n    std::vector<{ret}> answer(n, std::vector<StWord>({length}));");
         let _=writeln!(out,"    for (size_t i=0; i<n; ++i) for (size_t j=0; j < {length}u; ++j) answer[i][j] = data[j*n+i];");
         out.push_str("    return answer;\n");
-    } else if matches!(result, Ty::U32 | Ty::Bool) {
+    } else if matches!(result, Ty::U32 | Ty::I32 | Ty::Bool) {
         out.push_str("    return words.download();\n");
     } else {
         let _ = writeln!(

@@ -1,0 +1,15 @@
+# Signed scalar kernels in WebAssembly
+
+Use the [machine integer rules](numeric-types.md) for pure methods with a signed type anywhere in the module. Each method takes and returns scalar values from `Bool`, `I32`, `U32`, `I64` and `U64`. Allow immutable bindings, direct calls and a final return or two returning branches. The selected entry is the sole export. There is no linear memory, import or startup routine. At the JavaScript boundary use a Number for i32 and a BigInt for i64. Interpret unsigned results with `>>> 0` or `BigInt.asUintN(64, result)`. A Boolean input must be zero or one.
+
+## Instruction choices
+
+WebAssembly [integer instructions](https://webassembly.github.io/spec/core/exec/numerics.html) operate on bit patterns. Addition, subtraction and multiplication already wrap. Negation subtracts from zero and complement uses exclusive or with all ones. The source interpretation selects ordering, right shift, division and remainder. Choose minimum, maximum and absolute value from evaluated operands. An absolute value at the signed minimum wraps. Convert a shift distance to the width of the left operand by dropping high bits or extending with zeros. Either way the low five or six bits survive. Integer casts keep equal-width bits, truncate to 32 bits or widen according to the **source** sign.
+
+Signed WebAssembly division traps on the signed minimum divided by minus one. Evaluate each operand once, save both in activation-local scratch space and use a result-typed `if`. When the divisor is minus one, return zero minus the dividend. Otherwise run `div_s`. A zero divisor still traps. The `rem_s` instruction already returns zero for the minimum with divisor minus one. An eager `select` would run both operands and could trap in an unused branch. Source `select`, `&&` and `||` therefore use conditional control flow. Nested calls have their own locals and inner expressions finish before an outer operator claims scratch space.
+
+## Verification boundary
+
+The [Lean model](../proof/SignedWasm.lean) relates guarded quotient, direct remainder, comparisons, shifts and conversions to [signed words](../proof/SignedWords.lean). It checks that the signed [LEB128](https://webassembly.github.io/spec/core/binary/values.html) encoding of an i64 constant decodes to the original signed interpretation without consuming the next instruction. The model assumes a well-typed tree, the specified WebAssembly instruction semantics and enough resources for each activation. It leaves parsing, instruction selection in Rust, the full module encoding and engine execution to separate checks.
+
+Reject `Nat` even in a helper, mixed floating-point operations, mutable storage, parallel work, dependent signatures and induction laws on this path. Keep the existing binary64 tree check and byte encoding for modules without signed types. A signed build carries no binary64 evidence. The [tests](../tests/signed_wasm.rs) exercise accepted and rejected sources, preserve older byte sequences and compare actual WebAssembly execution with independent arithmetic, including zero divisors and boundary shifts.

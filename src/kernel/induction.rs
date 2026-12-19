@@ -50,8 +50,18 @@ impl Recurrence<'_> {
 
     // No identifier or arbitrary token from the input reaches Lean.
     fn render(&self, e: &Expr, index: &str, previous: &mut bool) -> Result<String> {
+        if e.ty != self.f.ret {
+            return Err("induction terms must use the recurrence type".into());
+        }
         match &e.kind {
             Node::Word(x) => Ok(x.to_string()),
+            Node::WideWord(x) if e.ty == Ty::Nat => Ok(x.to_string()),
+            Node::BigNat(digits) if e.ty == Ty::Nat => {
+                if digits.len() > 1024 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err("induction literals require at most 1024 decimal digits".into());
+                }
+                Ok(digits.trim_start_matches('0').into())
+            }
             Node::Var(v) => match self.f.params.iter().position(|(k,_)| k == v) {
                 Some(0) => Ok(index.into()),
                 Some(i) => Ok(format!("_x{i}")),
@@ -67,7 +77,7 @@ impl Recurrence<'_> {
                 Ok("_r".into())
             }
             Node::Call(..) => Err("only one recursive call on the predecessor with unchanged captures is allowed in the step".into()),
-            _ => Err("induction supports U32 addition, subtraction and multiplication".into()),
+            _ => Err("induction supports U32 or Nat addition, subtraction and multiplication".into()),
         }
     }
 }
@@ -81,20 +91,20 @@ impl Law {
         eq: Expr,
         key: &str,
     ) -> Result<Self> {
-        if f.ret != Ty::U32
+        if !matches!(f.ret, Ty::U32 | Ty::Nat)
             || f.signature.active()
-            || f.params.iter().any(|(_, t)| *t != Ty::U32)
+            || f.params.iter().any(|(_, t)| *t != f.ret)
             || f.params.first().is_none_or(|(x, _)| x != key)
         {
             return Err(
-                "induction requires plain U32 types and the first parameter as index".into(),
+                "induction requires plain U32 or homogeneous Nat types and the first parameter as index".into(),
             );
         }
         let rec = Recurrence { f, id };
         let (lhs, rhs) = binary(&eq, "==")
             .filter(|(e, _)| rec.call(e, false))
             .ok_or("expected equality with this method applied to its parameters")?;
-        debug_assert_eq!(lhs.ty, Ty::U32);
+        debug_assert_eq!(lhs.ty, f.ret);
         let [Stmt::If(guard, yes, no), tail @ ..] = body else {
             return Err("expected zero test for induction".into());
         };
@@ -116,20 +126,25 @@ impl Law {
         }
         let zero = rec.render(z, "0", &mut false)?;
         let spec = rec.render(rhs, "_i", &mut false)?;
+        let (ty, namespace) = if f.ret == Ty::Nat {
+            ("Nat", "Sator.NaturalInduction.")
+        } else {
+            ("W", "")
+        };
         let mut params = String::new();
         let mut args = String::new();
         for j in 1..f.params.len() {
-            params.push_str(&format!(" (_x{j} : W)"));
+            params.push_str(&format!(" (_x{j} : {ty})"));
             args.push_str(&format!(" _x{j}"));
         }
         let script = format!(
             "
-def base{id}{params} : W := {zero}
-def step{id}{params} (_i _r : W) : W := {step}
-def spec{id}{params} (_i : W) : W := {spec}
-theorem law{id}{params} (i v : W) :
-    Run (base{id}{args}) (step{id}{args}) i v ↔ v = spec{id}{args} i := by
-  apply verified
+def base{id}{params} : {ty} := {zero}
+def step{id}{params} (_i _r : {ty}) : {ty} := {step}
+def spec{id}{params} (_i : {ty}) : {ty} := {spec}
+theorem law{id}{params} (i v : {ty}) :
+    {namespace}Run (base{id}{args}) (step{id}{args}) i v ↔ v = spec{id}{args} i := by
+  apply {namespace}verified
   · unfold base{id} spec{id}
     grind
   · intro k
@@ -153,6 +168,12 @@ impl Module {
             return Err("no induction laws in kernel module".into());
         }
         let mut text = String::from(include_str!("../../proof/Induction.lean"));
+        if self.has_nat {
+            crate::tenet::append_module(
+                &mut text,
+                include_str!("../../proof/NaturalInduction.lean"),
+            );
+        }
         text.push_str("\nopen Sator.Induction\n");
         for law in &self.laws {
             text.push_str(&law.script);

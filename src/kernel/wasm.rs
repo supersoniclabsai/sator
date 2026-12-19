@@ -1,41 +1,45 @@
 //! Pure, returning kernel trees. Function indices follow declaration order.
 //! Values stay on the Wasm operand stack until both operands are ready.
 //! Scratch locals are private to each activation, including recursive calls.
+mod integer;
+
 use super::{Expr, Function, Module, Node, Result, Stmt, Ty};
 use crate::emit::wasm::{get, section, signed, unsigned};
 
-fn tag(t: &Ty) -> Result<u8> {
+fn tag(t: &Ty, words: bool) -> Result<u8> {
     match t {
         Ty::Bool | Ty::U32 => Ok(0x7f),
-        Ty::F64 => Ok(0x7c),
+        Ty::I32 if words => Ok(0x7f),
+        Ty::U64 | Ty::I64 if words => Ok(0x7e),
+        Ty::F64 if !words => Ok(0x7c),
+        _ if words => Err("signed Wasm requires Bool, I32, U32, I64 or U64".into()),
         _ => Err("Wasm kernel requires Bool, U32 or F64".into()),
     }
 }
 
-fn binary(op: &str, double: bool) -> Result<u8> {
-    let (word, float) = match op {
-        "+" => (0x6a, 0xa0),
-        "-" => (0x6b, 0xa1),
-        "*" => (0x6c, 0xa2),
-        "/" => (0x6e, 0xa3),
-        "==" => (0x46, 0x61),
-        "!=" => (0x47, 0x62),
-        "<" => (0x49, 0x63),
-        ">" => (0x4b, 0x64),
-        "<=" => (0x4d, 0x65),
-        ">=" => (0x4f, 0x66),
-        "%" if double => return Err("F64 remainder has no Wasm instruction".into()),
-        "%" => (0x70, 0),
-        "&" => (0x71, 0),
-        "|" => (0x72, 0),
-        "^" => (0x73, 0),
+fn binary(op: &str, ty: &Ty) -> Result<u8> {
+    if *ty != Ty::F64 {
+        return integer::opcode(op, ty);
+    }
+    Ok(match op {
+        "+" => 0xa0,
+        "-" => 0xa1,
+        "*" => 0xa2,
+        "/" => 0xa3,
+        "==" => 0x61,
+        "!=" => 0x62,
+        "<" => 0x63,
+        ">" => 0x64,
+        "<=" => 0x65,
+        ">=" => 0x66,
+        "%" => return Err("F64 remainder has no Wasm instruction".into()),
         _ => return Err(format!("unsupported kernel Wasm operator {op}")),
-    };
-    Ok(if double { float } else { word })
+    })
 }
 
 struct Body<'a> {
     code: Vec<u8>,
+    words: bool,
     result: u8,
     scratch: usize,
     locals: Vec<u8>,
@@ -46,6 +50,20 @@ impl<'a> Body<'a> {
     fn save(&mut self, i: usize) {
         self.code.push(0x21);
         unsigned(&mut self.code, i);
+    }
+
+    fn scratch_index(&self, ty: &Ty) -> usize {
+        match ty {
+            Ty::F64 | Ty::I64 | Ty::U64 => self.scratch,
+            _ => self.scratch + 2,
+        }
+    }
+
+    fn save_pair(&mut self, ty: &Ty) -> usize {
+        let i = self.scratch_index(ty);
+        self.save(i + 1);
+        self.save(i);
+        i
     }
 
     // Preserve both zeros. Publish all NaNs as 0x7ff8000000000000.
@@ -64,6 +82,8 @@ impl<'a> Body<'a> {
     fn builtin(&mut self, op: &str, x: &Ty, out: &Ty) -> Result<()> {
         let double = *x == Ty::F64;
         match op {
+            "I32" | "I64" | "U32" | "U64" if self.words => integer::cast(&mut self.code, x, out)?,
+            "abs" if x.signed() => self.absolute(x)?,
             "F64" | "double" | "U32" | "word" if x == out => (),
             "F64" | "double" => self.code.push(0xb8),
             "U32" | "word" => self.code.extend([0xfc, 3]), // i32.trunc_sat_f64_u
@@ -79,15 +99,13 @@ impl<'a> Body<'a> {
             }
             "min" | "max" => {
                 // Wasm f64.min/max differ on NaN and equal signed zeros.
-                let i = self.scratch + if double { 0 } else { 2 };
-                self.save(i + 1);
-                self.save(i);
+                let i = self.save_pair(x);
                 let c = &mut self.code;
                 get(c, i);
                 get(c, i + 1);
                 get(c, i);
                 get(c, i + 1);
-                c.push(binary(if op == "min" { "<=" } else { ">=" }, double)?);
+                c.push(binary(if op == "min" { "<=" } else { ">=" }, x)?);
                 if double {
                     get(c, i + 1);
                     get(c, i + 1);
@@ -101,11 +119,13 @@ impl<'a> Body<'a> {
     }
 
     fn expr(&mut self, e: &Expr) -> Result<()> {
+        tag(&e.ty, self.words)?;
         match &e.kind {
-            Node::Word(n) => {
+            Node::Word(n) if matches!(e.ty, Ty::U32 | Ty::I32) => {
                 self.code.push(0x41);
                 signed(&mut self.code, *n as i32);
             }
+            Node::WideWord(n) if integer::wide(&e.ty) => integer::literal64(&mut self.code, *n),
             Node::Bool(b) => self.code.extend([0x41, u8::from(*b)]),
             Node::Double(x) => {
                 self.code.push(0x44);
@@ -121,14 +141,17 @@ impl<'a> Body<'a> {
                 get(&mut self.code, *i);
             }
             Node::Unary(op, x) => {
-                if e.ty == Ty::U32 {
-                    self.code.extend([0x41, 0]);
+                if op == "-" && e.ty != Ty::F64 {
+                    self.code.extend([integer::constant(&e.ty), 0]);
+                } else if op == "~" {
+                    self.code.extend([integer::constant(&e.ty), 0x7f]);
                 }
                 self.expr(x)?;
                 self.code.push(match (op.as_str(), &e.ty) {
                     ("!", Ty::Bool) => 0x45,
-                    ("-", Ty::U32) => 0x6b,
                     ("-", Ty::F64) => 0x9a,
+                    ("-", ty) => integer::opcode("-", ty)?,
+                    ("~", ty) => integer::opcode("^", ty)?,
                     _ => return Err("unsupported kernel Wasm unary".into()),
                 });
             }
@@ -147,11 +170,18 @@ impl<'a> Body<'a> {
             Node::Binary(op, x, y) => {
                 self.expr(x)?;
                 self.expr(y)?;
-                self.code.push(binary(op, x.ty == Ty::F64)?);
+                if op == "/" && x.ty.signed() {
+                    self.quotient(&x.ty)?;
+                } else {
+                    if matches!(op.as_str(), "<<" | ">>") {
+                        integer::cast(&mut self.code, &y.ty, &x.ty)?;
+                    }
+                    self.code.push(binary(op, &x.ty)?);
+                }
             }
             Node::Builtin(name, args) if name == "select" => {
                 self.expr(&args[0])?;
-                self.code.extend([4, tag(&e.ty)?]);
+                self.code.extend([4, tag(&e.ty, self.words)?]);
                 self.expr(&args[1])?;
                 self.code.push(5);
                 self.expr(&args[2])?;
@@ -186,46 +216,51 @@ impl<'a> Body<'a> {
     }
 
     fn block(&mut self, body: &'a [Stmt]) -> Result<()> {
+        let Some((last, bindings)) = body.split_last() else {
+            return Err("expected a returning Wasm branch".into());
+        };
         let outer = self.names.len();
-        for s in body {
-            match s {
-                Stmt::Return(Some(e)) => {
-                    self.expr(e)?;
-                    if e.ty == Ty::F64 {
-                        self.observe();
-                    }
+        for s in bindings {
+            let Stmt::Let(name, e) = s else {
+                return Err("Wasm kernels require immutable bindings before the result".into());
+            };
+            self.expr(e)?;
+            let i = self.scratch + self.locals.len();
+            self.locals.push(tag(&e.ty, self.words)?);
+            self.names.push((name, i));
+            self.save(i);
+        }
+        match last {
+            Stmt::Return(Some(e)) => {
+                self.expr(e)?;
+                if e.ty == Ty::F64 {
+                    self.observe();
                 }
-                Stmt::Let(name, e) => {
-                    self.expr(e)?;
-                    let i = self.scratch + self.locals.len();
-                    self.locals.push(tag(&e.ty)?);
-                    self.names.push((name, i));
-                    self.save(i);
-                }
-                Stmt::If(c, y, n) => {
-                    self.expr(c)?;
-                    self.code.push(4);
-                    self.code.push(self.result);
-                    self.block(y)?;
-                    self.code.push(5);
-                    self.block(n)?;
-                    self.code.push(11);
-                }
-                _ => return Err("unsupported kernel Wasm statement".into()),
             }
+            Stmt::If(c, y, n) => {
+                self.expr(c)?;
+                self.code.extend([4, self.result]);
+                self.block(y)?;
+                self.code.push(5);
+                self.block(n)?;
+                self.code.push(11);
+            }
+            _ => return Err("expected a Wasm return or two returning branches".into()),
         }
         self.names.truncate(outer);
         Ok(())
     }
 }
 
-fn body(f: &Function) -> Result<Vec<u8>> {
+fn body(f: &Function, words: bool) -> Result<Vec<u8>> {
+    let wide = if words { 0x7e } else { 0x7c };
     let mut b = Body {
         code: vec![],
+        words,
         scratch: f.params.len(),
-        locals: vec![0x7c, 0x7c, 0x7f, 0x7f],
+        locals: vec![wide, wide, 0x7f, 0x7f],
         names: vec![],
-        result: tag(&f.ret)?,
+        result: tag(&f.ret, words)?,
     };
     for (i, (name, t)) in f.params.iter().enumerate() {
         b.names.push((name, i));
@@ -250,8 +285,18 @@ fn body(f: &Function) -> Result<Vec<u8>> {
 
 impl Module {
     pub fn wasm(&self, entry: &str) -> Result<Vec<u8>> {
-        // Check the tree restrictions including terminal branches before emission.
-        self.float_tree(entry)?;
+        let index = self.entry(entry)?;
+        if self.has_nat {
+            return Err("Nat is unavailable in Wasm kernels".into());
+        }
+        if self.has_signed {
+            if !self.laws.is_empty() || self.functions.iter().any(|f| f.signature.active()) {
+                return Err("induction and dependent signatures require separate proofs".into());
+            }
+        } else {
+            // Keep the binary64 reviewer and its domain unchanged.
+            self.float_tree(entry)?;
+        }
         let mut module = b"\0asm\x01\0\0\0".to_vec();
         let mut types = vec![];
         unsigned(&mut types, self.len());
@@ -261,11 +306,11 @@ impl Module {
             types.push(0x60);
             unsigned(&mut types, f.params.len());
             for (_, t) in &f.params {
-                types.push(tag(t)?);
+                types.push(tag(t, self.has_signed)?);
             }
-            types.extend([1, tag(&f.ret)?]);
+            types.extend([1, tag(&f.ret, self.has_signed)?]);
             unsigned(&mut ids, i);
-            let bytes = body(f)?;
+            let bytes = body(f, self.has_signed)?;
             unsigned(&mut code, bytes.len());
             code.extend(bytes);
         }
@@ -273,7 +318,7 @@ impl Module {
         unsigned(&mut export, entry.len());
         export.extend(entry.as_bytes());
         export.push(0);
-        unsigned(&mut export, self.entry(entry)?);
+        unsigned(&mut export, index);
         section(&mut module, 1, &types);
         section(&mut module, 3, &ids);
         section(&mut module, 7, &export);

@@ -27,9 +27,12 @@ fn depends(e: &Expr, accumulators: &[Stmt]) -> bool {
             args.iter().any(|arg| depends(arg, accumulators))
         }
         Node::Index(..) | Node::Parallel { .. } => true,
-        Node::Word(_) | Node::WideWord(_) | Node::Bool(_) | Node::Float(_) | Node::Double(_) => {
-            false
-        }
+        Node::Word(_)
+        | Node::WideWord(_)
+        | Node::BigNat(_)
+        | Node::Bool(_)
+        | Node::Float(_)
+        | Node::Double(_) => false,
     }
 }
 

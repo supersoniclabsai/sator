@@ -1,0 +1,12 @@
+def odds(n: Nat, offset: Nat): Nat
+  law square : odds(n, offset) == n * n + offset by induction n
+  if n == 0
+    offset
+  else
+    odds(n - 1, offset) + (n - 1) * 2 + 1
+  end
+end
+
+def main(n: Nat): Nat
+  odds(n, 18446744073709551616)
+end

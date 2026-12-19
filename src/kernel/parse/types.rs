@@ -12,6 +12,9 @@ pub(super) fn builtin(s: &str) -> bool {
         s,
         "U32"
             | "U64"
+            | "I32"
+            | "I64"
+            | "Nat"
             | "F32"
             | "F64"
             | "bits64"
@@ -64,14 +67,25 @@ pub(super) fn name<'a>(input: &mut Cursor<'a>) -> Result<Token<'a>> {
 }
 
 pub(super) fn numeric(t: &Ty) -> bool {
-    matches!(t, Ty::U32 | Ty::U64 | Ty::F32 | Ty::F64)
+    matches!(
+        t,
+        Ty::U32 | Ty::U64 | Ty::I32 | Ty::I64 | Ty::Nat | Ty::F32 | Ty::F64
+    )
 }
 
-// A tuple contains only scalar or tuple elements. No hidden borrows.
+// Copyable in the source language. The emitter clones owned Nat values.
 pub(super) fn copyable(t: &Ty) -> bool {
     matches!(
         t,
-        Ty::U32 | Ty::U64 | Ty::F32 | Ty::F64 | Ty::Bool | Ty::Tuple(_)
+        Ty::U32
+            | Ty::U64
+            | Ty::I32
+            | Ty::I64
+            | Ty::Nat
+            | Ty::F32
+            | Ty::F64
+            | Ty::Bool
+            | Ty::Tuple(_)
     )
 }
 
@@ -84,7 +98,7 @@ pub(super) fn array(t: &Ty) -> Option<&Ty> {
 
 pub(super) fn uses_u64(t: &Ty) -> bool {
     match t {
-        Ty::U64 => true,
+        Ty::U64 | Ty::I64 => true,
         Ty::Tuple(ts) => ts.iter().any(uses_u64),
         Ty::Mut(t) | Ty::Array(t) => uses_u64(t),
         _ => false,
@@ -121,6 +135,9 @@ fn read(input: &mut Cursor<'_>, depth: usize) -> Result<Ty> {
     match token.text {
         "U32" => Ok(Ty::U32),
         "U64" => Ok(Ty::U64),
+        "I32" => Ok(Ty::I32),
+        "I64" => Ok(Ty::I64),
+        "Nat" => Ok(Ty::Nat),
         "F32" => Ok(Ty::F32),
         "F64" => Ok(Ty::F64),
         "Bool" => Ok(Ty::Bool),
@@ -208,7 +225,19 @@ pub(super) fn annotation(input: &mut Cursor<'_>, result: bool) -> Result<(Ty, Op
     Ok((ty, bound))
 }
 
-pub(super) fn precedence(op: &str) -> Option<u8> {
+pub(super) fn precedence(op: &str, ordinary: bool) -> Option<u8> {
+    // Preserve the binding powers of ordinary scalar definitions, translated
+    // above the two additional logical operators. Explicit kernels have an
+    // independent grammar used by binary64 replay.
+    if ordinary {
+        match op {
+            "==" | "!=" | "<" | ">" | "<=" | ">=" => return Some(3),
+            "|" => return Some(4),
+            "^" => return Some(5),
+            "&" => return Some(6),
+            _ => {}
+        }
+    }
     Some(match op {
         "||" => 1,
         "&&" => 2,
@@ -225,15 +254,18 @@ pub(super) fn precedence(op: &str) -> Option<u8> {
 }
 
 pub(super) fn binary(op: &str, l: &Ty, r: &Ty) -> Option<Ty> {
-    if matches!(op, "<<" | ">>") && *l == Ty::U64 && matches!(r, Ty::U32 | Ty::U64) {
-        return Some(Ty::U64);
+    if matches!(op, "<<" | ">>") && (l.signed() || *l == Ty::U64) && matches!(r, Ty::U32 | Ty::U64)
+    {
+        return Some(l.clone());
     }
     if l != r {
         return None;
     }
     match op {
         "||" | "&&" if *l == Ty::Bool => Some(Ty::Bool),
-        "|" | "^" | "&" if matches!(l, Ty::Bool | Ty::U32 | Ty::U64) => Some(l.clone()),
+        "|" | "^" | "&" if matches!(l, Ty::Bool | Ty::U32 | Ty::U64 | Ty::I32 | Ty::I64) => {
+            Some(l.clone())
+        }
         "==" | "!=" if numeric(l) || *l == Ty::Bool => Some(Ty::Bool),
         "<" | ">" | "<=" | ">=" if numeric(l) => Some(Ty::Bool),
         "<<" | ">>" if *l == Ty::U32 => Some(Ty::U32),

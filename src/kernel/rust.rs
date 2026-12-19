@@ -21,6 +21,9 @@ fn ty(t: &Ty) -> String {
         Ty::Bool => "bool".into(),
         Ty::U32 => "u32".into(),
         Ty::U64 => "u64".into(),
+        Ty::I32 => "i32".into(),
+        Ty::I64 => "i64".into(),
+        Ty::Nat => "Nat".into(),
         Ty::F32 => "f32".into(),
         Ty::F64 => "f64".into(),
         Ty::Unit => "()".into(),
@@ -38,8 +41,16 @@ fn parameter(t: &Ty) -> String {
 }
 
 fn binary(op: &str, a: &Expr, x: String, y: String) -> String {
-    if matches!(a.ty, Ty::U32 | Ty::U64) {
-        if a.ty == Ty::U64 && matches!(op, "<<" | ">>") {
+    if a.ty == Ty::Nat && matches!(op, "/" | "%") {
+        let method = if op == "/" {
+            "checked_div"
+        } else {
+            "checked_rem"
+        };
+        return format!("({x}).{method}(&({y})).expect(\"zero divisor\")");
+    }
+    if matches!(a.ty, Ty::U32 | Ty::U64 | Ty::I32 | Ty::I64) {
+        if a.ty != Ty::U32 && matches!(op, "<<" | ">>") {
             let method = if op == "<<" {
                 "wrapping_shl"
             } else {
@@ -53,6 +64,8 @@ fn binary(op: &str, a: &Expr, x: String, y: String) -> String {
             "*" => Some("wrapping_mul"),
             "<<" => Some("wrapping_shl"),
             ">>" => Some("wrapping_shr"),
+            "/" if a.ty.signed() => Some("wrapping_div"),
+            "%" if a.ty.signed() => Some("wrapping_rem"),
             "/" => return format!("({x}).checked_div({y}).expect(\"zero divisor\")"),
             "%" => return format!("({x}).checked_rem({y}).expect(\"zero divisor\")"),
             _ => None,
@@ -66,7 +79,7 @@ fn binary(op: &str, a: &Expr, x: String, y: String) -> String {
 
 fn builtin(name: &str, t: &Ty, args: &[String]) -> String {
     match (name, args) {
-        ("U32" | "F32" | "U64" | "F64", [v]) => format!("(({v}) as {})", ty(t)),
+        ("U32" | "F32" | "U64" | "F64" | "I32" | "I64", [v]) => format!("(({v}) as {})", ty(t)),
         ("bits64", [v]) => format!("bits64({v})"),
         ("as_double", [v]) => format!("f64::from_bits({v})"),
         ("pack", _) => format!("({})", args.join(",")),
@@ -80,6 +93,7 @@ fn builtin(name: &str, t: &Ty, args: &[String]) -> String {
         ("word", [v]) => format!("({v} as u32)"),
         ("bits", [v]) => format!("bits({v})"),
         ("as_float", [v]) => format!("f32::from_bits({v})"),
+        ("abs", [v]) if t.signed() => format!("({v}).wrapping_abs()"),
         ("abs" | "sqrt", [v]) => format!("({v}).{name}()"),
         ("min" | "max", [x, y]) if matches!(t, Ty::F32 | Ty::F64) => format!("{name}imum({x},{y})"),
         ("min" | "max", [x, y]) => format!("std::cmp::{name}({x},{y})"),
@@ -158,24 +172,68 @@ impl Emitter<'_> {
             }
         }
         match &e.kind {
+            Node::Word(w) if e.ty == Ty::I32 => format!("({w}u32 as i32)"),
+            Node::WideWord(w) if e.ty == Ty::I64 => format!("({w}u64 as i64)"),
+            Node::Word(w) if e.ty == Ty::Nat => format!("Nat::from({w}u32)"),
+            Node::WideWord(w) if e.ty == Ty::Nat => format!("Nat::from({w}u64)"),
+            Node::BigNat(digits) => {
+                format!("\"{digits}\".parse::<Nat>().expect(\"natural literal\")")
+            }
             Node::Word(w) => format!("{w}u32"),
             Node::WideWord(w) => format!("{w}u64"),
             Node::Double(f) => format!("f64::from_bits({}u64)", f.to_bits()),
             Node::Float(f) => format!("f32::from_bits({}u32)", f.to_bits()),
             Node::Bool(b) => b.to_string(),
+            Node::Var(v) if e.ty.owned_value() => format!("{}.clone()", self.binding(v)),
             Node::Var(v) => self.binding(v),
-            Node::Index(a, i) => format!("({})[({}) as usize]", self.expr(a), self.expr(i)),
+            Node::Index(a, i) => {
+                let mut v = format!("({})[({}) as usize]", self.expr(a), self.expr(i));
+                if e.ty.owned_value() {
+                    v.push_str(".clone()");
+                }
+                v
+            }
             Node::Field(t, k) => format!("({}).{k}", self.expr(t)),
             Node::Unary(op, a) => {
                 let x = self.expr(a);
                 match op.as_str() {
-                    "-" if matches!(a.ty, Ty::U32 | Ty::U64) => format!("({x}).wrapping_neg()"),
+                    "-" if matches!(a.ty, Ty::U32 | Ty::U64 | Ty::I32 | Ty::I64) => {
+                        format!("({x}).wrapping_neg()")
+                    }
                     "-" => format!("(-{x})"),
                     "!" | "~" => format!("(!{x})"),
                     _ => unreachable!("checked unary op"),
                 }
             }
             Node::Binary(op, a, b) => binary(op, a, self.expr(a), self.expr(b)),
+            Node::Builtin(name, args) if name == "Nat" => {
+                let v = self.expr(&args[0]);
+                match args[0].ty {
+                    Ty::Nat => v,
+                    Ty::I32 | Ty::I64 => {
+                        format!("Nat::from(u64::try_from({v}).expect(\"negative Nat conversion\"))")
+                    }
+                    _ => format!("Nat::from({v})"),
+                }
+            }
+            Node::Builtin(name, args) if args.len() == 1 && args[0].ty == Ty::Nat => {
+                let value = self.expr(&args[0]);
+                let width = match name.as_str() {
+                    "I32" | "U32" => "u32",
+                    "I64" | "U64" => "u64",
+                    _ => unreachable!("checked natural conversion"),
+                };
+                let word =
+                    format!("({value}).to_{width}().expect(\"Nat conversion out of range\")");
+                if e.ty.signed() {
+                    format!(
+                        "{}::try_from({word}).expect(\"Nat conversion out of range\")",
+                        ty(&e.ty)
+                    )
+                } else {
+                    word
+                }
+            }
             Node::Builtin(name, args) => builtin(
                 name,
                 &e.ty,
@@ -207,6 +265,9 @@ impl Emitter<'_> {
                     let t = &self.module.functions[*worker].params[j + 1].1;
                     let _ = write!(text, "let p{j} = {}; ", self.argument(arg, t));
                     let _ = write!(inputs, ",p{j}");
+                    if t.owned_value() {
+                        inputs.push_str(".clone()");
+                    }
                 }
                 let mode =
                     self.modes[*worker].get_or_init(|| lanes::classify(self.module, *worker));
@@ -216,7 +277,22 @@ impl Emitter<'_> {
                     return text;
                 }
                 let cheap = matches!(mode, lanes::Mode::Cheap);
-                let dispatch = if *sum && e.ty == Ty::U64 {
+                if *sum && e.ty.signed() {
+                    let (name, unsigned) = if e.ty == Ty::I64 {
+                        ("sum64", "u64")
+                    } else {
+                        ("sum", "u32")
+                    };
+                    let _ = write!(
+                        text,
+                        "{name}(n,{cheap},{call} as {unsigned}) as {} }})",
+                        ty(&e.ty)
+                    );
+                    return text;
+                }
+                let dispatch = if *sum && e.ty == Ty::Nat {
+                    "sum_nat"
+                } else if *sum && e.ty == Ty::U64 {
                     "sum64"
                 } else if *sum {
                     "sum"
@@ -390,6 +466,12 @@ impl Module {
         if self.has_u64 {
             out.push_str(include_str!("rotas64.rs"));
         }
+        if self.has_nat {
+            out.push_str("\nmod natural {\n");
+            out.push_str(include_str!("nat.rs"));
+            out.push_str("\n}\nuse natural::Nat;\n");
+            out.push_str(include_str!("sum_nat.rs"));
+        }
         let mut bodies = Vec::with_capacity(self.functions.len());
         for (i, f) in self.functions.iter().enumerate() {
             let params = f
@@ -415,7 +497,7 @@ impl Module {
 }
 
 fn word_array(ty: &Ty) -> bool {
-    matches!(ty, Ty::Array(t) if matches!(t.as_ref(), Ty::U32 | Ty::U64))
+    matches!(ty, Ty::Array(t) if matches!(t.as_ref(), Ty::U32 | Ty::U64 | Ty::I32 | Ty::I64))
 }
 
 fn driver(out: &mut String, entry: &Function, id: usize) -> Result<()> {
@@ -433,6 +515,9 @@ fn driver(out: &mut String, entry: &Function, id: usize) -> Result<()> {
         let arg=match t{
             Ty::U32 => "arg(&mut input)?.parse::<u32>().map_err(|_| \"invalid U32\")?",
             Ty::U64 => "arg(&mut input)?.parse::<u64>().map_err(|_| \"invalid U64\")?",
+            Ty::I32 => "arg(&mut input)?.parse::<i32>().map_err(|_| \"invalid I32\")?",
+            Ty::I64 => "arg(&mut input)?.parse::<i64>().map_err(|_| \"invalid I64\")?",
+            Ty::Nat => "arg(&mut input)?.parse::<Nat>()?",
             Ty::F64 => "arg(&mut input)?.parse::<f64>().map_err(|_| \"invalid F64\")?",
             Ty::F32 => "arg(&mut input)?.parse::<f32>().map_err(|_| \"invalid F32\")?",
             Ty::Bool => "match arg(&mut input)?.as_str() { \"0\" => false, \"1\" => true, _ => return Err(\"expected 0 or 1\") }",
@@ -473,9 +558,13 @@ fn driver(out: &mut String, entry: &Function, id: usize) -> Result<()> {
         return Ok(());
     }
     let rhs = match entry.ret {
-        Ty::U32 | Ty::U64 | Ty::F32 | Ty::F64 => "v.to_string()",
+        Ty::U32 | Ty::U64 | Ty::I32 | Ty::I64 | Ty::Nat | Ty::F32 | Ty::F64 => "v.to_string()",
         Ty::Bool => "(v as u32).to_string()",
-        _ => return Err("kernel entry must return a scalar, Array(U32) or Array(U64)".into()),
+        _ => {
+            return Err(
+                "kernel entry must return a scalar or an array of fixed-width integers".into(),
+            )
+        }
     };
     let _ = writeln!(out, "Ok({rhs})\n}}");
     Ok(())
