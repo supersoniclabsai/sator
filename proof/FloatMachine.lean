@@ -233,13 +233,13 @@ def resultShape (tag : Nat) (stack : Stack) : Bool :=
 -- Each branch and call has its own operand stack. A branch shares locals
 -- with its parent. A call receives a fresh activation and its own locals.
 -- The remaining instruction budget passes through both kinds of control.
-def execute (fs : Array Func) : Nat → Nat → Array Value → List Ins →
+def executeFrom (fs : Array Func) : Nat → Stack → Nat → Array Value → List Ins →
     Option (Nat × Array Value × Stack)
-  | 0, _, _, _ => none
-  | depth+1, budget, initial, ops => do
+  | 0, _, _, _, _ => none
+  | depth+1, operands, budget, initial, ops => do
     let mut fuel := budget
     let mut locals := initial
-    let mut stack : Stack := []
+    let mut stack := operands
     for ins in ops do
       guard (fuel > 0)
       fuel := fuel - 1
@@ -254,7 +254,7 @@ def execute (fs : Array Func) : Nat → Nat → Array Value → List Ins →
       | .op op => stack ← operate op stack
       | .branch tag yes no =>
         let .word cond::rest := stack | none
-        let (left,ls,values) ← execute fs depth fuel locals (if cond == 0 then no else yes)
+        let (left,ls,values) ← executeFrom fs depth [] fuel locals (if cond == 0 then no else yes)
         guard (resultShape tag values)
         fuel := left
         locals := ls
@@ -263,11 +263,13 @@ def execute (fs : Array Func) : Nat → Nat → Array Value → List Ins →
         let f ← fs[i]?
         let args := (stack.take f.args.length).reverse
         guard (args.map Value.ty == f.args)
-        let (left,_,values) ← execute fs depth fuel (args ++ f.locals).toArray f.instructions
+        let (left,_,values) ← executeFrom fs depth [] fuel (args ++ f.locals).toArray f.instructions
         guard (resultShape f.ret values)
         fuel := left
         stack := values ++ stack.drop f.args.length
     return (fuel,locals,stack)
+
+def execute (fs : Array Func) (depth : Nat) := executeFrom fs depth []
 
 def input (tag n : Nat) : Option Value := do
   match tag with
