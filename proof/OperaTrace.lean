@@ -15,31 +15,36 @@ def resolve (ds : List Decl) : List Stage → Transfers
     let id ← ds.findIdx? (·.name == name)
     return (id,false,input) :: (id,true,out) :: (← resolve ds rest)
 
+/-- The second entry of a portable compiler shares the first entry's
+    fixed-point check. This function by itself does not check the seed. -/
+def observe (compiler : String) (seed : Data) (src name : String) (wasm : Data)
+    (stages : List Stage) : R Unit :=
+  if src.utf8ByteSize + name.utf8ByteSize + 1 ≤ 131072 && name != "memory" then
+    match KernelSource.read compiler with
+    | .error e => .error e
+    | .ok ds =>
+      match ds.findIdx? (·.name == "compile"),translate ds ds with
+      | some id,.ok expected =>
+        match decodeImage expected seed,resolve ds stages with
+        | some methods,some wanted =>
+          match invokeWithTransfers methods id (request src name) budget with
+          | some (bytes,some actual) =>
+            if bytes.all (· < 256) && bytes == wasm then
+              if actual == wanted then .ok ()
+              else .error "unified stage input, MIR or return mismatch"
+            else .error "unified compiler produced a different Wasm or target artifact"
+          | _ => .error "invalid unified invocation or transfer limit exceeded"
+        | _,_ => .error "unresolved unified stage or invalid compiler image"
+      | _,_ => .error "missing compiler method or invalid translation"
+  else .error "invalid unified compiler request"
+
 /-- Fail closed on missing, extra or unreadable transfers. In particular
     two failed observations are never considered a match. -/
 def inspect (compiler : String) (seed : Data) (src name : String) (wasm : Data)
     (stages : List Stage) : R Unit :=
   match replay compiler seed with
   | .error e => .error ("compiler replay failed: " ++ e)
-  | .ok _ =>
-    if src.utf8ByteSize + name.utf8ByteSize + 1 ≤ 131072 && name != "memory" then
-      match KernelSource.read compiler with
-      | .error e => .error e
-      | .ok ds =>
-        match ds.findIdx? (·.name == "compile"),translate ds ds with
-        | some id,.ok expected =>
-          match decodeImage expected seed,resolve ds stages with
-          | some methods,some wanted =>
-            match invokeWithTransfers methods id (request src name) budget with
-            | some (bytes,some actual) =>
-              if bytes.all (· < 256) && bytes == wasm then
-                if actual == wanted then .ok ()
-                else .error "unified stage input, MIR or return mismatch"
-              else .error "unified compiler produced a different Wasm"
-            | _ => .error "invalid unified invocation or transfer limit exceeded"
-          | _,_ => .error "unresolved unified stage or invalid compiler image"
-        | _,_ => .error "missing compiler method or invalid translation"
-    else .error "invalid unified compiler request"
+  | .ok _ => observe compiler seed src name wasm stages
 
 def Observed (compiler : String) (seed : Data) (src name : String) (wasm : Data)
     (stages : List Stage) : Prop :=
@@ -57,6 +62,7 @@ theorem sound {compiler src name : String} {seed wasm : Data} {stages : List Sta
   split at ok
   · contradiction
   rename_i count fixed
+  unfold observe at ok
   obtain ⟨_,ds,methods,id,source,_,found,linked,canonical,decoded,self⟩ := replay_sound fixed
   have translated : translate ds ds = .ok methods := by
     suffices ∀ decls ms, Linked ds decls ms → translate ds decls = .ok ms from this _ _ linked
