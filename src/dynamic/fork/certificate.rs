@@ -5,6 +5,9 @@ use crate::dynamic::{Action, Limits, Ty};
 use crate::tenet::{append_module, Obligations};
 use std::fmt::Write;
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
 pub(super) enum Phase {
     Setup,
