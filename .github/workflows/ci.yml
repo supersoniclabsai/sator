@@ -94,6 +94,27 @@ jobs:
       - name: Compare every target with Node and reject a defective compiler
         run: python3 tools/check_rebuild.py target/debug/opera ${{ matrix.family }}
 
+  portable:
+    name: Portable OPERA / ${{ matrix.family }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [bootstrap, scalar, binary64]
+    steps:
+      - *review-checkout
+      - *review-tools
+      - *review-build
+      - name: Run without OPERA sources and review the same files in Lean
+        run: python3 tools/check_portable.py target/debug/tenet ${{ matrix.family }}
+      - name: Reject a portable compiler that changes only the device input
+        if: matrix.family == 'bootstrap'
+        run: python3 tools/check_portable_fault.py target/debug/opera
+      - name: Verify four arithmetic translations for every F64 input pair
+        if: matrix.family == 'binary64'
+        run: python3 tools/check_all_inputs.py target/debug/tenet
+
   scalar-targets:
     name: Verify unified scalar targets and reject swapped outputs
     runs-on: ubuntu-24.04
