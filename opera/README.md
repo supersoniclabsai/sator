@@ -13,6 +13,7 @@ uses a different representation.
 cargo build --locked --bins
 target/debug/sator build examples/adder/ripple.sator --entry ripple --target wasm --verified --contract examples/adder/spec.sator -o ripple.wasm
 python3 tools/check_wasm_bootstrap.py target/debug/tenet
+python3 tools/check_compiler_wasm.py target/debug/tenet
 ```
 
 The [host](../src/cli/opera/bootstrap.rs) validates operand types and
@@ -56,6 +57,16 @@ bridge and the compilation of the writer itself. The equality check protects
 each published translation against a faulty writer. The parser, linker,
 optimizer infrastructure and bootstrap host still need Rust. OPERA cannot
 yet rebuild itself from SATOR alone.
+
+## Compiling part of the compiler
+
+[check_compiler_wasm.py](../tools/check_compiler_wasm.py) builds both
+comparison functions below using the SATOR writer. It supplies the
+published modules, original sources, contracts and exact Rust host module
+to the independent bootstrap reviewer. Only after the review succeeds
+does it run both Wasm exports in Node and both Rust functions from the
+checked-in module. It compares the decisions with each other and with
+an independent calculation on 10,000 synthetic tuples of boundary words.
 
 ## Comparison rules
 
