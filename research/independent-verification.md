@@ -495,7 +495,7 @@ Both launchers use a single read of each input and one compiler identity.
   arguments and result to the same decoded Wasm, ELF, PTX schedule and
   circuit ROM. Every F64 contract holds **at this invocation**. The
   independent reader rejects unsupported methods. The separate
-  `--all-inputs` mode below covers arithmetic chains and direct min/max.
+  `--all-inputs` mode below covers chains, direct min/max and trees with a reference.
 
 With `--from-source`, [rebuildFiles](../proof/OperaSourceBuild.lean)
 translates the reviewed SATOR compiler once in Lean, runs its `compile`
@@ -656,10 +656,55 @@ zero. Two NaNs yield a canonical NaN on return. The
 synthetic module, runs it to observe the changed sign and requires
 the independent verifier to reject it.
 
-This mode rejects contracts, result observations and
-unsupported shapes including `y - x`, `x + (y * x)`, calls to other
-methods, nested min/max, local bindings, branches and recursion. Use the invocation checker below for those source forms
-within its accepted subset.
+Universal mode excludes contracts, result observations, calls to other
+methods, nested min/max, local bindings, branches and recursion. Without a
+reference it also rejects reversed inputs and computed right operands.
+The invocation checker below supports more source forms for one call.
+
+### Checking against an independent F64 kernel
+
+For a joint review, give TENET a second file containing exactly one
+two-argument F64 kernel with the same entry name. The reference is
+reviewer input. OPERA only receives the application source.
+
+```sh
+export SATOR_LEAN="$(elan which lean)"
+src=examples/formula64/main.sator
+ref=examples/formula64/reference.sator
+python3 tools/compile_sator.py "$src" --binary64 --all-inputs --reference "$ref" \
+  --from-source --all-targets -o formula
+target/debug/tenet verify "$src" --binary64 --all-inputs --reference "$ref" \
+  --unified-wasm formula/portable.wasm --wasm formula/app.wasm \
+  --all-targets formula/app.elf formula/app.ptx formula/app.v
+```
+
+The [application](../examples/formula64/main.sator) computes
+`(x + y) * (x - y)`. The [reference](../examples/formula64/reference.sator)
+uses `a` and `b`. Parameters are compared by position and literals by their
+parsed binary64 bits. Both operands of `+`, `-`, `*` and `/` may be
+expressions. Either parameter or a literal can occur anywhere. Negation,
+`abs` and `sqrt` can wrap a subtree. The 120-operation limit applies to
+the whole tree, with at most 241 node visits and the same parser bounds
+as above. The two direct min/max forms remain available. An algebraic
+identity with a different evaluation order fails this structural check.
+
+[reference_results](../proof/OperaReference.lean) proves that for every
+pair of F64 bit patterns the observed reference result equals the results
+of the decoded Wasm, x86 groups, PTX register program and circuit ROM.
+[reviewReference_sound](../proof/OperaReference.lean) also supplies the
+source correspondence, compiler replay and batch lane guarantees.
+The [source proof](../proof/FloatFormula.lean) counts each subtree.
+[Wasm](../proof/FloatFormulaWasm.lean) preserves the incoming stack and
+[PTX](../proof/FloatFormulaPtx.lean) preserves lower registers. The
+[x86 and ROM proof](../proof/FloatFormulaStack.lean) accounts for the
+1024-word stack and applies separately checked instruction rules.
+
+The reviewer must select and protect the reference. Reusing the source
+as its own reference only checks translation. A matching pair of faulty
+specifications can pass. The same trusted reader, Soft64 and device-model
+limits apply. The [reference tests](../tools/check_reference64.py)
+substitute a complete valid compilation, change the specification alone,
+swap individual files and reject an unsupported call.
 
 ## Binary64 kernels
 

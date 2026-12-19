@@ -5,7 +5,9 @@ open Sator.OperaPipeline
 
 open Lean in
 run_cmd do
-  for decl in [`Sator.OperaPipeline.Portable.review_sound,
+  for decl in [`Sator.OperaPipeline.Portable.reference_results,
+               `Sator.OperaPipeline.Portable.reviewReference_sound,
+               `Sator.OperaPipeline.Portable.review_sound,
                `Sator.OperaPipeline.Portable.reviewCall_sound] do
     unless (← getEnv).contains decl do throwError "missing portable review theorem"
     for ax in ← Lean.collectAxioms decl do
@@ -26,8 +28,14 @@ def main (args : List String) : IO Unit := do
   let cpu ← readSeed elf
   let gpu ← readSeed ptx
   let rtl ← readSeed verilog
+  if let ["reference",path] := rest then
+    let ref ← readSource path
+    unless Portable.reviewReference trusted seed src entry ref web cpu gpu rtl lib do
+      throw (IO.userError "unsupported or mismatched F64 reference, source, portable compiler or artifact")
+    return ← IO.println "TENET_ACCEPT portable-binary64-reference 0"
   if rest.isEmpty then
-    unless Portable.review trusted seed src entry web cpu gpu rtl lib do
+    unless Sator.FloatSource.Machine.Primitive.chainEntry [src] entry &&
+        Portable.review trusted seed src entry web cpu gpu rtl lib do
       throw (IO.userError "unsupported F64 entry or mismatched portable compiler, trace or artifact")
     return ← IO.println "TENET_ACCEPT portable-binary64-all-inputs 0"
   let (specs,obs) := rest.span (· != "observe")

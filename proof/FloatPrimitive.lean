@@ -1,5 +1,4 @@
-import FloatChainEval
-import FloatChainWasm
+import FloatFormulaWasm
 
 /-! Universal agreement for a binary64 arithmetic entry.
     Match both the independently read expression and the actual decoded
@@ -11,6 +10,7 @@ open Binary64
 inductive Op where
   | add | sub | mul | div | minimum | maximum
   | chain (path : Chain.Path)
+  | formula (p : Formula.Plan)
   deriving DecidableEq
 
 def symbol : Op → String
@@ -20,7 +20,7 @@ def symbol : Op → String
   | .div => "/"
   | .minimum => "min"
   | .maximum => "max"
-  | .chain _ => ""
+  | .chain _ | .formula _ => ""
 
 def eval : Op → Bits → Bits → Bits
   | .add => Soft64.add
@@ -29,6 +29,7 @@ def eval : Op → Bits → Bits → Bits
   | .div => Soft64.div
   | .minimum => Soft64.minimum
   | .maximum => Soft64.maximum
+  | .formula p => fun x y => Formula.value x y p.tree
   | .chain p => fun x y => Chain.result x y p.steps
 
 def selector : Op → Bool
@@ -37,6 +38,7 @@ def selector : Op → Bool
 
 def expression (op : Op) (a b : String) : Term :=
   match op with
+  | .formula p => Formula.term a b p.tree
   | .chain p => Chain.expr a b p.steps
   | _ => if selector op then .apply 64 (symbol op) [.var 64 a,.var 64 b]
     else .binary 64 (symbol op) (.var 64 a) (.var 64 b)
@@ -63,6 +65,11 @@ theorem source_run (fs : List Function) (f : Function) (op : Op) (a b : String)
     (params : f.decl.args = [(a,64),(b,64)]) (body : f.body = .ret (expression op a b))
     (distinct : a ≠ b) (x y : Bits) :
     applyMethod fs f [x.toNat,y.toNat] = .ok (eval op x y).toNat := by
+  have tree (p : Formula.Plan) (eq : op = .formula p) :
+      applyMethod fs f [x.toNat,y.toNat] = .ok (eval op (bits x.toNat) (bits y.toNat)).toNat := by
+    subst op
+    simp only [bits,BitVec.ofNat_toNat]
+    exact Formula.source_run fs f p a b params body distinct x y
   have nested (p : Chain.Path) (eq : op = .chain p) :
       applyMethod fs f [x.toNat,y.toNat] = .ok (eval op (bits x.toNat) (bits y.toNat)).toNat := by
     subst op
@@ -77,6 +84,10 @@ theorem source_run (fs : List Function) (f : Function) (op : Op) (a b : String)
   refine Eq.trans (b := Except.ok (eval op (bits x.toNat) (bits y.toNat)).toNat) ?_ ?_
   · cases op <;> simp only [List.map_cons,List.map_nil,List.zip_cons_cons,List.zip_nil_left,
       FloatSource.execute,expression,selector,symbol,Bool.false_eq_true,ite_true,ite_false]
+    case formula p =>
+      have h := tree p rfl
+      simpa only [applyMethod,params,body,expression,List.map_cons,List.map_nil,List.zip_cons_cons,
+        List.zip_nil_left,FloatSource.execute] using h
     case chain p =>
       have h := nested p rfl
       simpa only [applyMethod,params,body,expression,List.map_cons,List.map_nil,List.zip_cons_cons,
@@ -110,6 +121,7 @@ def code : Op → List Ins
   | .div => arithmetic 0xa3
   | .minimum => Extrema.selectCode true ++ Extrema.publish
   | .maximum => Extrema.selectCode false ++ Extrema.publish
+  | .formula p => Formula.code p
   | .chain p => Chain.code p
 
 def slots : List Value := Extrema.slots
@@ -121,6 +133,7 @@ theorem machine_run (fs : Array Func) (op : Op) (x y : Bits) :
   cases op
   case minimum => exact Extrema.run fs true x y
   case maximum => exact Extrema.run fs false x y
+  case formula p => exact Formula.code_ok fs x y p
   case chain p => exact Chain.code_ok fs x y p
   all_goals rw [← finish_ok]; rfl
 
@@ -182,11 +195,39 @@ theorem reconstructed {a b : String} {t : Term} {op : Op}
     contradiction
   · exact parsed_chain h
 
+def arithmeticCandidates (a b : String) (t : Term) : List Op :=
+  match candidates a b t with
+  | [] => ((Formula.recognize a b t).map Op.formula).toList
+  | xs => xs
+
+theorem arithmetic_sound {a b : String} {t : Term} {op : Op}
+    (h : op ∈ arithmeticCandidates a b t) : t = expression op a b := by
+  unfold arithmeticCandidates at h
+  split at h
+  · cases parsed : Formula.recognize a b t with
+    | none => simp [parsed] at h
+    | some p =>
+      simp [parsed] at h
+      subst op
+      exact Formula.recognize_sound parsed
+  · exact reconstructed h
+
 def operations (f : Function) : List Op :=
   match f.decl.args,f.body with
   | [(a,64),(b,64)],.ret t =>
-    if a != b && f.decl.ret == 64 then candidates a b t else []
+    if a != b && f.decl.ret == 64 then arithmeticCandidates a b t else []
   | _,_ => []
+
+/-- Without a caller-supplied reference, retain the chain profile. -/
+def chainEntry (sources : List String) (name : String) : Bool :=
+  match read sources [] with
+  | .error _ => false
+  | .ok p =>
+    match p.defs.find? (·.decl.name == name) with
+    | none => false
+    | some f => (operations f).any fun op => match op with
+      | .formula _ => false
+      | _ => true
 
 def sourceGate (op : Op) (f : Function) : Bool := decide (op ∈ operations f)
 
@@ -200,7 +241,7 @@ theorem source_sound {op : Op} {f : Function} (h : sourceGate op f) :
     split at ok
     · rename_i valid
       simp only [Bool.and_eq_true,bne_iff_ne,beq_iff_eq] at valid
-      exact ⟨valid.2,a,b,args,valid.1,body.trans (congrArg Tree.ret (reconstructed ok))⟩
+      exact ⟨valid.2,a,b,args,valid.1,body.trans (congrArg Tree.ret (arithmetic_sound ok))⟩
     contradiction
   contradiction
 
@@ -239,7 +280,7 @@ theorem machine_sound {op : Op} {f : Func} (h : machineGate op f) : f = method o
   rfl
 
 /-- No contract or observation can stand in for the all-input translation.
-    The selected entry has two F64 parameters and starts at the first one. -/
+    The selected entry has two F64 parameters and a closed arithmetic body. -/
 def checkWith (accept : Op → Bool) (sources : List String) (name : String) (file : WasmBytes.Data) : Bool :=
   match read sources [] with
   | .error _ => false

@@ -1,3 +1,4 @@
+import FloatFormulaPtx
 import FloatPrimitive
 import FloatPtxBatch
 
@@ -49,6 +50,7 @@ def method (op : Op) : Method :=
     | .div => alu .fdiv
     | .minimum => extrema true
     | .maximum => extrema false
+    | .formula plan => Formula.emitAt 0 plan.tree ++ publish
     | .chain path => chainCode path⟩
 
 def choose (a b : Bool) (x y : Bits) : Bits :=
@@ -202,11 +204,30 @@ theorem chain_code (p : Program) (x y : Bits) (t : List Bits) (path : Machine.Ch
   rw [chainCode,start,← Machine.Chain.run_reverse,← finish_eq]
   exact chain_run p x y x 0 t _ _ (by rw [List.length_reverse]; omega)
 
+theorem formula_code (p : Program) (x y : Bits) (plan : Machine.Formula.Plan) :
+    (execute p 512 2000000 (Formula.state x y (Array.replicate 256 0))
+      (Formula.emitAt 0 plan.tree ++ publish)).bind (fun r => r.2.regs[0]?) =
+    some (observe (Machine.Formula.value x y plan.tree)) := by
+  have size := plan.size
+  obtain ⟨n,h⟩ : ∃ n, 2000000 = n+7+Machine.Formula.cost plan.tree :=
+    ⟨1999993-Machine.Formula.cost plan.tree,by omega⟩
+  obtain ⟨⟨regs⟩,sz,keep,out,ran⟩ := Formula.registers p x y plan.tree 0 (Array.replicate 256 0)
+    (by rw [Array.size_replicate]; omega) publish (n+7)
+  rw [h,ran,← finish_eq]
+  rw [Array.size_replicate] at sz
+  change regs.length = 256 at sz
+  rcases regs with _|⟨a,_|⟨b,_|⟨c,_|⟨d,_|⟨e,regs⟩⟩⟩⟩⟩ <;> simp only [List.length_cons,List.length_nil] at sz
+  all_goals try omega
+  change some a = _ at out
+  rw [← Option.some.inj out]
+  exact publish_ok p n x y 0 0 a b c d e regs
+
 theorem registers (p : Program) (op : Op) (x y : Bits) :
     (execute p 512 2000000 (frame (method op) [x,y]) (method op).code).bind (fun r => r.2.regs[0]?) =
     some (observe (eval op x y)) := by
   rw [initial]
   cases op
+  case formula plan => exact formula_code p x y plan
   case chain path => exact chain_code p x y _ path
   case minimum =>
     refine (select_ok p x y _ true).trans ?_

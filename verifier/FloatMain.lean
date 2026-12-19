@@ -70,24 +70,25 @@ def main (args : List String) : IO Unit := do
     let sources ← paths.mapM source
     let bytes ← readBytes path 1048576
     let raw := bytes.data.toList.map UInt8.toNat
+    let supported := Machine.Primitive.chainEntry sources name
     if let some target := elf then
       let image ← readBytes target 1048576
-      unless X64.Primitive.check sources name raw (image.data.toList.map UInt8.toNat) do
+      unless supported && X64.Primitive.check sources name raw (image.data.toList.map UInt8.toNat) do
         throw (IO.userError "unsupported binary64 primitive or mismatched Wasm or ELF artifact")
       return ← IO.println "TENET_ACCEPT binary64-all-inputs-elf 0"
     if let some target := rtl then
       let image ← readBytes target 1048576
       let lib ← readBytes "hardware.v" 131072
-      unless Circuit.Primitive.check (lib.data.toList.map UInt8.toNat) sources name raw
+      unless supported && Circuit.Primitive.check (lib.data.toList.map UInt8.toNat) sources name raw
           (image.data.toList.map UInt8.toNat) do
         throw (IO.userError "unsupported binary64 primitive or mismatched Wasm or Verilog artifact")
       return ← IO.println "TENET_ACCEPT binary64-all-inputs-verilog 0"
     if let some target := ptx then
       let image ← readBytes target 1048576
-      unless Gpu.Primitive.check sources name raw (image.data.toList.map UInt8.toNat) do
+      unless supported && Gpu.Primitive.check sources name raw (image.data.toList.map UInt8.toNat) do
         throw (IO.userError "unsupported binary64 primitive or mismatched Wasm or PTX artifact")
       return ← IO.println "TENET_ACCEPT binary64-all-inputs-ptx 0"
-    unless Machine.Primitive.check sources name raw do
+    unless supported && Machine.Primitive.check sources name raw do
       throw (IO.userError "expected a matching F64 Wasm entry with two parameters and a supported arithmetic chain or direct min/max")
     return ← IO.println "TENET_ACCEPT binary64-all-inputs 0"
   let (answer,inputs) ← match rest with

@@ -71,7 +71,11 @@ fn unified(o: &Options, compiler: &str, wasm: &str, files: &[String]) -> Result<
         args.extend(["review", &files[0], &o.entry, &seed, &module]);
         args.extend(targets.iter().map(String::as_str));
         args.extend(files[1..].iter().map(String::as_str));
-        let kind = if let Some(out) = &o.observed {
+        let reference = o.reference.as_deref().map(absolute).transpose()?;
+        let kind = if let Some(file) = reference.as_deref() {
+            args.extend(["reference", file]);
+            "binary64-reference"
+        } else if let Some(out) = &o.observed {
             args.extend(["observe", out]);
             args.extend(o.args.iter().map(String::as_str));
             "binary64"
@@ -174,6 +178,9 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
         return Err(
             "expected tenet verify file.sator [--contract spec.sator] --evidence DIR".into(),
         );
+    }
+    if o.reference.is_some() && (!o.all_inputs || o.all_targets.is_none()) {
+        return Err("--reference requires --all-inputs and --all-targets".into());
     }
     if o.all_targets.is_some()
         && (o.unified_wasm.is_none()
@@ -310,7 +317,12 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
     }
     if o.all_targets.is_some() {
         let scope = "portable OPERA, Wasm, modeled ELF, PTX lanes and Verilog ROM";
-        return Ok(if o.all_inputs {
+        return Ok(if o.reference.is_some() {
+            format!(
+                "verified binary64 {} against the reference for all pairs of F64 input bits ({scope})",
+                o.entry
+            )
+        } else if o.all_inputs {
             format!(
                 "verified binary64 {} for all pairs of F64 input bits ({scope})",
                 o.entry

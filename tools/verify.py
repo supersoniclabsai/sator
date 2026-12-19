@@ -15,8 +15,10 @@ def require_scalar_wasm(result):
         raise SystemExit(result.stdout or "missing scalar Wasm verdict")
 
 
-def require_portable(result, binary64, all_inputs, contracts):
+def require_portable(result, binary64, all_inputs, contracts, reference=None):
     kind = "binary64-all-inputs" if all_inputs else "binary64" if binary64 else "scalar"
+    if reference is not None:
+        kind = "binary64-reference"
     count = "0" if all_inputs else "[1-9][0-9]*" if contracts else "(?:0|[1-9][0-9]*)"
     if result.returncode or not re.fullmatch(rf"TENET_ACCEPT portable-{kind} {count}\n", result.stdout):
         raise SystemExit(result.stdout or "missing joint portable verdict")
@@ -83,7 +85,7 @@ def verifier(
             driver = ROOT / "verifier/PortableScalarMain.lean"
         elif portable:
             visit("OperaFiles")
-            visit("OperaReview")
+            visit("OperaReference")
             visit("OperaCallReview")
             driver = ROOT / "verifier/PortableMain.lean"
         elif pipeline:
@@ -260,19 +262,24 @@ def verifier(
                 raise SystemExit("unexpected compiler response")
             return data
 
-        def review_portable(source, entry, compiler, wasm, elf, ptx, verilog, *, contracts=(), observation=None):
+        def review_portable(source, entry, compiler, wasm, elf, ptx, verilog, *, contracts=(), observation=None,
+                            reference=None):
             if len(contracts) >= 64 or (portable_scalar and observation is not None):
                 raise ValueError("invalid portable contract or observation request")
             if portable and observation is None and contracts:
                 raise ValueError("binary64 contracts require a concrete invocation")
             files = [str(Path(p).absolute()) for p in (compiler, wasm, elf, ptx, verilog, *contracts)]
+            if reference is not None:
+                if not portable or observation is not None or contracts:
+                    raise ValueError("reference requires universal binary64 review")
+                files.extend(["reference", str(Path(reference).absolute())])
             if observation is not None:
                 result, inputs = observation
                 files.extend(["observe", str(result), *map(str, inputs)])
             relay = [lean] if portable_scalar else []
             return run(*flags, "--run", driver, *relay, ROOT / "opera", str(Path(source).absolute()), entry, *files)
 
-        def build_portable(source, entry, compiler, contracts, observation):
+        def build_portable(source, entry, compiler, contracts, observation, reference=None):
             mode = "scalar" if portable_scalar else "binary64"
             files = [Path(tmp, name) for name in ("app.wasm", "app.elf", "app.ptx", "app.v")]
             if any(f.exists() for f in files):
@@ -283,8 +290,9 @@ def verifier(
                     Path(source).absolute(), entry, "--from-source" if generated else image, mode)
             if p.returncode or p.stdout != f"OPERA_CANDIDATES {mode} {5 if generated else 4}\n":
                 raise SystemExit(p.stdout or "portable compilation failed")
-            result = review_portable(source, entry, image, *files, contracts=contracts, observation=observation)
-            require_portable(result, portable, portable and observation is None, contracts)
+            result = review_portable(source, entry, image, *files, contracts=contracts,
+                                     observation=observation, reference=reference)
+            require_portable(result, portable, portable and observation is None, contracts, reference)
             if generated:
                 files.append(image)
             return result.stdout, {f.name: f.read_bytes() for f in files}
@@ -308,6 +316,7 @@ def main():
     parser.add_argument("--contract", action="append", default=[])
     parser.add_argument("--evidence")
     parser.add_argument("--binary64", action="store_true")
+    parser.add_argument("--reference", type=Path, help="match an independent two-argument F64 kernel for all inputs")
     parser.add_argument("--all-inputs", action="store_true", help="verify a direct F64 arithmetic entry for all input pairs")
     parser.add_argument("--kernel", action="store_true")
     parser.add_argument("--unified-wasm", help="check the unified compiler and internal transfers")
@@ -326,6 +335,8 @@ def main():
     parser.add_argument("--result")
     parser.add_argument("--arg", action="append", default=[])
     args = parser.parse_args()
+    if args.reference is not None and not (args.all_inputs and args.all_targets):
+        parser.error("--reference requires --all-inputs and --all-targets")
     if args.entry is None:
         args.entry = "compile" if args.self_host else "main"
     target = next((k for k in ("elf", "ptx", "verilog") if getattr(args, k) is not None), None)
@@ -371,8 +382,8 @@ def main():
             parser.error("--all-targets requires a portable scalar or binary64 --unified-wasm request")
         with verifier(portable=args.binary64, portable_scalar=not args.binary64) as review:
             result = review(args.sources[0], args.entry, args.unified_wasm, args.wasm, *args.all_targets,
-                            contracts=args.contract, observation=obs)
-        require_portable(result, args.binary64, args.all_inputs, args.contract)
+                            contracts=args.contract, observation=obs, reference=args.reference)
+        require_portable(result, args.binary64, args.all_inputs, args.contract, args.reference)
         print(result.stdout, end="")
         return
     kind = "scalar" if obs is None else "observation"

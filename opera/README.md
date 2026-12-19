@@ -184,6 +184,9 @@ python3 tools/verify.py examples/checked64/tree.sator --binary64 --contract exam
 
 For [universal F64 arithmetic](../research/independent-verification.md#universal-binary64-arithmetic-translations)
 use `--binary64 --all-inputs` without contracts, observations or arguments.
+For expressions such as `(x + y) * (x - y)`, pass
+[`--reference reference.sator`](../research/independent-verification.md#checking-against-an-independent-f64-kernel)
+with `--all-targets`. TENET compares both ordered trees and checks all four outputs.
 See the [joint guarantee and trust boundary](../research/independent-verification.md#joint-portable-review).
 
 ## One compiler module for three Wasm targets
