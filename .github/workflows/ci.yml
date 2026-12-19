@@ -94,6 +94,16 @@ jobs:
       - name: Compare every target with Node and reject a defective compiler
         run: python3 tools/check_rebuild.py target/debug/opera ${{ matrix.family }}
 
+  unified:
+    name: Single-module SATOR compiler
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - *review-checkout
+      - *review-tools
+      - name: Bootstrap with Lean and compare three checked compilations with isolated Node
+        run: python3 tools/check_unified.py
+
   portable:
     name: Portable OPERA / ${{ matrix.family }}
     runs-on: ubuntu-24.04
