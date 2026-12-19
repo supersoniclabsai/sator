@@ -88,6 +88,7 @@ pub(in crate::cli) fn seed(o: &Options) -> Result<String> {
             command: "verify".into(),
             inputs: o.inputs.clone(),
             kernel_wasm: true,
+            self_host: true,
             entry: "compile".into(),
             wasm_file: Some(image.to_str().ok_or("invalid staging path")?.into()),
             ..Options::default()

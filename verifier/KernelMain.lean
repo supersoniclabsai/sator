@@ -6,7 +6,8 @@ open Sator.KernelSource.Web
 open Lean in
 run_cmd do
   for decl in [`Sator.KernelSource.Web.check_sound, `Sator.KernelSource.Web.allocation_fits,
-               `Sator.KernelSource.Web.access_fits] do
+               `Sator.KernelSource.Web.access_fits, `Sator.KernelSource.Web.Machine.code_inverse,
+               `Sator.KernelSource.Web.Machine.replay_sound] do
     unless (← getEnv).contains decl do throwError "missing kernel theorem"
     for ax in ← Lean.collectAxioms decl do
       unless [`propext, `Classical.choice, `Quot.sound].contains ax do
@@ -23,6 +24,10 @@ def readBounded (path : System.FilePath) (limit : Nat) : IO ByteArray := do
 def main (args : List String) : IO Unit := do
   let _ :: "--direct-wasm" :: name :: count :: "wasm" :: path :: sources := args
     | throw (IO.userError "expected kernel source and Wasm")
+  let (replay,sources) := match sources with
+    | [src,"self-host"] => (true,[src])
+    | _ => (false,sources)
+  if replay && name != "compile" then throw (IO.userError "expected compile entry")
   unless count.toNat? == some sources.length && !sources.isEmpty && sources.length ≤ 64 do
     throw (IO.userError "invalid kernel file count")
   let mut parts := #[]
@@ -35,6 +40,10 @@ def main (args : List String) : IO Unit := do
     let some text := String.fromUTF8? data | throw (IO.userError "invalid UTF-8")
     parts := parts.push text
   let data ← readBounded path 1048576
-  match check (String.intercalate "\n" parts.toList) name (data.data.toList.map UInt8.toNat) with
+  let src := String.intercalate "\n" parts.toList
+  let file := data.data.toList.map UInt8.toNat
+  let verdict := if replay then Machine.replay src file else check src name file
+  let kind := if replay then "self-host" else "kernel-wasm"
+  match verdict with
   | .error e => throw (IO.userError ("kernel verification rejected: " ++ e))
-  | .ok n => IO.println s!"TENET_ACCEPT kernel-wasm {n}"
+  | .ok n => IO.println s!"TENET_ACCEPT {kind} {n}"

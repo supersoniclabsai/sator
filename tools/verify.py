@@ -43,7 +43,7 @@ def verifier(*, bootstrap=False, binary64=False, kernel=False):
             modules.append(re.sub(r"^(import |#print ).*$", "", source, flags=re.M))
 
         if kernel:
-            visit("KernelWasm")
+            visit("KernelReplay")
             driver = ROOT / "verifier/KernelMain.lean"
         elif binary64:
             visit("FloatMachine")
@@ -60,10 +60,14 @@ def verifier(*, bootstrap=False, binary64=False, kernel=False):
         if build.returncode or build.stdout:
             raise SystemExit(build.stdout or "verifier build failed")
 
-        def verify(bundle, entry, sources, contracts, observation=None, *, wasm=None):
+        def verify(bundle, entry, sources, contracts, observation=None, *, wasm=None, self_host=False):
+            if self_host and (not kernel or len(sources) != 1 or entry != "compile"):
+                raise ValueError("self-host review requires one compiler source and the compile entry")
             if kernel and (binary64 or contracts or bundle is not None or observation is not None or wasm is None):
                 raise ValueError("kernel review requires only sources, entry and Wasm")
             paths = [str(Path(p).absolute()) for p in [*sources, *contracts]]
+            if self_host:
+                paths.append("self-host")
             if wasm is not None:
                 if binary64 and observation is None:
                     raise ValueError("Wasm requires a binary64 observation")
@@ -93,15 +97,22 @@ def verifier(*, bootstrap=False, binary64=False, kernel=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sources", nargs="+")
-    parser.add_argument("--entry", default="main")
+    parser.add_argument("--entry")
     parser.add_argument("--contract", action="append", default=[])
     parser.add_argument("--evidence")
     parser.add_argument("--binary64", action="store_true")
     parser.add_argument("--kernel", action="store_true")
+    parser.add_argument("--self-host", action="store_true")
     parser.add_argument("--wasm")
     parser.add_argument("--result")
     parser.add_argument("--arg", action="append", default=[])
     args = parser.parse_args()
+    if args.entry is None:
+        args.entry = "compile" if args.self_host else "main"
+    if args.self_host:
+        args.kernel = True
+        if len(args.sources) != 1 or args.entry != "compile":
+            parser.error("--self-host requires one compiler source and the compile entry")
     if args.kernel and (args.binary64 or args.contract or args.evidence is not None or
                         args.result is not None or args.arg or args.wasm is None):
         parser.error("--kernel requires only sources, entry and --wasm")
@@ -114,7 +125,7 @@ def main():
     obs = None if args.result is None else (args.result, args.arg)
     kind = "scalar" if obs is None else "observation"
     if args.kernel:
-        kind = "kernel-wasm"
+        kind = "self-host" if args.self_host else "kernel-wasm"
     elif args.binary64:
         kind = "binary64-wasm" if args.wasm is not None else "binary64"
         if args.evidence is None:
@@ -124,7 +135,8 @@ def main():
     elif args.wasm is not None:
         kind += "-wasm"
     with verifier(binary64=args.binary64, kernel=args.kernel) as verify:
-        result = verify(args.evidence, args.entry, args.sources, args.contract, obs, wasm=args.wasm)
+        result = verify(args.evidence, args.entry, args.sources, args.contract, obs,
+                        wasm=args.wasm, self_host=args.self_host)
     if result.returncode or not re.fullmatch(rf"TENET_ACCEPT {kind} [0-9]+\n", result.stdout):
         raise SystemExit(result.stdout or "missing verdict")
     print(result.stdout, end="")

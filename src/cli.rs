@@ -76,6 +76,7 @@ struct Options {
     observed: Option<String>,
     binary64: bool,
     kernel_wasm: bool,
+    self_host: bool,
     wasm_file: Option<String>,
     target: Option<String>,
     gpu: Option<u8>,
@@ -113,6 +114,10 @@ impl Options {
                     .push(it.next().ok_or("missing contract file")?),
                 "--binary64" if matches!(options.command.as_str(), "evidence" | "verify") => {
                     options.binary64 = true
+                }
+                "--self-host" if options.command == "verify" => {
+                    options.self_host = true;
+                    options.kernel_wasm = true;
                 }
                 "--kernel" if options.command == "verify" => options.kernel_wasm = true,
                 "--wasm" if options.command == "verify" && options.wasm_file.is_none() => {
@@ -167,6 +172,9 @@ impl Options {
                 flag if flag.starts_with('-') => return Err(format!("unknown option {flag}")),
                 _ => options.inputs.push(arg),
             }
+        }
+        if options.self_host && !options.explicit_entry {
+            options.entry = "compile".into();
         }
         if options.entry.starts_with('$') {
             return Err("a private symbol cannot be the entry point".into());
@@ -619,7 +627,7 @@ impl Tool {
         match self {
             Self::Sator=>HELP,
             Self::Opera=>"OPERA · SATOR compiler\n  opera build [file.sator | directory]\n  opera check [file.sator]\n  opera bootstrap [--verified opera/compiler.sator] -o compiler.wasm\n  opera help tools",
-            Self::Tenet=>"TENET · SATOR proof checker\n  tenet verify file.sator ... --kernel --wasm FILE [--entry name]\n  tenet verify file.sator --wasm FILE [--entry name] [--contract spec.sator] [--binary64 --result N -- values...]\n  tenet verify file.sator ... [--binary64] [--wasm FILE] [--contract spec.sator] [--entry name] --evidence DIR [--result N -- values...]\n  tenet evidence file.sator ... [--binary64] [--contract spec.sator] [--entry name] [--no-opt] -o DIR\n  tenet prove [file.sator | directory] [--contract spec.sator]\n  tenet antt file.sator [--contract spec.sator] [-o checked.antt]\n  tenet equiv [file.sator] [--entry name]\n  tenet fpga [file.sator] [--entry name] [-o ice40.v]\n  tenet certificate file.sator [-o proof.lean]",
+            Self::Tenet=>"TENET · SATOR proof checker\n  tenet verify compiler.sator --self-host --wasm FILE\n  tenet verify file.sator ... --kernel --wasm FILE [--entry name]\n  tenet verify file.sator --wasm FILE [--entry name] [--contract spec.sator] [--binary64 --result N -- values...]\n  tenet verify file.sator ... [--binary64] [--wasm FILE] [--contract spec.sator] [--entry name] --evidence DIR [--result N -- values...]\n  tenet evidence file.sator ... [--binary64] [--contract spec.sator] [--entry name] [--no-opt] -o DIR\n  tenet prove [file.sator | directory] [--contract spec.sator]\n  tenet antt file.sator [--contract spec.sator] [-o checked.antt]\n  tenet equiv [file.sator] [--entry name]\n  tenet fpga [file.sator] [--entry name] [-o ice40.v]\n  tenet certificate file.sator [-o proof.lean]",
             Self::Arepo=>"AREPO · SATOR local package manager\n  arepo new NAME\n  arepo list [directory]\n  arepo check [directory]\n  arepo build [directory]"
         }
     }

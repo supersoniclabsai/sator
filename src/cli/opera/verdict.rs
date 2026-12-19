@@ -22,6 +22,9 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
             "expected tenet verify file.sator [--contract spec.sator] --evidence DIR".into(),
         );
     }
+    if o.self_host && (o.entry != "compile" || o.inputs.len() != 1) {
+        return Err("--self-host requires one compiler source and the compile entry".into());
+    }
     if o.kernel_wasm
         && (o.wasm_file.is_none()
             || o.evidence.is_some()
@@ -30,6 +33,9 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
             || o.observed.is_some()
             || !o.args.is_empty())
     {
+        if o.self_host {
+            return Err("--self-host requires only the compiler source and --wasm".into());
+        }
         return Err("--kernel requires only sources, entry and --wasm".into());
     }
     if o.binary64 && o.observed.is_none() {
@@ -52,8 +58,13 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
         .collect::<Result<Vec<_>>>()?;
     let n = Reviewer::new(o.binary64, o.kernel_wasm)?.verify(&dir, o, o.inputs.len(), &files)?;
     if o.kernel_wasm {
+        let replay = if o.self_host {
+            "\nLean replay reproduced the compiler Wasm"
+        } else {
+            ""
+        };
         return Ok(format!(
-            "checked kernel {} ({n} functions, exact Wasm translation)",
+            "checked kernel {} ({n} functions, exact Wasm translation){replay}",
             o.entry
         ));
     }
@@ -276,7 +287,10 @@ impl Reviewer {
             args.extend(["wasm", wasm.as_str()]);
         }
         args.extend(files.iter().map(String::as_str));
-        let kind = if o.kernel_wasm {
+        let kind = if o.self_host {
+            args.push("self-host");
+            "self-host"
+        } else if o.kernel_wasm {
             "kernel-wasm"
         } else if let Some(answer) = &o.observed {
             args.extend(["observe", answer.as_str()]);
