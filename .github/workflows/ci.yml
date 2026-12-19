@@ -80,6 +80,8 @@ jobs:
         run: python3 tools/check_compiler_wasm.py target/debug/tenet
       - name: Require original compiler source before verified seed publication
         run: python3 tools/check_seed.py target/debug/opera
+      - name: Replay the standalone compiler in Lean and reject incorrect compiler behavior
+        run: python3 tools/check_replay.py target/debug/tenet
       - name: Verify the exact compiler, reader and writer Wasm images from SATOR sources
         run: python3 tools/check_kernel_host.py target/debug/tenet
       - name: Rebuild the SATOR compiler twice in Wasm and review the resulting adder
