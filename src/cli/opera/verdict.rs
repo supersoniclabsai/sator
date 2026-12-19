@@ -132,7 +132,13 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
     if o.all_inputs
         && (!o.binary64
             || o.wasm_file.is_none()
-            || o.standalone.is_some()
+            || matches!(
+                o.standalone,
+                Some((
+                    crate::cli::Standalone::Elf | crate::cli::Standalone::Verilog,
+                    _
+                ))
+            )
             || o.evidence.is_some()
             || !o.contracts.is_empty()
             || o.observed.is_some()
@@ -141,7 +147,7 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
             || o.tensor_wasm)
     {
         return Err(
-            "--all-inputs requires --binary64 and direct Wasm without contracts or observations"
+            "--all-inputs requires --binary64 and direct Wasm with optional PTX, without contracts or observations"
                 .into(),
         );
     }
@@ -164,7 +170,7 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
         return Err("--replay INPUT OUTPUT requires --kernel and excludes --self-host".into());
     }
     if let Some((target, _)) = &o.standalone {
-        if o.binary64 && o.observed.is_some() {
+        if o.binary64 && (o.observed.is_some() || o.all_inputs) {
             if o.kernel_wasm || o.tensor_wasm || o.evidence.is_some() {
                 return Err(
                     "binary64 device review expects only sources, contracts, observation and optional Wasm"
@@ -255,6 +261,17 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
             o.entry
         ));
     }
+    if o.all_inputs {
+        let scope = if o.standalone.is_some() {
+            "direct Wasm and modeled PTX batch lanes"
+        } else {
+            "direct Wasm"
+        };
+        return Ok(format!(
+            "verified binary64 {} for all pairs of F64 input bits ({scope}){traced}",
+            o.entry
+        ));
+    }
     if let Some((target, _)) = &o.standalone {
         if o.binary64 {
             return Ok(format!(
@@ -278,12 +295,6 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
             o.entry,
             if n == 1 { "law" } else { "laws" },
             target.description()
-        ));
-    }
-    if o.all_inputs {
-        return Ok(format!(
-            "verified binary64 {} for all pairs of F64 input bits (direct Wasm){traced}",
-            o.entry
         ));
     }
     if o.evidence.is_none() && o.binary64 {
@@ -593,7 +604,11 @@ impl Reviewer {
         args.extend(files.iter().map(String::as_str));
         let kind = if o.all_inputs {
             args.push("all-inputs");
-            "binary64-all-inputs"
+            match dir {
+                "--direct-wasm" => "binary64-all-inputs",
+                "--direct-ptx" => "binary64-all-inputs-ptx",
+                _ => return Err("unsupported universal binary64 target".into()),
+            }
         } else if o.compiler_wasm.is_some() {
             if o.kernel_replay.is_some() {
                 "kernel-replay-compiled"
