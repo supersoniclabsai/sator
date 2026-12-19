@@ -45,6 +45,7 @@ fn source_is_only_data_and_proof_modes_are_distinct() {
         vec!["--verified"],
         vec!["--steps", "1"],
         vec!["--tensor"],
+        vec!["--kernel"],
         vec!["-o", "unexpected"],
     ] {
         let mut args = vec!["verify", "layer.sator", "--tensor", "--wasm", "test.wasm"];
@@ -52,6 +53,18 @@ fn source_is_only_data_and_proof_modes_are_distinct() {
         d.run(TENET, &args, false);
     }
     d.run(TENET, &["verify", "layer.sator", "--tensor"], false);
+    d.run(
+        TENET,
+        &[
+            "verify",
+            "layer.sator",
+            "--kernel",
+            "--tensor",
+            "--wasm",
+            "test.wasm",
+        ],
+        false,
+    );
     d.run(
         TENET,
         &["prove", "layer.sator", "--contract", "layer.sator"],
