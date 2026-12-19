@@ -277,10 +277,23 @@ or hardware execution guarantee. This mode is separate from `--verified`.
 
 ### Checking a binary64 Wasm file
 
-Use the same source, contract and evidence directory as above. Keep the
-Wasm file outside the directory. Pass `--wasm FILE` to either reviewer to
-require byte identity. Without that argument the verdict covers Rust text
-and the observation only.
+With `--binary64 --wasm FILE`, the [standalone reviewer](../tools/verify.py)
+can check the output of [OPERA in SATOR](../opera/README.md) without a
+Rust executable, runtime source, or evidence directory. Supply the original
+source, contract, arguments and observed result. The reviewer reads the
+file as bounded data. `Web.direct_sound` ties the reconstructed program,
+entry, inputs and exact bytes to the independently evaluated value and
+the truth of every supplied clause on those inputs.
+
+```sh
+python3 tools/verify.py "$src" --binary64 --wasm tree.wasm --contract "$law" --result 33153 --arg 257 --arg 1.0000000000000002
+target/debug/tenet verify "$src" --binary64 --wasm tree.wasm --contract "$law" --result 33153 -- 257 1.0000000000000002
+```
+
+With an evidence directory, Lean additionally checks the original source
+snapshot, contract snapshot, serialized tree and Rust text. A supplied
+bundle must pass all these checks. Keep the Wasm file outside that
+directory. Omitting `--wasm` selects the existing Rust observation path.
 
 ```sh
 target/debug/sator build "$src" --target wasm -o "$dir.wasm"

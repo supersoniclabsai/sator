@@ -97,8 +97,8 @@ Use the same fresh `compiler.wasm` as above.
 
 ```sh
 node tools/opera.mjs compiler.wasm examples/checked64/tree.sator --binary64 -o tree.wasm
-target/debug/tenet evidence examples/checked64/tree.sator --binary64 --contract examples/checked64/spec.sator -o tree-data
-target/debug/tenet verify examples/checked64/tree.sator --binary64 --contract examples/checked64/spec.sator --evidence tree-data --wasm tree.wasm --result 33153 -- 257 1.0000000000000002
+python3 tools/verify.py examples/checked64/tree.sator --binary64 --contract examples/checked64/spec.sator --wasm tree.wasm --result 33153 --arg 257 --arg 1.0000000000000002
+target/debug/tenet verify examples/checked64/tree.sator --binary64 --contract examples/checked64/spec.sator --wasm tree.wasm --result 33153 -- 257 1.0000000000000002
 python3 tools/check_float_host.py target/debug/tenet
 ```
 
@@ -117,8 +117,10 @@ preserve the first of two equal zeros. The [test](../tools/check_float_host.py)
 compares a synthetic 170-literal module with the Rust emitter and checks
 the constant bits against Python. It also sends the actual SATOR-produced
 Wasm, source, contract and observations through the binary64 Lean reviewer.
-This mode still needs the Rust evidence producer for the kernel tree and
-Rust text. The verdict covers the specified invocation. Decimal conversion
+The standalone reviewer reconstructs the kernel tree directly from the
+source. It requires the actual Wasm file, arguments and observed result.
+Use `--evidence DIR` as well to check the Rust text and serialized tree.
+The verdict covers the specified invocation. Decimal conversion
 inside the compiler and real engine execution have no general proof here.
 
 ## Scalar Wasm backend

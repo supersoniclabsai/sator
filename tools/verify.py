@@ -44,7 +44,6 @@ def verifier(*, bootstrap=False, binary64=False):
 
         if binary64:
             visit("FloatWasm")
-            Path(tmp, "rotas.rs").write_bytes((ROOT / "src/kernel/rotas.rs").read_bytes())
             driver = ROOT / "verifier/FloatMain.lean"
         else:
             visit("Bootstrap")
@@ -68,11 +67,13 @@ def verifier(*, bootstrap=False, binary64=False):
                 result, args = observation
                 paths.extend(["observe", str(result), *map(str, args)])
             if bundle is None:
-                if wasm is None or binary64 or observation is not None:
-                    raise ValueError("direct mode requires scalar Wasm without an observation")
+                if wasm is None or binary64 != (observation is not None):
+                    raise ValueError("expected scalar Wasm or binary64 Wasm with an observation")
                 directory = "--direct-wasm"
             else:
                 directory = Path(bundle).absolute()
+                if binary64:
+                    Path(tmp, "rotas.rs").write_bytes((ROOT / "src/kernel/rotas.rs").read_bytes())
             return run(*flags, "--run", driver, lean,
                        directory, entry, str(len(sources)), *paths)
 
@@ -95,8 +96,8 @@ def main():
     parser.add_argument("--result")
     parser.add_argument("--arg", action="append", default=[])
     args = parser.parse_args()
-    if args.evidence is None and (args.wasm is None or args.binary64 or args.result is not None):
-        parser.error("expected --evidence DIR or a standalone scalar --wasm FILE")
+    if args.evidence is None and (args.wasm is None or (not args.binary64 and args.result is not None)):
+        parser.error("expected --evidence DIR or a standalone --wasm FILE")
     if args.binary64 and args.result is None:
         parser.error("--binary64 requires --result")
     if args.arg and args.result is None:
@@ -105,6 +106,8 @@ def main():
     kind = "scalar" if obs is None else "observation"
     if args.binary64:
         kind = "binary64-wasm" if args.wasm is not None else "binary64"
+        if args.evidence is None:
+            kind = "direct-binary64-wasm"
     elif args.evidence is None:
         kind = "direct-wasm"
     elif args.wasm is not None:

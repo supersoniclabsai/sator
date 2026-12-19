@@ -29,7 +29,7 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
     }
     let dir = match o.evidence.as_deref() {
         Some(path) => absolute(path)?,
-        None if !o.binary64 && o.wasm_file.is_some() && o.observed.is_none() => {
+        None if o.wasm_file.is_some() && (o.binary64 || o.observed.is_none()) => {
             "--direct-wasm".into()
         }
         None => return Err("expected --evidence DIR".into()),
@@ -41,6 +41,13 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
         .map(|p| absolute(p))
         .collect::<Result<Vec<_>>>()?;
     let n = Reviewer::new(o.binary64)?.verify(&dir, o, o.inputs.len(), &files)?;
+    if o.evidence.is_none() && o.binary64 {
+        return Ok(format!(
+            "checked binary64 {} for this invocation ({n} {}, direct Wasm)",
+            o.entry,
+            if n == 1 { "contract" } else { "contracts" }
+        ));
+    }
     if o.evidence.is_none() {
         return Ok(format!(
             "verified scalar {} ({n} {}, direct Wasm)",
@@ -196,11 +203,6 @@ impl Reviewer {
             return Err("verification requires Lean 4.36.0".into());
         }
         let (model, driver) = if binary64 {
-            fs::write(
-                checker.stage.0.join("rotas.rs"),
-                include_str!("../../kernel/rotas.rs"),
-            )
-            .map_err(|e| e.to_string())?;
             (
                 tenet::float_model(),
                 include_str!("../../../verifier/FloatMain.lean"),
@@ -230,6 +232,13 @@ impl Reviewer {
     }
 
     fn verify(&self, dir: &str, o: &Options, inputs: usize, files: &[String]) -> Result<usize> {
+        if o.binary64 && dir != "--direct-wasm" {
+            fs::write(
+                self.stage.0.join("rotas.rs"),
+                include_str!("../../kernel/rotas.rs"),
+            )
+            .map_err(|e| e.to_string())?;
+        }
         let count = inputs.to_string();
         let mut args = vec![
             "-M4096",
@@ -250,6 +259,7 @@ impl Reviewer {
             args.extend(["observe", answer.as_str()]);
             args.extend(o.args.iter().map(String::as_str));
             match (o.binary64, wasm.is_some()) {
+                (true, true) if dir == "--direct-wasm" => "direct-binary64-wasm",
                 (true, true) => "binary64-wasm",
                 (true, false) => "binary64",
                 (false, true) => "observation-wasm",
