@@ -15,6 +15,7 @@ These documents describe design decisions and the evidence required to support t
 | [Indexed memory](indexed-memory.md) | [Dependent addresses and frame conditions](../proof/IndexedMemory.lean) · [Point updates](../examples/transfer.sator) · [Nested records](../examples/shift.sator) |
 | [Physical laws](physics.md) | [Physical proof model](../proof/Physics.lean) · [Capacitor](../examples/capacitor.sator) |
 | [Native kernels](kernels.md) | [Type checking](kernel-hir.md) · [CPU work distribution](threading.md) · [Storage reuse](kernel-reuse.md) · [Tiling](kernel-tiles.md) |
+| [Binary kernel output](kernel-output.md) | [Word encoding and chunk order](../proof/KernelOutput.lean) · [Native writer](../src/kernel/words.rs) · [CLI and executable tests](../tests/kernel_output.rs) |
 | [Wide values](kernel-wide.md) | [Binary64](binary64.md) · [64-bit words](../proof/KernelWide.lean) |
 | [GPU word widths](gpu-word-width.md) | [Arithmetic and memory layouts](../benchmarks/word_width/README.md) · [SATOR workers](../benchmarks/word_width/workers.md) · [Carry and packing proofs](../proof/GpuWordWidth.lean) |
 | [GPU execution](compute.md) | [Assembly and driver](gpu-assembly.md) · [Launch order](gpu-launch.md) · [Buffer ownership](gpu-flow.md) · [Scalar batches](scalar-gpu.md) |

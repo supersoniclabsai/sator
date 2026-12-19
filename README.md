@@ -394,6 +394,29 @@ end
 
 Run `sator run examples/vector.sator` to fill a vector and read it from a parallel reduction. Changing the index to `i + 1` is rejected. The current checker requires a direct bound, so it can also reject safe arithmetic that would need a stronger proof. The generated code keeps the ordinary runtime checks.
 
+### Binary kernel output
+
+A native CPU kernel with scalar inputs can return `Array(U32)`, `Array(U64)` or a length-indexed `Vec` of either word type. Save this as `words.sator`.
+
+```ruby
+kernel def sample(i : U32) : U32
+  return i + 1
+end
+
+kernel def main(n : U32) : Vec(U32, n)
+  return par_map(n, sample)
+end
+```
+
+```sh
+sator run words.sator -- --raw 3 > direct.bin
+sator build words.sator -o words
+./words --raw 3 > built.bin
+cmp direct.bin built.bin
+```
+
+Pass `--raw` before the scalar arguments. Both commands write the words 1, 2 and 3 as twelve little-endian bytes. The [output stream](research/kernel-output.md) contains no length prefix or trailing newline. An empty vector produces zero bytes. Check the exit status before using the file because a failed write can leave a partial result.
+
 ### 64-bit words
 
 Kernels accept [64-bit words](research/kernel-wide.md) in scalars, tuples and vectors. Write `4294967296u64` for an explicit `U64` literal or use `U64(x)` for a numeric conversion. Counts and indices stay `U32`. Use `bits64(x)` to inspect the bits of an `F64` as one `U64`. The [CPU and GPU tests](tests/u64.rs) cover wide arithmetic, conversions and reductions.
