@@ -1,4 +1,4 @@
-import KernelLinearABI
+import KernelLinearBounds
 import KernelDecode
 
 /-! A self-hosting verdict checks the original translation, recovers the

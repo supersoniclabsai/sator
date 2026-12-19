@@ -585,9 +585,37 @@ and traps out of bounds. The remaining free region stays zeroed.
 `sequence_overflow` proves failure when the total including length words
 exceeds capacity. It makes no rollback claim about earlier allocations.
 
+[KernelLinear](../proof/KernelLinear.lean) covers interleaved stores,
+allocations and calls for any finite step budget. The executable replay
+keeps a dense array. The second semantics uses a heap cursor and aligned
+32-bit words addressed by byte offsets. It runs the encoded address,
+reservation and fill routines. Starting with matching valid memories,
+`step` preserves correspondence after each instruction and `run_eq`
+preserves rejection or the returned stack, cursor, all aligned words
+in the 32 MiB memory and the recorded transfers. Both models reject
+direct accesses outside the allocated prefix. Failure does not identify
+the cause or give a final state.
+
+For successful runs, [full_run](../proof/KernelLinearBounds.lean) also
+allows direct accesses to use the full memory bound without consulting
+the heap cursor. This implication goes one way. A read of the first free
+word can succeed in the larger model and fail replay. Alignment is still
+required. The abstraction does not describe arbitrary byte accesses.
+
+[KernelLinearABI](../proof/KernelLinearABI.lean) connects these results
+to the vector ABI. `linear_replay` covers the compiler's own bytes,
+`Generates.linear` covers both compiler and application bytes,
+`Observed.linear` includes stage inputs and results, and
+`Invocation.linear_sound` covers the return and mutable regions.
+The proof lets TENET run the dense interpreter once. Both semantics
+share the decoded control flow, arithmetic, fuel, ABI and observation
+policy. This comparison cannot detect a defect common to those definitions.
+
 The [engine test](../tools/check_kernel_memory.mjs) reads every element
 of synthetic vectors including exact-capacity allocations and checks
-overflow traps.
+overflow traps. It also checks vectors across stores and later allocations.
+[KernelLinearCases](../proof/KernelLinearCases.lean) checks exact step limits,
+bad accesses and preservation of an earlier snapshot after a later write.
 [KernelAddress](../proof/KernelAddress.lean)
 executes the encoded address helper in a small Lean machine. For an
 in-bounds vector and a readable length word, it proves the exact byte

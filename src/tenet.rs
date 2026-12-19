@@ -311,6 +311,7 @@ fn append_kernel_modules(model: &mut String) {
         include_str!("../proof/KernelStore.lean"),
         include_str!("../proof/KernelLinear.lean"),
         include_str!("../proof/KernelLinearABI.lean"),
+        include_str!("../proof/KernelLinearBounds.lean"),
         include_str!("../proof/KernelDecode.lean"),
         include_str!("../proof/KernelReplay.lean"),
         include_str!("../proof/KernelInvocation.lean"),

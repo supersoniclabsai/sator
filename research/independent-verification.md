@@ -337,6 +337,21 @@ Each modeled call has a budget of 64 million steps and 512 saved calls.
 The interpreter models the checked runtime primitives. A real engine's
 call stack, host ABI and allocation behavior remain external assumptions.
 
+[Linear.run_eq](../proof/KernelLinear.lean) relates dense replay
+to aligned, byte-addressed word memory throughout execution, including
+allocations separated by writes. The explicit model runs the address
+and allocation helpers from the canonical module. At each successful
+step the cursor, allocated words and zeroed free region agree. Failed
+runs agree on rejection when both use the allocated prefix.
+[full_transfer](../proof/KernelLinearBounds.lean) proves that a successful
+vector invocation also yields the same output words and transfer events
+when direct access checks use the whole 32 MiB memory. No such converse
+is assumed. [Invocation.linear_sound](../proof/KernelInvocation.lean)
+connects the exact submitted frames to the aligned model. This is a
+proof about the reviewed machine. Both interpreters share the dispatcher,
+arithmetic, ABI and call limits. Neither models unaligned byte accesses
+or arbitrary Wasm. The Lean evaluator and launcher remain trusted.
+
 With `--compiler-wasm`, the [compilation proof](../proof/KernelCompiler.lean)
 requires equality to the reviewed compiler image, reproduction of that
 image, and reproduction of the client module from the client's source
