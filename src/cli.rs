@@ -66,6 +66,7 @@ struct Options {
     links: Vec<String>,
     contracts: Vec<String>,
     output: Option<String>,
+    evidence: Option<String>,
     target: Option<String>,
     gpu: Option<u8>,
     bind: Option<String>,
@@ -100,6 +101,9 @@ impl Options {
                 "--contract" => options
                     .contracts
                     .push(it.next().ok_or("missing contract file")?),
+                "--evidence" if options.command == "verify" && options.evidence.is_none() => {
+                    options.evidence = Some(it.next().ok_or("missing evidence directory")?)
+                }
                 "-o" => options.output = Some(it.next().ok_or("missing output file")?),
                 "--target" => options.target = Some(it.next().ok_or("missing target")?),
                 "--bind" => options.bind = Some(it.next().ok_or("missing address")?),
@@ -417,7 +421,7 @@ impl Tool {
         match self {
             Self::Sator=>HELP,
             Self::Opera=>"OPERA · SATOR compiler\n  opera build [file.sator | directory]\n  opera check [file.sator]\n  opera help tools",
-            Self::Tenet=>"TENET · SATOR proof checker\n  tenet evidence file.sator ... [--contract spec.sator] [--entry name] [--no-opt] -o DIR\n  tenet prove [file.sator | directory] [--contract spec.sator]\n  tenet equiv [file.sator] [--entry name]\n  tenet fpga [file.sator] [--entry name] [-o ice40.v]\n  tenet certificate file.sator [-o proof.lean]",
+            Self::Tenet=>"TENET · SATOR proof checker\n  tenet verify file.sator ... [--contract spec.sator] [--entry name] --evidence DIR\n  tenet evidence file.sator ... [--contract spec.sator] [--entry name] [--no-opt] -o DIR\n  tenet prove [file.sator | directory] [--contract spec.sator]\n  tenet equiv [file.sator] [--entry name]\n  tenet fpga [file.sator] [--entry name] [-o ice40.v]\n  tenet certificate file.sator [-o proof.lean]",
             Self::Arepo=>"AREPO · SATOR local package manager\n  arepo new NAME\n  arepo list [directory]\n  arepo check [directory]\n  arepo build [directory]"
         }
     }
@@ -429,6 +433,7 @@ fn run(tool: Tool) -> Result<String> {
         "-h" | "--help" | "help" if o.inputs.is_empty() => return Ok(tool.help().into()),
         "--version" | "-V" => return Ok(format!("{} {}", tool.name(), env!("CARGO_PKG_VERSION"))),
         "new" | "list" if tool == Tool::Arepo => return arepo::package(o),
+        "verify" if tool == Tool::Tenet => return opera::verdict::run(&o),
         "evidence" if tool == Tool::Tenet => return evidence::write(&o),
         "prove" | "equiv" | "fpga" | "certificate" | "lean" if tool == Tool::Tenet => {
             return arepo::execute(o)

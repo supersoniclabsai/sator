@@ -141,6 +141,7 @@ def headers (role : Role) : Parser (List Decl) := do
     let ts := (← get).tokens
     let body := ts.takeWhile fun t => t != "def" && t != "law"
     if body.isEmpty then throw "empty declaration"
+    if body.length < ts.length && body.getLast? != some "\n" then throw "missing declaration separator"
     modify fun s => {s with tokens := ts.drop body.length}
     decls := decls.push (Decl.mk name law args.toList ret body)
   throw "declaration limit exceeded"
