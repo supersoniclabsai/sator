@@ -308,8 +308,43 @@ on its own source, use `--self-host` in place of `--kernel --entry compile`.
 Lean reconstructs and decodes all methods and requires an identical output
 module. This proves a fixed point for one input, leaving general compiler
 correctness and real engine execution outside the claim. The count in this mode
-is the number of source functions. Contracts and observed results require
-the scalar or binary64 modes.
+is the number of source functions. Kernel replay does not accept laws.
+The scalar and binary64 modes handle their own contract languages.
+
+[Replay a mutable kernel](../opera/README.md#replay-a-mutable-kernel) with
+`--kernel --replay INPUT OUTPUT`. [Invocation.sound](../proof/KernelInvocation.lean)
+requires the canonical translation and equality of decoded and independently
+lowered methods. The decoded program must return the exact output bytes
+at the supplied input. The `execution` theorem exposes the input word array,
+prepared methods, memory, execution and output construction. The `effects`
+theorem checks the length and bounds of every vector, preservation of shared
+vectors on return, and the complete final contents of every Mut parameter.
+[KernelRegions](../proof/KernelRegions.lean) proves that the input vectors,
+including length words, are pairwise disjoint, bounded by the heap start,
+and their lengths can be read back at the computed addresses.
+
+Input and output are bounded regular files of at most 2 MiB and 4 MiB
+respectively. No pointers or code are supplied by the frames. A fresh
+32 MiB linear memory starts with the input and zero padding up to the
+2 MiB heap cursor. The decoder allows 4096 instructions per method.
+Each modeled call has a budget of 64 million steps and 512 saved calls.
+The interpreter models the checked runtime primitives. A real engine's
+call stack, host ABI and allocation behavior remain external assumptions.
+
+With `--compiler-wasm`, the [compilation proof](../proof/KernelCompiler.lean)
+requires equality to the reviewed compiler image, reproduction of that
+image, and reproduction of the client module from the client's source
+using the same decoded methods. The original source check on the client
+remains mandatory. The Rust relay embeds the compiler source. The Python
+relay uses its own checkout. [OperaPipeline.kernel_application](../proof/OperaPipeline.lean)
+connects direct source-only generation to the same reviewed client and
+invocation. These checks assume stable inputs, the trusted reviewer,
+its semantics and the file launcher. They establish neither correctness
+for untested invocations nor general correctness of the source lowering.
+The [regression test](../tools/check_kernel_invocation.py) includes a
+synthetic compiler that reproduces itself exactly and emits a valid
+subtraction module for an addition source. The two programs even agree
+on the chosen input. The independent compilation check rejects it.
 
 For a source-only build, [compile_sator.py](../tools/compile_sator.py)
 runs the SATOR reader and, for scalar code, its Wasm or Linux writer in Lean.
@@ -643,6 +678,7 @@ python3 tools/check_verdict.py target/debug/tenet
 python3 tools/check_float_verdict.py target/debug/tenet
 python3 tools/check_float_wasm.py target/debug/tenet
 python3 tools/check_direct64.py target/debug/tenet
+python3 tools/check_kernel_invocation.py target/debug/tenet
 python3 tools/check_elf64.py target/debug/tenet
 python3 tools/check_ptx64.py target/debug/tenet
 python3 tools/check_fpu64.py

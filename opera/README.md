@@ -237,7 +237,8 @@ functions. It rejects unsupported syntax and uses a 100000-token limit.
 declaration to its independently lowered method in order, checks the entry
 index and requires exact equality of the whole Wasm file, including both
 runtime routines, the heap layout and exports. The printed number counts
-source functions. This mode rejects contracts, observations, evidence
+source functions. Use [binary frames](#replay-a-mutable-kernel) for a
+concrete invocation. This mode rejects contracts, `--result`, evidence
 directories and `--binary64`.
 
 `--self-host` adds a fixed point check for one compiler source with a
@@ -264,8 +265,8 @@ Python command above. The integrated command trusts its own launcher,
 embedded Lean model, staging directory and final write.
 
 For translation identity, trust the reviewed Lean source and kernel,
-Lean execution, launcher and file I/O. The standalone reviewer executes
-the decoded operations in Lean only in self-host mode. It never loads
+Lean execution, launcher and file I/O. Only `--self-host`, `--compiler-wasm`
+and `--replay` request execution of decoded operations in Lean. The reviewer never loads
 compiler-supplied Lean code or invokes a host Wasm engine. The seed compiler
 and Rust toolchain need not be trusted for byte identity.
 
@@ -296,6 +297,55 @@ kernel translation's execution semantics, of termination, or of the
 compiler algorithm for arbitrary inputs. Running the module still relies
 on the host ABI, memory invariants and Wasm engine. Review each output
 against its own original program and contracts.
+
+## Replay a mutable kernel
+
+The [prefix sum](../examples/scan.sator) reads an array, writes the running
+totals into a second array and returns the total. The synthetic input below
+contains `[2,3,5]` and a buffer with three zeros. Expect the return value
+10 followed by the final buffer `[2,5,10]`. Each vector starts with its length.
+
+```sh
+export SATOR_LEAN="$(elan which lean)"
+python3 - <<'PY'
+import struct
+with open("scan.in", "xb") as f:
+    f.write(struct.pack("<8I", 3,2,3,5, 3,0,0,0))
+with open("scan.out", "xb") as f:
+    f.write(struct.pack("<5I", 10, 3,2,5,10))
+PY
+python3 tools/compile_sator.py examples/scan.sator --kernel --replay scan.in scan.out -o scan.wasm
+```
+
+This runs [OPERA](compiler.sator) in Lean and publishes only after an
+independent kernel verdict. No Rust, Node or prebuilt compiler is needed.
+Review the files separately with a [seed](#standalone-compiler) as follows.
+
+```sh
+target/debug/tenet verify examples/scan.sator --kernel --wasm scan.wasm --compiler-wasm compiler.wasm --replay scan.in scan.out
+python3 tools/verify.py examples/scan.sator --kernel --wasm scan.wasm --compiler-wasm compiler.wasm --replay scan.in scan.out
+```
+
+Both optional checks also apply to `tools/compile_sator.py --kernel`.
+
+* `--compiler-wasm FILE` verifies OPERA against the reviewer's own
+  `opera/compiler.sator`, requires a byte-identical self-compilation and
+  runs that same decoded compiler on the selected entry and original
+  kernel source. Its output must equal the supplied module. This establishes
+  reproducibility. It cannot establish who originally wrote a file.
+* `--replay INPUT OUTPUT` checks one modeled call. Both files hold unsigned
+  little-endian 32-bit words without a global header. Supply parameters
+  in declaration order. Encode U32 as one word, Bool as a single 0 or 1,
+  and Array or Mut as a count followed by that many words. Output starts
+  with the return value using the same encoding. Unit contributes no words.
+  Append all final Mut vectors in declaration order, each with its count,
+  even when no element changed.
+
+Omit both flags to check just the entire translation. A failed call, invalid
+Boolean, malformed length, extra data, unsupported type, bounds error or
+exhausted replay budget rejects the replay. See [proofs and limits](../research/independent-verification.md#mutable-bootstrap-kernels).
+Run `python3 tools/check_kernel_invocation.py target/debug/tenet` for the
+synthetic execution and compiler fault cases.
 
 ## Standalone scalar translation
 

@@ -1,0 +1,9 @@
+# Inclusive prefix sums, with the final total as the return value.
+kernel def main(input: Array(U32), output: Mut(U32)): U32
+  sum = 0
+  for i in 0...len(input)
+    sum = sum + input[i]
+    output[i] = sum
+  end
+  return sum
+end
