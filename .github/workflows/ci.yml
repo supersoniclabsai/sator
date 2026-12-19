@@ -74,6 +74,21 @@ jobs:
       - name: Check independent Lean verdicts and tampered bundles
         run: python3 tools/check_verdict.py target/debug/tenet
 
+  rebuild:
+    name: Rebuild OPERA stages for ${{ matrix.family }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [scalar, binary64]
+    steps:
+      - *review-checkout
+      - *review-tools
+      - *review-build
+      - name: Compare every target with Node and reject a defective compiler
+        run: python3 tools/check_rebuild.py target/debug/opera ${{ matrix.family }}
+
   bootstrap:
     name: OPERA bootstrap and replay
     runs-on: ubuntu-24.04
