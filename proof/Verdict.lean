@@ -304,6 +304,63 @@ theorem elf_sound {i : Input} {book : Book} {root : Method} {image : Octets}
           file,lower,upper,?_⟩
   exact Artifacts.image valid (plan := .stack) rfl size arity file.symm
 
+/-- Standalone text targets have distinct canonical byte layouts. The relation
+    concerns the typed schedule rendered by each printer, before assembly or
+    synthesis. It does not interpret arbitrary PTX or Verilog. -/
+inductive Device where
+  | verilog | ptx
+
+def deviceBytes (target : Device) (m : Method) : Octets :=
+  let emit := match target with
+    | .verilog => TextBytes.verilogBytes
+    | .ptx => TextBytes.ptxBytes
+  emit (bytes m.name) m.types m.body.code m.body.output m.out
+
+def deviceGate (target : Device) (book : Book) (root : Method) (image : Octets) : Bool :=
+  (book.defs ++ book.laws).all wellTyped && wellTyped root &&
+  decide ((bytes root.name).length ≤ 128) && decide (root.types.length ≤ 127) &&
+  decide (root.types.length + root.body.code.length ≤ 1008) &&
+  image == deviceBytes target root
+
+def DirectDevice (target : Device) (i : Input) (book : Book) (root : Method) (image : Octets) : Prop :=
+  VerifySource.read i.sources i.contracts = .ok book ∧
+  book.defs.find? (·.name == i.entry) = some root ∧
+  deviceGate target book root image ∧ Evidence (book.laws.map claim)
+
+def DeviceImage (target : Device) (m : Method) (file : Octets) : Prop :=
+  file = deviceBytes target m ∧
+  match target with
+  | .verilog => ∀ ρ, Models (CAbi.context m.types) ρ →
+      TextBytes.rtl m.types m.body.code m.body.output m.out ρ = some (result m.body ρ)
+  | .ptx => ∀ count lane data old scratch pred, lane < count →
+      Models (CAbi.context m.types) (Batch.column data count lane) →
+      TextBytes.runLane m.types m.body.code m.body.output count lane data old scratch pred =
+        some (result m.body (Batch.column data count lane))
+
+theorem device_sound {target : Device} {i : Input} {book : Book} {root : Method} {image : Octets}
+    (ok : DirectDevice target i book root image) :
+    VerifySource.read i.sources i.contracts = .ok book ∧
+    book.defs.find? (·.name == i.entry) = some root ∧
+    (∀ m ∈ book.laws, Holds (Models (CAbi.context m.types)) m.body) ∧
+    DeviceImage target root image := by
+  obtain ⟨origin,entry,gateOK,laws⟩ := ok
+  simp only [deviceGate,Bool.and_eq_true,beq_iff_eq,decide_eq_true_eq] at gateOK
+  obtain ⟨⟨⟨⟨⟨_,typedRoot⟩,_⟩,_⟩,_⟩,file⟩ := gateOK
+  obtain ⟨arity,Δ,checked,out⟩ := evidence typedRoot
+  refine ⟨origin,entry,fun m hm => law_sound laws (claim m) (List.mem_map.mpr ⟨m,hm,rfl⟩),file,?_⟩
+  cases target with
+  | verilog =>
+    intro ρ args
+    rw [TextBytes.rtl_checked args checked out,
+        Target.comb_correct _ _ _ CAbi.noCalls (Bytes.local_code checked),result,arity]
+  | ptx =>
+    intro count lane data old scratch pred active args
+    rw [TextBytes.ptx_checked old scratch pred checked out active args,
+        Batch.active _ _ _ _ _ _ _ active,result,arity]
+    rfl
+
+#print axioms device_sound
+
 #print axioms elf_sound
 
 #print axioms direct_sound

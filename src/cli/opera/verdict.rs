@@ -22,15 +22,19 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
             "expected tenet verify file.sator [--contract spec.sator] --evidence DIR".into(),
         );
     }
-    if o.elf_file.is_some()
-        && (o.wasm_file.is_some()
+    if let Some((target, _)) = &o.standalone {
+        if o.wasm_file.is_some()
             || o.binary64
             || o.kernel_wasm
             || o.evidence.is_some()
             || o.observed.is_some()
-            || !o.args.is_empty())
-    {
-        return Err("--elf requires only scalar sources, contracts and an entry".into());
+            || !o.args.is_empty()
+        {
+            return Err(format!(
+                "--{} requires only scalar sources, contracts and an entry",
+                target.name()
+            ));
+        }
     }
     if o.self_host && (o.entry != "compile" || o.inputs.len() != 1) {
         return Err("--self-host requires one compiler source and the compile entry".into());
@@ -53,13 +57,13 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
             "binary64 verification requires --result VALUE and the original arguments".into(),
         );
     }
-    let dir = match o.evidence.as_deref() {
-        Some(path) => absolute(path)?,
-        None if o.elf_file.is_some() => "--direct-elf".into(),
-        None if o.wasm_file.is_some() && (o.binary64 || o.observed.is_none()) => {
+    let dir = match (o.evidence.as_deref(), &o.standalone) {
+        (Some(path), _) => absolute(path)?,
+        (None, Some((target, _))) => format!("--direct-{}", target.name()),
+        (None, None) if o.wasm_file.is_some() && (o.binary64 || o.observed.is_none()) => {
             "--direct-wasm".into()
         }
-        None => return Err("expected --evidence DIR".into()),
+        (None, None) => return Err("expected --evidence DIR".into()),
     };
     let files = o
         .inputs
@@ -79,11 +83,12 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
             o.entry
         ));
     }
-    if o.elf_file.is_some() {
+    if let Some((target, _)) = &o.standalone {
         return Ok(format!(
-            "verified scalar {} ({n} {}, Linux x86-64 ELF)",
+            "verified scalar {} ({n} {}, {})",
             o.entry,
-            if n == 1 { "law" } else { "laws" }
+            if n == 1 { "law" } else { "laws" },
+            target.description()
         ));
     }
     if o.evidence.is_none() && o.binary64 {
@@ -304,9 +309,10 @@ impl Reviewer {
         if let Some(wasm) = &wasm {
             args.extend(["wasm", wasm.as_str()]);
         }
-        let elf = o.elf_file.as_deref().map(absolute).transpose()?;
-        if let Some(elf) = &elf {
-            args.extend(["elf", elf.as_str()]);
+        let standalone;
+        if let Some((target, file)) = &o.standalone {
+            standalone = absolute(file)?;
+            args.extend([target.name(), standalone.as_str()]);
         }
         args.extend(files.iter().map(String::as_str));
         let kind = if o.self_host {
@@ -328,10 +334,11 @@ impl Reviewer {
             args.push("predict");
             args.extend(o.args.iter().map(String::as_str));
             "prediction"
-        } else if dir == "--direct-elf" {
-            "direct-elf"
-        } else if dir == "--direct-wasm" {
-            "direct-wasm"
+        } else if let Some(kind) = dir.strip_prefix("--") {
+            match kind {
+                "direct-elf" | "direct-ptx" | "direct-verilog" | "direct-wasm" => kind,
+                _ => return Err("unknown standalone target".into()),
+            }
         } else if wasm.is_some() {
             "scalar-wasm"
         } else {

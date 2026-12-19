@@ -66,10 +66,12 @@ def verifier(*, bootstrap=False, binary64=False, kernel=False, seed=False, pipel
         if build.returncode or build.stdout:
             raise SystemExit(build.stdout or "verifier build failed")
 
-        def verify(bundle, entry, sources, contracts, observation=None, *, wasm=None, elf=None, self_host=False):
-            if elf is not None and (kernel or binary64 or wasm is not None or bundle is not None
-                                    or observation is not None or self_host):
-                raise ValueError("ELF requires only scalar sources, contracts and an entry")
+        def verify(bundle, entry, sources, contracts, observation=None, *,
+                   wasm=None, elf=None, verilog=None, ptx=None, self_host=False):
+            files = [(k, f) for k, f in (("elf", elf), ("verilog", verilog), ("ptx", ptx)) if f is not None]
+            if files and (len(files) != 1 or kernel or binary64 or wasm is not None or bundle is not None
+                          or observation is not None or self_host):
+                raise ValueError("standalone artifact requires only scalar sources, contracts and an entry")
             if self_host and (not kernel or len(sources) != 1 or entry != "compile"):
                 raise ValueError("self-host review requires one compiler source and the compile entry")
             if kernel and (binary64 or contracts or bundle is not None or observation is not None or wasm is None):
@@ -84,9 +86,10 @@ def verifier(*, bootstrap=False, binary64=False, kernel=False, seed=False, pipel
             if observation is not None:
                 result, args = observation
                 paths.extend(["observe", str(result), *map(str, args)])
-            if elf is not None:
-                paths[:0] = ["elf", str(Path(elf).absolute())]
-                directory = "--direct-elf"
+            if files:
+                kind, path = files[0]
+                paths[:0] = [kind, str(Path(path).absolute())]
+                directory = "--direct-" + kind
             elif bundle is None:
                 if wasm is None or binary64 != (observation is not None):
                     raise ValueError("expected scalar Wasm or binary64 Wasm with an observation")
@@ -146,7 +149,10 @@ def main():
     parser.add_argument("--kernel", action="store_true")
     parser.add_argument("--self-host", action="store_true")
     parser.add_argument("--wasm")
-    parser.add_argument("--elf", help="standalone Linux x86-64 stack executable")
+    standalone = parser.add_mutually_exclusive_group()
+    standalone.add_argument("--elf", help="standalone Linux x86-64 stack executable")
+    standalone.add_argument("--verilog", help="combinational scalar Verilog")
+    standalone.add_argument("--ptx", help="scalar PTX batch kernel")
     parser.add_argument("--result")
     parser.add_argument("--arg", action="append", default=[])
     args = parser.parse_args()
@@ -159,10 +165,11 @@ def main():
     if args.kernel and (args.binary64 or args.contract or args.evidence is not None or
                         args.result is not None or args.arg or args.wasm is None):
         parser.error("--kernel requires only sources, entry and --wasm")
-    if args.elf is not None and (args.binary64 or args.kernel or args.evidence is not None or
-                                 args.result is not None or args.arg or args.wasm is not None):
-        parser.error("--elf requires only scalar sources, contracts and an entry")
-    if args.elf is None and args.evidence is None and (args.wasm is None or (not args.binary64 and args.result is not None)):
+    target = next((k for k in ("elf", "ptx", "verilog") if getattr(args, k) is not None), None)
+    if target and (args.binary64 or args.kernel or args.evidence is not None or
+                   args.result is not None or args.arg or args.wasm is not None):
+        parser.error(f"--{target} requires only scalar sources, contracts and an entry")
+    if target is None and args.evidence is None and (args.wasm is None or (not args.binary64 and args.result is not None)):
         parser.error("expected --evidence DIR or a standalone --wasm FILE")
     if args.binary64 and args.result is None:
         parser.error("--binary64 requires --result")
@@ -177,12 +184,12 @@ def main():
         if args.evidence is None:
             kind = "direct-binary64-wasm"
     elif args.evidence is None:
-        kind = "direct-elf" if args.elf is not None else "direct-wasm"
+        kind = "direct-" + (target or "wasm")
     elif args.wasm is not None:
         kind += "-wasm"
     with verifier(binary64=args.binary64, kernel=args.kernel) as verify:
         result = verify(args.evidence, args.entry, args.sources, args.contract, obs,
-                        wasm=args.wasm, elf=args.elf, self_host=args.self_host)
+                        wasm=args.wasm, elf=args.elf, verilog=args.verilog, ptx=args.ptx, self_host=args.self_host)
     if result.returncode or not re.fullmatch(rf"TENET_ACCEPT {kind} [0-9]+\n", result.stdout):
         raise SystemExit(result.stdout or "missing verdict")
     print(result.stdout, end="")

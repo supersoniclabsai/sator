@@ -1,0 +1,134 @@
+# Common scalar MIR validation and ASCII output for device writers.
+# Element zero holds the byte count. Packed words emit high byte first.
+kernel def put(out: Mut(U32), ch: U32): Unit
+  next = out[0] + 1
+  out[next] = ch & 255
+  out[0] = next
+end
+
+kernel def text(out: Mut(U32), packed: U32): Unit
+  if packed > 0xffffff
+    put(out, packed >> 24)
+  end
+  if packed > 0xffff
+    put(out, packed >> 16)
+  end
+  if packed > 0xff
+    put(out, packed >> 8)
+  end
+  put(out, packed)
+end
+
+kernel def pair(out: Mut(U32), a: U32, b: U32): Unit
+  text(out, a)
+  text(out, b)
+end
+
+kernel def triple(out: Mut(U32), a: U32, b: U32, c: U32): Unit
+  pair(out, a, b)
+  text(out, c)
+end
+
+kernel def line(out: Mut(U32)): Unit
+  put(out, 10)
+end
+
+kernel def terminate(out: Mut(U32)): Unit
+  put(out, ";")
+  line(out)
+end
+
+kernel def decimal(out: Mut(U32), n: U32): Unit
+  divisor = 1
+  while n / divisor >= 10
+    divisor = divisor * 10
+  end
+  while divisor > 0
+    put(out, "0" + ((n / divisor) % 10))
+    divisor = divisor / 10
+  end
+end
+
+kernel def symbol(out: Mut(U32), input: Array(U32)): Unit
+  text(out, "st_")
+  for i in 0...input[0]
+    put(out, input[5 + i])
+  end
+  put(out, "(")
+  line(out)
+end
+
+kernel def finish(out: Array(U32)): Array(U32)
+  file = buffer(out[0], 0)
+  for i in 0...len(file)
+    file[i] = out[i + 1]
+  end
+  return file
+end
+
+# Return 2 for invalid types, operands or unused fields.
+kernel def infer(input: Array(U32), kinds: Array(U32), pos: U32, dst: U32): U32
+  tag = input[pos]
+  a = input[pos + 1]
+  b = input[pos + 2]
+  c = input[pos + 3]
+  if tag < 2
+    return select((tag == 1 && a > 1) || b != 0 || c != 0, 2, tag)
+  end
+  if tag > 14 || a >= dst || b >= dst
+    return 2
+  end
+  if tag == 2
+    if c >= dst || kinds[a] != 1 || kinds[b] != kinds[c]
+      return 2
+    end
+    return kinds[b]
+  end
+  if c != 0 || kinds[a] != kinds[b] || (kinds[a] == 1 && (tag < 6 || tag > 10))
+    return 2
+  end
+  return select(tag > 8, 1, kinds[a])
+end
+
+kernel def validate(input: Array(U32)): Array(U32)
+  if len(input) < 5
+    return buffer(0, 0)
+  end
+  label = input[0]
+  params = input[1]
+  count = input[2]
+  if label == 0 || label > 128 || params > 127 || count > 1008
+    return buffer(0, 0)
+  end
+  code = 5 + label + params
+  if params + count > 1008 || input[3] >= params + count || len(input) != code + 4 * count
+    return buffer(0, 0)
+  end
+  for i in 0...label
+    ch = input[5 + i]
+    letter = (ch >= "A" && ch <= "Z") || (ch >= "a" && ch <= "z") || ch == "_"
+    if !letter && (i == 0 || ch < "0" || ch > "9")
+      return buffer(0, 0)
+    end
+  end
+  kinds = buffer(params + count, 0)
+  for i in 0...params
+    ty = input[5 + label + i]
+    if ty > 1
+      return buffer(0, 0)
+    end
+    kinds[i] = ty
+  end
+  for i in 0...count
+    dst = params + i
+    ty = infer(input, kinds, code + 4 * i, dst)
+    if ty > 1
+      return buffer(0, 0)
+    end
+    kinds[dst] = ty
+  end
+  if kinds[input[3]] != input[4]
+    return buffer(0, 0)
+  end
+  return kinds
+end

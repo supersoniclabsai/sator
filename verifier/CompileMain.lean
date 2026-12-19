@@ -36,6 +36,11 @@ def main (args : List String) : IO Unit := do
     | "linked" | "elf" =>
       let writer := if mode == "elf" then "linux.sator" else "wasm.sator"
       pure (base ++ "\n" ++ (← readSource (dir / "scalar.sator")), some (← readSource (dir / writer)))
+    | "verilog" | "ptx" =>
+      let reader := base ++ "\n" ++ (← readSource (dir / "scalar.sator"))
+      let writer := (← readSource (dir / "text.sator")) ++ "\n" ++
+        (← readSource (dir / (mode ++ ".sator")))
+      pure (reader, some writer)
     | "binary64" => pure (base ++ "\n" ++ (← readSource (dir / "float.sator")), none)
     | _ => throw (IO.userError "unsupported OPERA mode")
   match build reader writer text entry contracts with
