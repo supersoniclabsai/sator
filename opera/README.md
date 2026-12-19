@@ -128,6 +128,34 @@ theorem](../proof/Verdict.lean) connects a separately supplied Wasm
 file to execution of the original scalar body on typed inputs. The
 test also exercises synthetic width, shift and rejection cases.
 
+### Calls between scalar functions
+
+Use `--linked` for a pure scalar file with nonrecursive calls. The
+[linker](scalar.sator) collects declarations before parsing bodies,
+isolates the callee's local scope and expands calls into the same
+four-word MIR used by the scalar writer. Its memo table uses the
+function and actual MIR argument IDs, including zero-argument calls.
+It checks unused functions as well. The original `--scalar` mode
+continues to reject calls.
+
+```sh
+node tools/opera.mjs compiler.wasm examples/linked/main.sator --linked -o linked.wasm
+python3 tools/verify.py examples/linked/main.sator --contract examples/linked/spec.sator --wasm linked.wasm
+python3 tools/check_linked.py target/debug/tenet
+```
+
+The [synthetic example](../examples/linked/main.sator) calls a later
+definition twice with the same argument. The test checks the 512 possible
+input tuples, compares the exact output with Rust without optimization
+and asks Lean to reject a change in the callee. The reader itself can
+be reviewed with `--kernel --entry lower_linked` and the same two
+source files as `lower`. Expression and call nesting share the depth
+limit of 48. Each root permits 4096 call sites after expansion,
+66000 memo words and 4096 emitted instructions. A cycle, an unknown
+function, a type mismatch or a limit violation rejects translation.
+The scalar verdict proves the reconstructed linked result and laws
+for the specific module. The general linker algorithm is unproved.
+
 ## Standalone binary64 translation
 
 `--binary64` compiles the [binary64 frontend and writer](float.sator)
