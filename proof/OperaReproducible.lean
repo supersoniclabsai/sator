@@ -1,6 +1,6 @@
 import OperaScalarReview
 import OperaCallReview
-import OperaReference
+import OperaLaws64
 
 import OperaSourceBuild
 
@@ -50,6 +50,12 @@ theorem rebuild_reference {compiler src entry ref : String} {seed wasm elf ptx v
     rebuildFiles compiler src entry true library = some (seed,wasm,elf,ptx,verilog) :=
   rebuild_universal (reviewReference_sound ok).2.1
 
+theorem rebuild_laws {compiler src entry : String} {contracts : List String} {ref : Option String}
+    {seed wasm elf ptx verilog library : Data} {count : Nat}
+    (ok : reviewLaws compiler seed src entry contracts ref wasm elf ptx verilog library = some count) :
+    rebuildFiles compiler src entry true library = some (seed,wasm,elf,ptx,verilog) :=
+  rebuild_universal (reviewLaws_sound ok).2.2.1
+
 theorem reference_independent {compiler src entry ref other : String} {a w e p v b x y z r library : Data}
     (first : reviewReference compiler a src entry ref w e p v library)
     (second : reviewReference compiler b src entry other x y z r library) :
@@ -65,6 +71,7 @@ theorem call_matches_universal {compiler src entry out : String} {contracts inpu
     (a,w,e,p,v) = (b,x,y,z,r) :=
   Option.some.inj ((rebuild_call call).symm.trans (rebuild_universal universal))
 
+#print axioms rebuild_laws
 #print axioms rebuild_reference
 #print axioms reference_independent
 #print axioms rebuild_scalar

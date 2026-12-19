@@ -1,0 +1,5 @@
+law exact_product(a: F64, b: F64)
+  expected = (a + b) * (a - b)
+  actual = main(a, b)
+  bits_lo(actual) == bits_lo(expected) && bits_hi(actual) == bits_hi(expected)
+end
