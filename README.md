@@ -203,7 +203,15 @@ opera build examples/adder --target linux-x64
 
 The result is **16**. The law covers all 16 × 16 × 2 input combinations. `U1` through `U32` keep the low bits at the declared width. Widening the operands to `U5` before adding preserves the final carry.
 
-The [adder project](examples/adder/sator.sator) declares `verify`. Its build checks the law and the scalar backend certificate before publishing the executable, object, Wasm, Verilog, PTX and proof files in `examples/adder/build/`. The combinational Verilog module `st_ripple` uses 32-bit ports and masks the narrow inputs. FPGA synthesis and timing analysis are separate steps. See the [truth table tests](tests/truth_tables.rs).
+The [adder project](examples/adder/sator.sator) declares `verify`. Its build checks the law and the scalar backend certificate before publishing the executable, object, Wasm, Verilog, PTX and proof files in `examples/adder/build/`. The combinational Verilog module `st_ripple` uses 32-bit ports and masks the narrow inputs. For FPGA synthesis, install Yosys and run the command below. See the [truth table tests](tests/truth_tables.rs).
+
+```sh
+tenet fpga examples/adder -o adder-ice40.v
+```
+
+TENET first verifies the scalar certificate, including the exact Verilog bytes. It then asks Yosys to synthesize for iCE40, reload the resulting netlist with its cell models and prove that no input makes its output differ from the original Verilog. The optional output is written only after both checks succeed. Yosys and its cell models are trusted. This does not establish timing, place and route, or physical behavior on a board.
+
+Run `python3 tools/check_ice40.py target/debug/tenet` after `cargo build --locked` to check all 512 inputs against an independent sum in WebAssembly, RTL simulation and iCE40 cell simulation. The test uses Node, Icarus Verilog, Yosys and the pinned Lean version.
 
 ### What Lean checks
 

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 pub(super) mod batch;
 mod gpu;
+pub(super) mod ice40;
 pub(super) use gpu::{disassemble, Image};
 
 struct Stage(PathBuf);
@@ -36,6 +37,9 @@ impl Stage {
 impl Drop for Stage {
     fn drop(&mut self) {
         for name in [
+            "input.v",
+            "gates.v",
+            "ice40.ys",
             "module.c",
             "module.o",
             "module.ptx",

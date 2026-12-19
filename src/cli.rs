@@ -23,6 +23,7 @@ const TOOLS: &str = "\
 SATOR tools
   sator check file.sator ...
   sator prove file.sator ... [--contract reviewed.sator]
+  sator fpga file.sator ... [--entry name] [-o ice40.v]
   sator equiv file.sator ... [--entry name] [-o checked.lean]
   sator certificate file.sator ... [--entry name] [-o proof.lean]
   sator serve file.sator ... [--bind 127.0.0.1:8080] [--workers 4]
@@ -351,6 +352,7 @@ fn kernel_command(o: &Options, sources: &[(&str, &str)], session: &mut Session) 
 
 fn verified_output(o: &Options, checked: &tenet::Translations) -> Result<String> {
     match o.command.as_str() {
+        "fpga" => return opera::ice40::verify(&o.entry, &checked.verilog, o.output.as_deref()),
         "equiv" if o.output.is_none() => {
             return Ok(format!(
                 "Lean verified scalar result bytes, fusion and emitted payloads for {}",
@@ -396,7 +398,7 @@ impl Tool {
         match self {
             Self::Sator=>HELP,
             Self::Opera=>"OPERA · SATOR compiler\n  opera build [file.sator | directory]\n  opera check [file.sator]\n  opera help tools",
-            Self::Tenet=>"TENET · SATOR proof checker\n  tenet prove [file.sator | directory] [--contract spec.sator]\n  tenet equiv [file.sator] [--entry name]\n  tenet certificate file.sator [-o proof.lean]",
+            Self::Tenet=>"TENET · SATOR proof checker\n  tenet prove [file.sator | directory] [--contract spec.sator]\n  tenet equiv [file.sator] [--entry name]\n  tenet fpga [file.sator] [--entry name] [-o ice40.v]\n  tenet certificate file.sator [-o proof.lean]",
             Self::Arepo=>"AREPO · SATOR local package manager\n  arepo new NAME\n  arepo list [directory]\n  arepo check [directory]\n  arepo build [directory]"
         }
     }
@@ -408,7 +410,7 @@ fn run(tool: Tool) -> Result<String> {
         "-h" | "--help" | "help" if o.inputs.is_empty() => return Ok(tool.help().into()),
         "--version" | "-V" => return Ok(format!("{} {}", tool.name(), env!("CARGO_PKG_VERSION"))),
         "new" | "list" if tool == Tool::Arepo => return arepo::package(o),
-        "prove" | "equiv" | "certificate" | "lean" if tool == Tool::Tenet => {
+        "prove" | "equiv" | "fpga" | "certificate" | "lean" if tool == Tool::Tenet => {
             return arepo::execute(o)
         }
         "check" | "build" if tool == Tool::Arepo => return arepo::execute(o),
@@ -421,9 +423,9 @@ fn run(tool: Tool) -> Result<String> {
         "help" if o.inputs == ["tools"] => {
             return Ok(TOOLS.replace("sator ", &format!("{} ", tool.name())))
         }
-        "check" | "run" | "net" | "prove" | "equiv" | "certificate" | "lean" | "asm" | "link"
-        | "build" | "x86" | "verilog" | "ptx" | "serve" | "lib" | "obj" | "c" | "header"
-        | "rust" | "cuda" | "cubin" | "sass" | "tensor" | "reduce" => {}
+        "check" | "run" | "net" | "prove" | "equiv" | "fpga" | "certificate" | "lean" | "asm"
+        | "link" | "build" | "x86" | "verilog" | "ptx" | "serve" | "lib" | "obj" | "c"
+        | "header" | "rust" | "cuda" | "cubin" | "sass" | "tensor" | "reduce" => {}
         s => return Err(format!("unknown command {s}\n{HELP}")),
     }
     arepo::execute(o)
@@ -732,7 +734,7 @@ fn compile(o: Options, files: &[(String, String)], session: &mut Session) -> Res
     if batch && matches!(o.command.as_str(), "header" | "rust") {
         return output(&o, opera::batch::bindings(&f, o.command == "rust")?);
     }
-    if o.command == "equiv"
+    if matches!(o.command.as_str(), "equiv" | "fpga")
         || ((o.verified || session.certify_build || !o.contracts.is_empty())
             && (batch
                 || matches!(
