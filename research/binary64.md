@@ -15,3 +15,27 @@ Each F64 argument and result uses contiguous row-major doubles. The same NaN pub
 `outputs_equal` compares row-major lists of 64-bit words for any two engines and either reduction schedule on the same expression and inputs. The expression covers input, broadcasting, add, subtract, multiply, transpose, ReLU, either sum axis, matrix product and optional bias and activation. Each engine must satisfy `Strict` for the same reference operations, including its behavior on NaNs and signed zeros. The proof uses the product tile and unrolled reduction order theorems. It assumes the checked shapes and expression, the mapping of emitted instructions to operations and adherence to the arithmetic rules. It does not prove the frontend, physical execution or IEEE conformance of a particular device.
 
 [Integration tests](../tests/tensor64.rs) exercise the Rust and compiled C paths and check emitted GPU code. Assembling PTX or compiling a CUDA translation unit leaves hardware execution and synchronization to be tested on a device.
+
+## Integer arithmetic reference
+
+[Soft64.lean](../proof/Soft64.lean) interprets every finite binary64 magnitude
+as a natural number of units of 2⁻¹⁰⁷⁴. For addition and subtraction the
+integer counts share a scale. For multiplication, division and decimal
+conversion the model forms an exact ratio and rounds once. For square root
+it compares the squared midpoint with the exact radicand. Signed zeros,
+infinities and NaNs have explicit cases.
+
+Lean proves a half-step error bound with ties to even for the integer
+rounding operation, the significand range before rounding, the square root
+interval and an exact sign-and-magnitude round trip for every finite input.
+[Soft64Tensor.lean](../proof/Soft64Tensor.lean) proves the tensor engine laws
+for these specific operations and equal published bits under the two
+modeled schedules. This instantiation needs no hardware arithmetic premise.
+Applying the result to an actual device still requires the device and
+compiler to implement these operations. A complete formal comparison with
+the IEEE 754 standard remains open.
+
+Run `python3 tools/check_soft64.py` to compare 5,704 synthetic rows with
+host arithmetic. The corpus includes boundary encodings, signed NaNs, exact
+decimal midpoints and seeded random words. Comparisons use canonical NaNs
+and preserve the sign of zero.

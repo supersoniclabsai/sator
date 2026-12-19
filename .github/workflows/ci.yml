@@ -60,6 +60,8 @@ jobs:
         run: cargo +stable test --locked --no-fail-fast -- --ignored --test-threads=1
       - name: Audit core theorem dependencies
         run: python3 tools/proofs.py --core
+      - name: Compare integer binary64 reference with host arithmetic
+        run: python3 tools/check_soft64.py
       - name: Check independent Lean verdicts and tampered bundles
         run: python3 tools/check_verdict.py target/debug/tenet
       - name: Reproduce OPERA comparison rules and check the exact Rust module
