@@ -125,4 +125,35 @@ theorem scalar_sound {compiler src entry : String} {seed wasm : Data} {contracts
 
 #print axioms sound
 #print axioms scalar_sound
-end Sator.OperaPipeline.Trace
+
+/-- A rebuilt scalar writer runs on the very MIR returned by lower_linked
+    and supplied to scalar_wasm inside the unified compiler. -/
+theorem scalar_writer {compiler reader writer src entry : String} {seed wasm : Data}
+    {contracts : List String} {bytes : List UInt8}
+    (trace : scalar compiler seed src entry contracts wasm = .ok ())
+    (back : rebuild compiler seed writer "compile" = .ok ())
+    (output : build reader (some writer) src entry contracts = .ok bytes) :
+    Compilation.Generates compiler seed src ("scalar:" ++ entry) wasm ∧
+    ∃ book root mir, VerifySource.read [src] contracts = .ok book ∧
+      book.defs.find? (·.name == entry) = some root ∧ wire root = some mir ∧
+      Observed compiler seed src ("scalar:" ++ entry) wasm (scalarPlan src entry mir wasm) ∧
+      Ran reader "lower_linked" (request src entry) mir ∧
+      Reproduced compiler seed writer "compile" mir (bytes.map UInt8.toNat) := by
+  obtain ⟨gen,book,root,mir,source,found,wired,seen⟩ := scalar_sound trace
+  have link : linked reader writer src entry contracts = .ok (bytes.map UInt8.toNat) := build_sound output
+  obtain ⟨other,m,data,read,chosen,lowered,encoded,written⟩ := linked_sound link
+  have eq : other = book := Except.ok.inj (read.symm.trans source)
+  subst other
+  have sel : m = root := Option.some.inj (chosen.symm.trans found)
+  subst m
+  have same : data = mir := Option.some.inj (encoded.symm.trans wired)
+  subst data
+  refine ⟨gen,book,root,mir,source,found,wired,seen,lowered,?_⟩
+  simp only [scalar,source,found,wired] at trace
+  unfold inspect at trace
+  split at trace
+  · contradiction
+  rename_i n fixed
+  exact reproduced fixed back written
+
+#print axioms scalar_writer
