@@ -180,6 +180,60 @@ theorem tail_counter {p : Plan Q} {q last : Q} {count ticks : Nat}
   refine ⟨?_, tail_progress chain (Nat.le_refl _)⟩
   simp [continuation, List.drop_add_one_eq_tail_drop]
 
+/-! Reverse the worker assignment on odd rows. The source position
+and the slot holding a result do not change. -/
+
+def route (width row col : Nat) : Nat :=
+  if row % 2 = 0 then col else width - col - 1
+
+theorem route_bounds {width col : Nat} (row : Nat) (valid : col < width) :
+    route width row col < width := by unfold route; split <;> omega
+
+theorem route_inverse {width col : Nat} (row : Nat) (valid : col < width) :
+    route width row (route width row col) = col := by
+  unfold route
+  split <;> omega
+
+theorem route_unique {width a b : Nat} (row : Nat) (va : a < width) (vb : b < width)
+    (same : route width row a = route width row b) : a = b := by
+  rw [← route_inverse row va, same, route_inverse row vb]
+
+theorem first_row {width col : Nat} (valid : col < width) :
+    route width 0 col = col ∧ route width 0 col < width := by
+  exact ⟨rfl, valid⟩
+
+theorem recover_slot (job width : Nat) (pos : 0 < width) :
+    let worker := route width (job / width) (job % width)
+    worker < width ∧
+      width * (job / width) + route width (job / width) worker = job := by
+  have ok := Nat.mod_lt job pos
+  refine ⟨route_bounds _ ok, ?_⟩
+  rw [route_inverse _ ok]
+  exact Nat.div_add_mod job width
+
+theorem padded_size (bytes count : Nat) (bound : count ≤ 16) :
+    let padded := (bytes + 127) / 128 * 128
+    bytes ≤ padded ∧ padded % 128 = 0 ∧ (padded-bytes)*count ≤ 2032 := by
+  dsimp only
+  refine ⟨by omega, by omega, ?_⟩
+  exact Nat.mul_le_mul (show (bytes+127)/128*128 - bytes ≤ 127 by omega) bound
+
+/-- Base and stride are measured in whole lines. Byte offsets a and b
+are nonnegative, and only a needs an explicit upper bound. -/
+theorem separate_lines {line i j : Nat} (base stride a b : Nat)
+    (positive : 0 < line) (order : i < j) (inside : a < stride*line) :
+    ((base+i*stride)*line + a)/line < ((base+j*stride)*line + b)/line := by
+  apply Nat.lt_of_lt_of_le (m := base+j*stride)
+  · rw [Nat.div_lt_iff_lt_mul positive]
+    have le := Nat.mul_le_mul_right stride order
+    rw [Nat.succ_mul] at le
+    have space : base+(i*stride+stride) ≤ base+j*stride := by omega
+    have room := Nat.mul_le_mul_right line space
+    rw [← Nat.add_assoc, Nat.add_mul] at room
+    omega
+  · rw [Nat.le_div_iff_mul_le positive]
+    omega
+
 #print axioms cut_and_run
 #print axioms resume
 #print axioms account
@@ -203,4 +257,11 @@ theorem tail_counter {p : Plan Q} {q last : Q} {count ticks : Nat}
 #print axioms tail_destination
 #print axioms tail_capacity
 #print axioms tail_counter
+#print axioms route_bounds
+#print axioms route_inverse
+#print axioms route_unique
+#print axioms first_row
+#print axioms recover_slot
+#print axioms padded_size
+#print axioms separate_lines
 end Sator.ForkExecution

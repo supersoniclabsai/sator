@@ -139,6 +139,9 @@ struct Return {
     nodes: usize,
 }
 
+// Keep the frequently written counters and pending query of one lane off
+// its neighbors' cache lines. Only the header gets additional padding.
+#[repr(align(128))]
 struct Lane {
     // The root, or the child of a tail frame whose words were released.
     pending: Option<Query>,
@@ -237,10 +240,21 @@ fn batch(code: &impl Code, jobs: Vec<&mut Lane>, credit: usize) -> Result<usize>
     Ok(spent)
 }
 
+// Alternate direction so the first and last siblings in a row do not
+// always land on the same workers. Return slots stay in source order.
+fn route(index: usize, workers: usize) -> usize {
+    let column = index % workers;
+    if (index / workers) & 1 == 0 {
+        column
+    } else {
+        workers - column - 1
+    }
+}
+
 fn team(code: &impl Code, jobs: Vec<&mut Lane>, count: usize, credit: usize) -> Result<usize> {
     let mut groups = (0..count).map(|_| Vec::new()).collect::<Vec<_>>();
     for (i, lane) in jobs.into_iter().enumerate() {
-        groups[i % count].push(lane);
+        groups[route(i, count)].push(lane);
     }
     thread::scope(|scope| {
         let mut handles = Vec::with_capacity(count - 1);
@@ -353,4 +367,30 @@ pub(super) fn run(code: &impl Code, args: &[u32], limits: Limits) -> Result<u32>
         );
     }
     Ok(answer.value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn partial_rows_keep_workers_isolated_and_return_slots_unique() {
+        assert_eq!(std::mem::align_of::<Lane>(), 128);
+        assert_eq!(std::mem::size_of::<Lane>() % 128, 0);
+        for jobs in 1..=WIDTH {
+            for workers in 1..=jobs {
+                let mut counts = vec![0; workers];
+                for i in 0..jobs {
+                    let row = i / workers;
+                    let worker = route(i, workers);
+                    assert_eq!(counts[worker], row);
+                    assert_eq!(row * workers + route(row * workers + worker, workers), i);
+                    counts[worker] += 1;
+                }
+                assert!(counts
+                    .iter()
+                    .all(|&n| n >= jobs / workers && n <= jobs.div_ceil(workers)));
+            }
+        }
+    }
 }
