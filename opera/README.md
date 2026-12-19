@@ -16,8 +16,8 @@ python3 tools/check_wasm_bootstrap.py target/debug/tenet
 ```
 
 The [host](../src/cli/opera/bootstrap.rs) validates operand types and
-references, then serializes little-endian U32 words. Four header words
-give name length, arity, instruction count and result ID. Name bytes and
+references, then serializes little-endian U32 words. Five header words
+give name length, arity, instruction count, result ID and result type. Name bytes and
 parameter tags follow, one per word. Every instruction has a tag and
 three payload words. The tags 0, 1 and 2 represent word, Bool and select.
 The remaining tags denote MIR operators. Only the embedded SATOR source
@@ -25,6 +25,18 @@ is compiled with OPERA's kernel frontend and host `rustc` (or
 `SATOR_RUSTC`). User MIR travels in a separate file as data. This adds
 a host compilation to certified scalar Wasm builds. Ordinary uncertified
 scalar builds still use the Rust emitter directly.
+
+The SATOR loop independently infers the type of every destination while
+emitting. It rejects forward references, mixed operands, arithmetic or
+ordering on Bool, non-Boolean guards, mismatched branches and an incorrect
+declared result type. Bit operations and equality support both types.
+[OperaTypes.same_check](../proof/OperaTypes.lean) proves equivalence between
+the numeric tag model and `Core.check` on linked instructions.
+`writer_sound` applies `check_sound` to the accepted type table and
+establishes a well-typed result for every valid input. The [capacity
+proof](../proof/OperaBuffers.lean) bounds the body by the allocated
+`16 + 11 * parameter_count + 17 * instruction_count` bytes and proves the
+capacity fits in U32. This is a size bound on the functional model.
 
 The output must equal every byte of the Rust reference module checked
 by the translation certificate. A compilation failure, malformed output

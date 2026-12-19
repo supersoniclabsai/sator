@@ -18,6 +18,7 @@ fn mir(f: &Function) -> Result<Vec<u8>> {
         f.params.len() as u32,
         f.body.len() as u32,
         f.result as u32,
+        u32::from(f.ret == Ty::Bool),
     ];
     words.extend(f.name.bytes().map(u32::from));
     words.extend(f.params.iter().map(|(_, t)| u32::from(*t == Ty::Bool)));
@@ -87,3 +88,5 @@ pub(in crate::cli) fn compile(f: &Function, checked: &[u8]) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod typing;
