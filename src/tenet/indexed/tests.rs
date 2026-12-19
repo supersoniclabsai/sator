@@ -33,6 +33,151 @@ fn complete_contracts() {
     }
 }
 
+#[test]
+fn a_shared_plan_controls_the_schedule_and_native_sweeps() {
+    let shift = read(SWEEP).unwrap();
+    let fused = shift.plan(true);
+    let [Stage::Group { first, rest }] = &fused.stages[..] else {
+        panic!("expected one fused sweep");
+    };
+    assert_eq!(rest.len(), 1);
+    // Saving a local loads the field once. Reading that local is free.
+    assert_eq!((plan::cost(first), plan::cost(rest[0])), (6, 3));
+    let separate = shift.plan(false);
+    let fused_proof = fused.obligations();
+    let separate_proof = separate.obligations();
+    let (source, fused_plan) = fused_proof.script().split_once("def stPlan ").unwrap();
+    let (plain_source, plain_plan) = separate_proof.script().split_once("def stPlan ").unwrap();
+    assert_eq!(source, plain_source);
+    assert_eq!(fused_plan.matches(".group ").count(), 1);
+    assert_eq!(plain_plan.matches(".group ").count(), 2);
+    let code = fused.rust();
+    assert_eq!(code.matches("workers.sweep(").count(), 1);
+    assert!(code.contains("workers.sweep(mem, 2, 9,"));
+    let plain = separate.rust();
+    assert_eq!(plain.matches("workers.sweep(").count(), 2);
+    for cost in [6, 3] {
+        assert!(plain.contains(&format!("workers.sweep(mem, 1, {cost},")));
+    }
+    assert!(!read(MOVE).unwrap().plan(true).rust().contains("Workers"));
+}
+
+#[test]
+fn point_assignment_separates_fused_groups_in_both_backends() {
+    let source = include_str!("../../../benchmarks/checked/mixed.sator");
+    let proc = read(source).unwrap();
+    let plan = proc.plan(true);
+    assert!(matches!(
+        &plan.stages[..],
+        [Stage::Group { rest: a, .. }, Stage::Point(..), Stage::Group { rest: b, .. }]
+            if a.len() == 2 && b.len() == 2
+    ));
+    let code = plan.rust();
+    let (before, after) = code.split_once("mem[_p3][0] = ").unwrap();
+    assert!(before.contains("workers.sweep(mem, 3, 19,"));
+    assert!(after.contains("workers.sweep(mem, 3, 18,"));
+    let proof = plan.obligations();
+    let (_, stages) = proof.script().split_once("def stPlan ").unwrap();
+    let (before, after) = stages.split_once(".point p3 ").unwrap();
+    assert_eq!(before.matches(".group ").count(), 1);
+    assert_eq!(after.matches(".group ").count(), 1);
+}
+
+#[test]
+#[ignore = "requires Lean 4.36.0"]
+fn lean_rejects_missing_sweeps_reordered_updates_and_duplicate_columns() {
+    fn rejected(proof: Obligations, tactic: &str) {
+        let error = proof.verify().unwrap_err();
+        assert!(error.starts_with("unproved obligations\n"), "{error}");
+        assert!(error.contains(tactic), "{error}");
+    }
+
+    let shift = read(SWEEP).unwrap();
+    let mut lost = shift.plan(true);
+    let [Stage::Group { rest, .. }] = &mut lost.stages[..] else {
+        panic!("expected one fused sweep");
+    };
+    assert_eq!(rest.len(), 1);
+    rest.clear();
+    rejected(lost.obligations(), "rfl");
+
+    let mix = read(MIX).unwrap();
+    let mut swapped = mix.plan(true);
+    swapped.stages.swap(0, 1);
+    rejected(swapped.obligations(), "rfl");
+
+    // Keep each Fin value in bounds and break only the schema's coverage.
+    let mut duplicate = shift.obligations();
+    let column = "⟨⟨2, by decide⟩, .u64⟩";
+    let start = duplicate.text.find("def stSchema ").unwrap();
+    let field = start + duplicate.text[start..].find(column).unwrap();
+    duplicate
+        .text
+        .replace_range(field..field + column.len(), "⟨⟨1, by decide⟩, .u64⟩");
+    rejected(duplicate, "decide");
+}
+
+// Compile the same worker implementation that is embedded into an executable.
+#[allow(dead_code)]
+mod workers {
+    use std::io::Write;
+    type Result<T> = std::result::Result<T, &'static str>;
+    include!("workers.rs");
+
+    #[test]
+    fn slot_selection_checks_the_cutoff_before_dividing_rows() {
+        let pool = Workers {
+            limit: 256,
+            stats: false,
+        };
+        assert_eq!(pool.slots(0, 65_536), 1);
+        assert_eq!(pool.slots(999_999, 3), 1);
+        assert_eq!(pool.slots(1_000_000, 3), 2);
+        assert_eq!(pool.slots(1_048_576, 65_536), 256);
+        pool.sweep::<1>(&mut [], 1, 3, |_| panic!("empty sweep"))
+            .unwrap();
+    }
+
+    #[test]
+    fn caller_and_scoped_threads_cover_uneven_blocks_once() {
+        let pool = Workers {
+            limit: 4,
+            stats: false,
+        };
+        let caller = std::thread::current().id();
+        let mut rows = [[0, 0]; 101];
+        pool.sweep(&mut rows, 1, 65_536, |row| {
+            row[0] += 1;
+            row[1] = u64::from(std::thread::current().id() == caller);
+        })
+        .unwrap();
+        for (i, row) in rows.iter().enumerate() {
+            assert_eq!(*row, [1, u64::from(i < 26)]);
+        }
+    }
+
+    #[test]
+    #[cfg(panic = "unwind")]
+    fn failed_workers_are_all_joined_without_retrying_writes() {
+        let pool = Workers {
+            limit: 4,
+            stats: false,
+        };
+        let mut rows = std::array::from_fn::<_, 100, _>(|i| [i as u64, 0]);
+        let result = pool.sweep(&mut rows, 1, 60_000, |row| {
+            row[1] += 1;
+            // Two failing threads expose an early return on the first join.
+            if matches!(row[0], 25 | 50) {
+                panic!("simulated row failure");
+            }
+        });
+        assert_eq!(result, Err("row worker failed"));
+        for [i, visits] in rows {
+            assert_eq!(visits, u64::from(i <= 25 || i == 50 || i >= 75));
+        }
+    }
+}
+
 fn malformed(src: &str, old: &str, new: &str, why: &str) {
     let changed = src.replacen(old, new, 1);
     assert_ne!(changed, src);
