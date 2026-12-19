@@ -7,7 +7,8 @@ open Sator.FloatSource
 
 open Lean in
 run_cmd do
-  for decl in [`Sator.FloatSource.Gpu.Primitive.sound, `Sator.FloatSource.Machine.Primitive.sound, `Sator.FloatSource.accepted_sound, `Sator.FloatSource.Web.direct_sound,
+  for decl in [`Sator.FloatSource.Circuit.Primitive.sound,
+               `Sator.FloatSource.Gpu.Primitive.sound, `Sator.FloatSource.Machine.Primitive.sound, `Sator.FloatSource.accepted_sound, `Sator.FloatSource.Web.direct_sound,
                `Sator.FloatSource.Web.accepted_wasm_sound, `Sator.FloatSource.Machine.run_sound,
                `Sator.FloatSource.Machine.bundle_direct, `Sator.FloatSource.Gpu.sound,
                `Sator.FloatSource.Circuit.sound, `Sator.FloatSource.Native.sound] do
@@ -63,12 +64,19 @@ def main (args : List String) : IO Unit := do
   let (paths,rest) := paths.span (fun path => path != "observe" && path != "predict" && path != "all-inputs")
   unless 0 < n && n ≤ paths.length && paths.length ≤ 64 do throw (IO.userError "invalid file count")
   if rest == ["all-inputs"] then
-    unless (dir == "--direct-wasm" || dir == "--direct-ptx") && n == paths.length do
+    unless (dir == "--direct-wasm" || dir == "--direct-ptx" || dir == "--direct-verilog") && n == paths.length do
       throw (IO.userError "all-input review requires direct Wasm and no contracts")
     let some path := wasm | throw (IO.userError "missing Wasm file")
     let sources ← paths.mapM source
     let bytes ← readBytes path 1048576
     let raw := bytes.data.toList.map UInt8.toNat
+    if let some target := rtl then
+      let image ← readBytes target 1048576
+      let lib ← readBytes "hardware.v" 131072
+      unless Circuit.Primitive.check (lib.data.toList.map UInt8.toNat) sources name raw
+          (image.data.toList.map UInt8.toNat) do
+        throw (IO.userError "unsupported binary64 primitive or mismatched Wasm or Verilog artifact")
+      return ← IO.println "TENET_ACCEPT binary64-all-inputs-verilog 0"
     if let some target := ptx then
       let image ← readBytes target 1048576
       unless Gpu.Primitive.check sources name raw (image.data.toList.map UInt8.toNat) do

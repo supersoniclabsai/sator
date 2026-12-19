@@ -132,13 +132,7 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
     if o.all_inputs
         && (!o.binary64
             || o.wasm_file.is_none()
-            || matches!(
-                o.standalone,
-                Some((
-                    crate::cli::Standalone::Elf | crate::cli::Standalone::Verilog,
-                    _
-                ))
-            )
+            || matches!(o.standalone, Some((crate::cli::Standalone::Elf, _)))
             || o.evidence.is_some()
             || !o.contracts.is_empty()
             || o.observed.is_some()
@@ -147,7 +141,7 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
             || o.tensor_wasm)
     {
         return Err(
-            "--all-inputs requires --binary64 and direct Wasm with optional PTX, without contracts or observations"
+            "--all-inputs requires --binary64 and direct Wasm with optional PTX or Verilog, without contracts or observations"
                 .into(),
         );
     }
@@ -262,10 +256,13 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
         ));
     }
     if o.all_inputs {
-        let scope = if o.standalone.is_some() {
-            "direct Wasm and modeled PTX batch lanes"
-        } else {
-            "direct Wasm"
+        let scope = match o.standalone {
+            Some((crate::cli::Standalone::Ptx, _)) => "direct Wasm and modeled PTX batch lanes",
+            Some((crate::cli::Standalone::Verilog, _)) => "direct Wasm and modeled Verilog ROM",
+            Some((crate::cli::Standalone::Elf, _)) => {
+                return Err("unsupported universal ELF review".into())
+            }
+            None => "direct Wasm",
         };
         return Ok(format!(
             "verified binary64 {} for all pairs of F64 input bits ({scope}){traced}",
@@ -607,6 +604,7 @@ impl Reviewer {
             match dir {
                 "--direct-wasm" => "binary64-all-inputs",
                 "--direct-ptx" => "binary64-all-inputs-ptx",
+                "--direct-verilog" => "binary64-all-inputs-verilog",
                 _ => return Err("unsupported universal binary64 target".into()),
             }
         } else if o.compiler_wasm.is_some() {
