@@ -188,7 +188,7 @@ end";
 }
 
 #[test]
-fn gpu_rejects_computed_dimensions_and_erases_simple_witnesses() {
+fn gpu_checks_computed_dimensions_and_erases_simple_witnesses() {
     let plain = "kernel def witness(n:U32, i:Fin(n)):Sigma(k:U32,Fin(k))
   return pack(n,i)
 end
@@ -200,8 +200,8 @@ kernel def main():U32
   return par_sum(5,item,5)
 end";
     let m = kernel::parse(&[("witness.sator", plain)]).unwrap();
-    m.cuda("main").unwrap();
-    m.ptx("main").unwrap();
+    assert!(!m.cuda("main").unwrap().contains("dimension overflow"));
+    assert!(!m.ptx("main").unwrap().contains("DIMENSION_OVERFLOW"));
     assert!(!m.rust("main").unwrap().contains("dimension overflow"));
     let computed = "kernel def lane(i:Fin(n*3), n:U32):U32
   return i
@@ -210,11 +210,7 @@ kernel def main():U32
   return par_sum(15,lane,5)
 end";
     let m = kernel::parse(&[("gpu.sator", computed)]).unwrap();
-    for error in [
-        m.cuda("main").unwrap_err(),
-        m.ptx("main").unwrap_err(),
-        m.gpu_host("main", &[]).unwrap_err(),
-    ] {
-        assert!(error.contains("computed dimensions"), "{error}");
-    }
+    assert!(m.cuda("main").unwrap().contains("failure = 3u;"));
+    assert!(m.ptx("main").unwrap().contains("bra DIMENSION_OVERFLOW;"));
+    assert!(m.gpu_host("main", &[]).unwrap_err().contains("CUDA ELF"));
 }
