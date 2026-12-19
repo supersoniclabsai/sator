@@ -62,6 +62,43 @@ theorem rom (left : Bool) (x y : Word) (s : Circuit.State) :
   cases left <;> simp [code,result,Circuit.issue,Gpu.decodeOp,Gpu.Alu.arity,guard,
     Array.extract_push,Array.getElem?_push,Gpu.Alu.eval]
 
+/-- PTX word shifts clamp the count. OPERA emits a mask before the shift. -/
+def clamped (left : Bool) (x y : Word) : Word :=
+  if y.toNat < 32 then (if left then x <<< y.toNat else x >>> y.toNat) else 0
+
+theorem masked_lane (left : Bool) (x y : Word) (z : Bits) :
+    Gpu.Alu.eval (x.setWidth 64) (y.setWidth 64) z (alu left) =
+      some ((clamped left x (y &&& 31)).setWidth 64) := by
+  simp only [(lane left x y z).2, clamped, ite_true, (mask y).1, result,
+    Nat.mod_lt _ (by decide : 0 < 32)]
+
+theorem masked_text (d : Nat) (left : Bool) :
+    let a := "%s" ++ toString d
+    let b := "%s" ++ toString (d+1)
+    let name := if left then "shl.b32" else "shr.u32"
+    (alu left).line d =
+      s!"cvt.u32.u64 %u, {a};\ncvt.u32.u64 %v, {b};\n" ++ "" ++
+      "and.b32 %v, %v, 31;\n" ++ s!"{name} %u, %u, %v;\ncvt.u64.u32 {a}, %u;\n" := by
+  cases left <;> rfl
+
+/-- Word-level identity behind examples/shifts64, including n > 32.
+    This does not quantify over parsing or whole-program execution. -/
+theorem rotation (lo hi n : Word) :
+    let k := n &&& 31
+    ((result true lo n ||| result false lo (32 - n)) ^^^ hi) =
+    ((result true lo k ||| result false lo ((32 - k) &&& 31)) ^^^ hi) := by
+  have left : (n &&& 31).toNat % 32 = n.toNat % 32 := by
+    rw [(mask n).1, Nat.mod_mod]
+  have right : (((32 : Word) - (n &&& 31)) &&& 31).toNat % 32 = ((32 : Word) - n).toNat % 32 := by
+    rw [(mask _).1, Nat.mod_mod, BitVec.toNat_sub, BitVec.toNat_sub, (mask n).1]
+    have h := n.isLt
+    have c : (32 : Word).toNat = 32 := rfl
+    omega
+  simp only [result,left,right,ite_true,Bool.false_eq_true,ite_false]
+
+#print axioms masked_lane
+#print axioms masked_text
+#print axioms rotation
 #print axioms mask
 #print axioms rom
 #print axioms source

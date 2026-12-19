@@ -6,6 +6,8 @@ open Sator.OperaPipeline
 open Lean in
 run_cmd do
   for decl in [`Sator.FloatSource.WordShift.mask, `Sator.FloatSource.WordShift.source,
+               `Sator.FloatSource.WordShift.masked_lane, `Sator.FloatSource.WordShift.masked_text,
+               `Sator.FloatSource.WordShift.rotation,
                `Sator.FloatSource.WordShift.wasm, `Sator.FloatSource.WordShift.x86,
                `Sator.FloatSource.WordShift.lane, `Sator.FloatSource.WordShift.rom,
                `Sator.OperaPipeline.Trace.Observed.linear,
