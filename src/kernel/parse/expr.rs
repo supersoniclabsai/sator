@@ -138,7 +138,11 @@ impl<'a> Parser<'a, '_> {
             }
             "!" | "~" | "-" => {
                 let mut child = self.expr(11, depth + 1)?;
-                if self.implicit && text == "-" && child.ty == Ty::U32 {
+                if self.implicit
+                    && text == "-"
+                    && child.contextual
+                    && matches!(child.ty, Ty::U32 | Ty::U64)
+                {
                     literals::at_type(&mut child, &Ty::I32);
                 }
                 if !matches!(
@@ -366,7 +370,9 @@ impl<'a> Parser<'a, '_> {
             ("min" | "max", [x, y]) | ("select", [_, x, y]) => literals::pair(x, y),
             ("I32", [v]) => literals::at_type(v, &Ty::I32),
             ("I64", [v]) => literals::at_type(v, &Ty::I64),
-            ("abs", [v]) if v.ty == Ty::U32 => literals::at_type(v, &Ty::I32),
+            ("abs", [v]) if v.contextual && matches!(v.ty, Ty::U32 | Ty::U64) => {
+                literals::at_type(v, &Ty::I32)
+            }
             ("Nat", [v]) if v.contextual && v.ty.signed() => {
                 return self
                     .input
