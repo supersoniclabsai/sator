@@ -49,3 +49,25 @@ for (const [n, value] of [[0, 7], [1, 0xffffffff], [129, 0], [257, 42], [1024, 0
 for (const [ptr, n, value] of vectors) verify(view, ptr, n, value);
 assert.equal(view.getUint32(next, true), 0);
 console.log('synthetic Wasm heap:', checked, 'elements checked, 7 vectors, 6 expected traps');
+
+// Synthetic kernel mirroring the interleaved allocations in KernelLinearCases.
+// The third allocation happens after the copy and must preserve both vectors.
+const interleaved = Buffer.from(`kernel def main(x: U32): Array(U32)
+  first = buffer(2, 7)
+  first[1] = x
+  second = buffer(1, 0)
+  second[0] = first[1]
+  third = buffer(1, first[0])
+  return third
+end
+`);
+const mixed = new WebAssembly.Module(compileSource(compiler, interleaved, 'main'));
+const instance = new WebAssembly.Instance(mixed).exports;
+const heap = new DataView(instance.memory.buffer);
+for (const [i, x] of [42, 0xffffffff, 0].entries()) {
+  const base = start + 28 * i;
+  assert.equal(instance.main(x), base + 20);
+  const expected = [2, 7, x, 1, x, 1, 7, 0];
+  for (const [j, word] of expected.entries()) assert.equal(heap.getUint32(base + 4 * j, true), word);
+}
+console.log('synthetic Wasm interleaved stores and allocations: 3 calls, 9 vectors');
