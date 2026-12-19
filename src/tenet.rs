@@ -295,6 +295,9 @@ pub(crate) fn kernel_wasm_model() -> String {
         include_str!("../proof/WasmBytes.lean"),
         include_str!("../proof/KernelSource.lean"),
         include_str!("../proof/KernelWasm.lean"),
+        include_str!("../proof/KernelMachine.lean"),
+        include_str!("../proof/KernelDecode.lean"),
+        include_str!("../proof/KernelReplay.lean"),
     ] {
         append_module(&mut model, file);
     }

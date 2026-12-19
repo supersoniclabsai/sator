@@ -50,10 +50,11 @@ Review the compiler itself separately before running it.
 ## Independent bootstrap review
 
 ```sh
-python3 tools/verify.py opera/compiler.sator --kernel --entry compile --wasm compiler.wasm
-target/debug/tenet verify opera/compiler.sator --kernel --entry compile --wasm second.wasm
+python3 tools/verify.py opera/compiler.sator --self-host --wasm compiler.wasm
+target/debug/tenet verify opera/compiler.sator --self-host --wasm second.wasm
 python3 tools/verify.py opera/wasm.sator --kernel --entry compile --wasm backend.wasm
 python3 tools/check_kernel_host.py target/debug/tenet
+python3 tools/check_replay.py target/debug/tenet
 ```
 
 The reviewer reads the original sources in command-line order, joined by
@@ -72,9 +73,22 @@ runtime routines, the heap layout and exports. The printed number counts
 source functions. This mode rejects contracts, observations, evidence
 directories and `--binary64`.
 
+`--self-host` adds a fixed point check for one compiler source with a
+`compile(Array(U32)): Array(U32)` entry. After full image comparison,
+[KernelDecode](../proof/KernelDecode.lean) recovers locals and operations
+from all Wasm bodies, taking the function signatures and instruction
+counts from the independent source reader. The decoder checks the exact
+runtime routines. It operates only on this canonical encoding.
+[KernelMachine](../proof/KernelMachine.lean) executes the decoded methods
+on the UTF-8 bytes of the entry and source. [replay_sound](../proof/KernelReplay.lean)
+requires the ordinary translation verdict, equality of decoded and
+reconstructed methods, and byte-for-byte reproduction of the supplied
+module. Limits include 4096 instructions per method, 512 suspended calls
+and 64 million interpreter steps. Traps and budget exhaustion reject.
+
 `opera bootstrap --verified opera/compiler.sator -o compiler.wasm`
-runs the embedded seed implementation and checks the result against
-the independently supplied source before writing the destination. The
+runs the embedded seed implementation and requires this self-hosting
+verdict against the independently supplied source before writing the destination. The
 supplied file is read as data. Omitting it in verified mode or changing
 a helper so its translation differs leaves the output absent. The
 unverified form is `opera bootstrap -o compiler.wasm`. To check a
@@ -83,10 +97,14 @@ Python command above. The integrated command trusts its own launcher,
 embedded Lean model, staging directory and final write.
 
 For translation identity, trust the reviewed Lean source and kernel,
-Lean execution, launcher and file I/O. The standalone reviewer does not
-run the module or load compiler-supplied Lean code. The seed compiler
+Lean execution, launcher and file I/O. The standalone reviewer executes
+the decoded operations in Lean only in self-host mode. It never loads
+compiler-supplied Lean code or invokes a host Wasm engine. The seed compiler
 and Rust toolchain need not be trusted for byte identity.
 
+[KernelStore](../proof/KernelStore.lean) relates the interpreter's dense
+word array to the runtime memory model for initialization, successful
+reads, writes and allocation, capacity failure and checked indexing.
 [KernelHeap](../proof/KernelHeap.lean) models the allocation bytes through
 the heap cursor update. Given a valid cursor and writable heap words,
 insufficient capacity traps. Otherwise the length word is stored, other

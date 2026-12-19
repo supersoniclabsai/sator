@@ -225,7 +225,11 @@ Keep the original inputs and the verifier under independent control.
 Use `tenet verify opera/compiler.sator --kernel --entry compile --wasm compiler.wasm`
 to check the compiler itself. See [independent bootstrap review](../opera/README.md#independent-bootstrap-review)
 for the standalone command, the supported subset and trust assumptions. This
-checks the complete translation to canonical Wasm. The count in this mode
+checks the complete translation to canonical Wasm. To also replay the compiler
+on its own source, use `--self-host` in place of `--kernel --entry compile`.
+Lean reconstructs and decodes all methods and requires an identical output
+module. This proves a fixed point for one input, leaving general compiler
+correctness and real engine execution outside the claim. The count in this mode
 is the number of source functions. Contracts and observed results require
 the scalar or binary64 modes.
 
