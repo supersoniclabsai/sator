@@ -97,6 +97,7 @@ def verifier(
             visit("OperaScalarReview")
             driver = ROOT / "verifier/PortableScalarMain.lean"
         elif portable:
+            visit("FloatShift")
             visit("OperaFiles")
             visit("OperaSlotReference")
             visit("OperaCallReview")
@@ -116,6 +117,7 @@ def verifier(
             visit("TensorPortable")
             driver = ROOT / "verifier/TensorMain.lean"
         elif binary64:
+            visit("FloatShift")
             visit("FloatLawTarget")
             driver = ROOT / "verifier/FloatMain.lean"
         else:

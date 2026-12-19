@@ -430,6 +430,7 @@ fn append_float_modules(model: &mut String) {
         include_str!("../proof/FloatCircuitPrimitive.lean"),
         include_str!("../proof/FloatX86.lean"),
         include_str!("../proof/FloatElf.lean"),
+        include_str!("../proof/FloatShift.lean"),
         include_str!("../proof/FloatX86Ops.lean"),
         include_str!("../proof/FloatX86Primitive.lean"),
         include_str!("../proof/FloatLaw.lean"),

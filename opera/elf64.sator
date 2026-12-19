@@ -128,6 +128,12 @@ kernel def alu2(out: Mut(U32), op: U32): Bool
   end
   # x in rax, y in rcx. Unsigned word operations clear the top half.
   pair(out, 0x498b47f8, 0x498b0f)
+  # shl/shr eax, cl use the low five count bits and clear the high word.
+  if op == 0x74 || op == 0x76
+    text(out, select(op == 0x74, 0xd3e0, 0xd3e8))
+    save_top(out)
+    return true
+  end
   if op >= 0x46 && op <= 0x4f
     text(out, 0x39c8)
     cc = select(op == 0x46, 0x94, select(op == 0x47, 0x95, select(op == 0x49, 0x92, select(op == 0x4b, 0x97, select(op == 0x4d, 0x96, 0x93)))))

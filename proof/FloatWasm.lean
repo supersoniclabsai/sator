@@ -27,6 +27,7 @@ def opcode (w : Nat) (op : String) : Option Nat :=
   else
     match op with
     | "/" => some 0x6e | "%" => some 0x70
+    | "<<" => some 0x74 | ">>" => some 0x76
     | _ => (VerifySource.kernelBin op).map (fun p => Wasm.opcode p.1)
 
 def builtinCode (base w out : Nat) (op : String) : Option Data := do

@@ -76,7 +76,9 @@ def intrinsic (op : String) (ts : List Nat) : Option Nat :=
   | _, _ => none
 
 def precedence (op : String) : Option Nat :=
-  if ["/","%"].contains op then some 10 else (kernelBin op).map Prod.snd
+  if ["/","%"].contains op then some 10
+  else if ["<<",">>"].contains op then some 8
+  else (kernelBin op).map Prod.snd
 
 def binaryType (op : String) (a b : Nat) : Option Nat := do
   guard (a == b)
@@ -85,6 +87,7 @@ def binaryType (op : String) (a b : Nat) : Option Nat := do
   | ">" | ">=" | "<" | "<=" => guard (a != 0); return 0
   | "&&" | "||" => guard (a == 0); return 0
   | "|" | "&" | "^" => guard (a != 64); return a
+  | "<<" | ">>" => guard (a == 32); return a
   | "+" | "-" | "*" => guard (a != 0); return a
   | "/" | "%" => guard (a != 0); return a
   | _ => none

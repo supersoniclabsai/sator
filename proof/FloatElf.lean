@@ -71,6 +71,8 @@ def integer (pos : Nat) (op : Gpu.Alu) : Option Data := do
     | .band => some [0x21,0xc8]
     | .bor => some [9,0xc8]
     | .bxor => some [0x31,0xc8]
+    | .shl32 => some [0xd3,0xe0]
+    | .shr32 => some [0xd3,0xe8]
     | .merge => some [0x48,9,0xc8]
     | .div | .rem =>
       some ([0x85,0xc9] ++ branch (pos+load.length+2) [15,0x84] 120 ++ [0x31,0xd2,0xf7,0xf1] ++

@@ -336,7 +336,7 @@ kernel def fp_expr(src: Array(U32), t: Array(U32), p: Mut(U32), out: Mut(U32), d
     end
     p[0] = p[0] + 2
     code = op & 255
-    if prec == 8 || (a == 1 && prec > 6) || (a != 1 && prec < 3) || (a == 6 && (prec < 6 || code == 0x70))
+    if (prec == 8 && a != 0) || (a == 1 && prec > 6) || (a != 1 && prec < 3) || (a == 6 && (prec < 6 || code == 0x70))
       p[1] = 1
       return 5
     end

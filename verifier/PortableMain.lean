@@ -5,7 +5,10 @@ open Sator.OperaPipeline
 
 open Lean in
 run_cmd do
-  for decl in [`Sator.OperaPipeline.Trace.Observed.linear,
+  for decl in [`Sator.FloatSource.WordShift.mask, `Sator.FloatSource.WordShift.source,
+               `Sator.FloatSource.WordShift.wasm, `Sator.FloatSource.WordShift.x86,
+               `Sator.FloatSource.WordShift.lane, `Sator.FloatSource.WordShift.rom,
+               `Sator.OperaPipeline.Trace.Observed.linear,
                `Sator.OperaPipeline.Portable.law_results,
                `Sator.OperaPipeline.Portable.reviewLaws_sound,
                `Sator.OperaPipeline.Portable.reviewSlots_sound,

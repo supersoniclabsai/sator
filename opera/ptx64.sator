@@ -235,7 +235,7 @@ kernel def binary_op(out: Mut(U32), op: U32, dst: U32): Bool
     terminate(out)
     return true
   end
-  if op < 0x6a || op > 0x73 || op == 0x6d || op == 0x6f
+  if op < 0x6a || op > 0x76 || op == 0x6d || op == 0x6f || op == 0x75
     return false
   end
   # cvt.u32.u64 %u, %s{dst};
@@ -264,7 +264,15 @@ kernel def binary_op(out: Mut(U32), op: U32, dst: U32): Bool
       terminate(out)
       pair(out, select(op == 0x6e, "div", "rem"), ".u32")
     else
-      pair(out, select(op == 0x71, "and", select(op == 0x72, "or", "xor")), ".b32")
+      if op == 0x74 || op == 0x76
+        # PTX saturates the count. SATOR uses its low five bits.
+        triple(out, "and.", "b32 ", "%v, ")
+        pair(out, "%v, ", "31")
+        terminate(out)
+        pair(out, select(op == 0x74, "shl.", "shr."), select(op == 0x74, "b32", "u32"))
+      else
+        pair(out, select(op == 0x71, "and", select(op == 0x72, "or", "xor")), ".b32")
+      end
     end
   end
   triple(out, " %u,", " %u,", " %v")
