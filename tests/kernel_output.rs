@@ -162,7 +162,7 @@ end",
 }
 
 #[test]
-fn reject_unrepresented_result_types_and_non_scalar_inputs_during_emission() {
+fn reject_unrepresented_result_and_input_types_during_emission() {
     for (ty, init) in [
         ("Bool", "true"),
         ("F32", "1.0"),
@@ -176,7 +176,7 @@ fn reject_unrepresented_result_types_and_non_scalar_inputs_during_emission() {
             .unwrap_err()
             .contains("kernel entry must return"));
     }
-    let source = "kernel def main(a: Array(U32)): Array(U32)\nreturn buffer(2, a[0])\nend";
+    let source = "kernel def main(a: Array(U64)): Array(U64)\nreturn buffer(2, a[0])\nend";
     let m = kernel::parse(&[("input.sator", source)]).unwrap();
     assert!(m
         .rust("main")
