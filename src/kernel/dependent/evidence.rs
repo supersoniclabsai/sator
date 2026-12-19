@@ -215,9 +215,63 @@ impl Scope {
         None
     }
 
+    // A folded extent can still admit offsets and strided access. Restrict
+    // the row count to the number of complete rows, excluding any tail.
+    fn closed(&self, i: &Term, size: u32, s: &mut Statement) -> Option<String> {
+        let Term::Add(left, right) = i else {
+            return None;
+        };
+        for (base, index, rev) in [(left, right, false), (right, left, true)] {
+            let mut trial = Statement::default();
+            let mut proof = match base.as_ref() {
+                Term::Number(offset) if *offset <= size => {
+                    let n = Term::Number(size - *offset);
+                    let Some(h) = self.direct(index, &n, &mut trial) else {
+                        continue;
+                    };
+                    format!(
+                        "(constant_offset (m:={offset}) (n:={size}) {h} (by decide) (by decide))"
+                    )
+                }
+                Term::Mul(a, b) => {
+                    let (row, stride, swap) = match (a.as_ref(), b.as_ref()) {
+                        (Term::Number(w), r) if *w > 0 => (r, *w, true),
+                        (r, Term::Number(w)) if *w > 0 => (r, *w, false),
+                        _ => continue,
+                    };
+                    let Some(hr) = self.direct(row, &Term::Number(size / stride), &mut trial)
+                    else {
+                        continue;
+                    };
+                    let Some(hc) = self.direct(index, &Term::Number(stride), &mut trial) else {
+                        continue;
+                    };
+                    let p = format!(
+                        "(constant_matrix (n:={size}) (w:={stride}) {hr} {hc} (by decide))"
+                    );
+                    if swap {
+                        format!("(adapt {p} (add_eq (mul_comm _ _) rfl) rfl)")
+                    } else {
+                        p
+                    }
+                }
+                _ => continue,
+            };
+            if rev {
+                proof = format!("(adapt {proof} (add_comm _ _) rfl)");
+            }
+            *s = trial;
+            return Some(proof);
+        }
+        None
+    }
+
     fn bound(&self, i: &Term, n: &Term, s: &mut Statement) -> Option<String> {
         if let Some(proof) = self.direct(i, n, s) {
             return Some(proof);
+        }
+        if let Term::Number(size) = n {
+            return self.closed(i, *size, s);
         }
         if !self.fits.contains(n) {
             return None;
