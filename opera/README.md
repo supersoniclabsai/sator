@@ -69,6 +69,66 @@ source and contract, then runs all 512 inputs. Reproducibility cannot
 exclude shared bugs. This adder verdict covers the adder artifact.
 Review the compiler itself separately before running it.
 
+## Portable compiler with device writers
+
+Build a self-hosting compiler that includes the linked scalar and F64
+readers, bootstrap kernel compiler, Wasm writers and all six device
+writers. The following commands require Python and Lean 4.36.0.
+
+```sh
+export SATOR_LEAN="$(elan which lean)"
+python3 tools/assemble_opera.py --portable -o portable.sator
+python3 tools/seed.py portable.sator -o portable.wasm
+```
+
+Take `portable.wasm` and [opera.mjs](../tools/opera.mjs) to a Node host.
+The `--portable` flag calls the writers inside the module. The host needs
+no OPERA source tree for these commands.
+
+```sh
+node tools/opera.mjs portable.wasm examples/linked/main.sator --portable --linked -o linked.wasm
+node tools/opera.mjs portable.wasm examples/linked/main.sator --portable --elf -o linked.elf
+node tools/opera.mjs portable.wasm examples/checked64/tree.sator --portable --binary64 -o tree.wasm
+node tools/opera.mjs portable.wasm examples/checked64/tree.sator --portable --binary64 --ptx -o tree.ptx
+```
+
+The same flags accept `--entry NAME` before `-o`. A generic host can
+instead send the prefixed name directly through the vector ABI.
+
+| Input | Wasm | Linux x86-64 ELF | PTX | Verilog |
+| --- | --- | --- | --- | --- |
+| Linked scalar | `scalar:main` | `elf:main` | `ptx:main` | `rtl:main` |
+| F64 | `binary64:main` | `elf64:main` | `ptx64:main` | `rtl64:main` |
+
+Bootstrap kernels retain unprefixed entries. To reproduce the compiler,
+use `node tools/opera.mjs portable.wasm portable.sator -o next.wasm`.
+The F64 Verilog writer produces the instruction ROM and wrapper. To use
+it without adjacent files, run the first command below. Link the two
+fixed hardware sources in this order before verification or simulation.
+In a checkout, `--portable --binary64 --verilog` links them automatically.
+
+```sh
+node tools/opera.mjs portable.wasm examples/checked64/tree.sator --entry rtl64:main -o wrapper.v
+cat wrapper.v opera/fpu64.v opera/rtl64.v > tree.v
+```
+
+Node runs a trusted compiler without checking contracts. To check the
+compiler, observed inputs and outputs, and application in Lean, pass the
+portable module to the existing `--unified-wasm` option.
+
+```sh
+target/debug/tenet verify examples/linked/main.sator --contract examples/linked/spec.sator \
+  --unified-wasm portable.wasm --wasm linked.wasm --elf linked.elf
+python3 tools/verify.py examples/checked64/tree.sator --binary64 --contract examples/checked64/spec.sator \
+  --unified-wasm portable.wasm --wasm tree.wasm --ptx tree.ptx --result 33153 --arg 257 --arg 1.0000000000000002
+```
+
+The [portable proof](../proof/OperaPortable.lean) checks the device call
+as well as the Wasm call. The [compact profile](#one-compiler-module-for-three-wasm-targets)
+keeps only the three Wasm paths in the module and rebuilds device writers
+from separate sources. Both require a reviewed checkout or embedded
+reviewer. See [what remains trusted](../research/independent-verification.md#unified-device-review).
+
 ## One compiler module for three Wasm targets
 
 The [SATOR driver](driver.sator) joins the bootstrap compiler, linked

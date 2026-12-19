@@ -283,6 +283,10 @@ with `--unified-wasm`. The [scalar](opera/README.md#unified-scalar-targets)
 and [binary64](opera/README.md#unified-binary64-targets) examples check
 a Linux ELF, PTX or Verilog file alongside the application Wasm.
 Binary64 laws cover the supplied invocation.
+[Universal arithmetic review](research/independent-verification.md#universal-binary64-arithmetic-translations)
+checks direct F64 addition, subtraction, multiplication and division
+for every input pair. The [portable compiler](opera/README.md#portable-compiler-with-device-writers)
+includes all six device writers in its Wasm module.
 
 ### What Lean checks
 

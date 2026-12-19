@@ -374,9 +374,9 @@ its assumptions still apply.
 
 Use [`--unified-wasm`](../opera/README.md#one-compiler-module-for-three-wasm-targets)
 to check a particular compiler invocation alongside an application verdict.
-The Rust launcher embeds the five OPERA sources and Lean code. The Python
+The Rust launcher embeds the reviewed OPERA sources and Lean code. The Python
 launcher takes them from the reviewer's checkout. Lean independently joins
-the original sources with the two export renamings. It checks the supplied
+the original sources with the profile's fixed export and helper renamings. It checks the supplied
 seed against that program and requires byte-identical self-compilation.
 
 The [Lean machine](../proof/KernelMachine.lean) records direct calls from
@@ -415,6 +415,20 @@ before F64 lowering, and still emits byte-identical applications.
 
 ### Unified device review
 
+The [portable profile](../opera/README.md#portable-compiler-with-device-writers)
+adds a second invocation of the same decoded compiler. Its driver
+passes the linked MIR or F64 Wasm to the selected embedded writer.
+[Portable.scalar_device and Portable.fp_device](../proof/OperaPortable.lean)
+show that both invocations reproduce the expected outputs, including
+the reader input, reader return, writer input and writer return of the
+device invocation. The second execution can reuse the first fixed-point
+check because both the compiler source and its bytes are identical.
+`observe` alone is insufficient. Both launchers require the full first
+verdict and still check the separate writer and the direct artifact.
+The [synthetic fault test](../tools/check_portable_fault.py) changes a
+comment before the scalar reader only during device compilation. The
+mutant reproduces itself and both application files remain unchanged.
+
 For [scalar targets](../opera/README.md#unified-scalar-targets),
 [Trace.scalar_writer](../proof/OperaTrace.lean) ties the reproduced
 writer to the same word sequence observed inside the compiler.
@@ -446,6 +460,39 @@ x86-64 results, PTX register execution and the circuit ROM model.
 Only the supplied invocation is covered. This leaves OS loading,
 the host floating-point environment, a GPU driver, HDL synthesis,
 physical routing and actual devices outside the theorem.
+
+## Universal binary64 arithmetic translations
+
+Use `--all-inputs` for the exact direct Wasm translation of a kernel
+returning `x + y`, `x - y`, `x * y` or `x / y`. Both parameters and the
+result must be F64. The operands must be the distinct parameters in
+declaration order. The [example](../examples/arithmetic64/main.sator)
+includes all four operations. Select one export per module.
+
+```sh
+export SATOR_LEAN="$(elan which lean)"
+src=examples/arithmetic64/main.sator
+python3 tools/compile_sator.py "$src" --entry product --binary64 --all-inputs -o product.wasm
+target/debug/tenet verify "$src" --entry product --binary64 --all-inputs --wasm product.wasm
+python3 tools/verify.py "$src" --entry product --binary64 --all-inputs --wasm product.wasm
+```
+
+Add `--unified-wasm portable.wasm` to check a compiler invocation too.
+[Primitive.sound](../proof/FloatPrimitive.lean) checks the source entry,
+the complete canonical bytes, the decoded signature, locals and exact
+arithmetic and normalization instructions. For every pair of 64-bit
+patterns it relates the ordinary source evaluator to the ordinary
+decoded Wasm machine with canonical NaN observation at return.
+The proof uses [Soft64](../proof/Soft64.lean) for both semantics. It
+does not establish IEEE conformance of Soft64, execution by an external
+engine, other functions in the module, device code or general F64 laws.
+The [execution test](../tools/check_all_inputs.py) compares synthetic
+boundary and random inputs in Node with host arithmetic.
+
+This mode rejects contracts, result observations, other targets, and
+unsupported shapes including reversed operands, calls and nested
+expressions. Use the invocation checker below for those source forms
+within its accepted subset.
 
 ## Binary64 kernels
 
