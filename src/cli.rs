@@ -39,6 +39,7 @@ SATOR tools
   sator cuda file.sator --entry name [-o file.cu]
   sator lean file.sator ... [--contract reviewed.sator]
   sator run file.sator ... [--entry name] [--stats] [--no-opt] [-- values...]
+  sator run checked.sator [--no-opt] -- --raw
   sator net file.sator ... [--entry name] [--no-opt]
   sator asm file.sator ... [-o module.sasm]
   sator link file.sasm ... [-o linked.sasm]
@@ -543,6 +544,9 @@ fn indexed_command(o: &Options, sources: &[(&str, &str)], session: &mut Session)
     if o.stats || !o.links.is_empty() {
         return Err("checked procedures have no external links or net statistics".into());
     }
+    if o.command == "rust" && o.target.as_deref() == Some("cuda") {
+        return Err("checked procedures have no CUDA binding".into());
+    }
     if session.indexed.is_none() {
         session.indexed = Some(tenet::indexed::parse(sources, &session.contracts)?);
     }
@@ -550,6 +554,7 @@ fn indexed_command(o: &Options, sources: &[(&str, &str)], session: &mut Session)
         .indexed
         .as_ref()
         .ok_or("missing checked procedure")?;
+    let plan = proc.plan(!o.no_opt);
     if o.explicit_entry && proc.name() != o.entry {
         return Err(format!("unknown checked procedure {}", o.entry));
     }
@@ -561,7 +566,7 @@ fn indexed_command(o: &Options, sources: &[(&str, &str)], session: &mut Session)
                 proc.postconditions()
             ))
         }
-        "lean" if !o.verified => return output(o, proc.obligations().script().into()),
+        "lean" if !o.verified => return output(o, plan.obligations().script().into()),
         "prove" | "run" | "build" | "lean" | "antt" | "rust" => {}
         _ => {
             return Err(
@@ -570,7 +575,7 @@ fn indexed_command(o: &Options, sources: &[(&str, &str)], session: &mut Session)
         }
     }
     if session.laws.is_none() {
-        let laws = proc.obligations();
+        let laws = plan.obligations();
         laws.verify()?;
         session.laws = Some(laws);
     }
@@ -603,7 +608,7 @@ fn indexed_command(o: &Options, sources: &[(&str, &str)], session: &mut Session)
             o,
             session.verified_antt.clone().ok_or("missing AnTT proof")?,
         ),
-        _ => opera::standalone_output(o, &proc.rust(), false),
+        _ => opera::checked_output(o, &plan.rust()),
     }
 }
 
@@ -1211,7 +1216,11 @@ pub fn main(tool: Tool) -> ExitCode {
         Ok(text) => match write!(
             io::stdout().lock(),
             "{text}{}",
-            if text.ends_with('\n') { "" } else { "\n" }
+            if text.is_empty() || text.ends_with('\n') {
+                ""
+            } else {
+                "\n"
+            }
         ) {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::FAILURE,

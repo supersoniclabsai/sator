@@ -1,0 +1,38 @@
+struct Sample
+  wide : U64
+  narrow : U32
+end
+
+checked def mix(n : U32, x : MutVec(Sample, n), src : Ptr(x), dst : Ptr(x), a : U64, b : U32) : Unit
+  requires src != dst
+  writes x[*].wide, x[*].narrow
+  ensures x[dst].wide == (((((old(x[src].wide) * 65537 + a) ^ a) + 101 + a) * 33) ^ 15485863) - a
+  ensures forall i in 0...n, x[i].narrow == ((((old(x[i].narrow) + b) * 65537) ^ b) - 1) * 33 + b
+  for i in 0...n
+    x[i].wide = x[i].wide * 65537 + a
+    x[i].narrow = x[i].narrow + b
+  end
+  for i in 0...n
+    x[i].wide = x[i].wide ^ a
+    x[i].narrow = x[i].narrow * 65537
+  end
+  for i in 0...n
+    x[i].wide = x[i].wide + 101
+    x[i].narrow = x[i].narrow ^ b
+  end
+
+  x[dst].wide = x[src].wide + a
+
+  for i in 0...n
+    x[i].wide = x[i].wide * 33
+    x[i].narrow = x[i].narrow - 1
+  end
+  for i in 0...n
+    x[i].wide = x[i].wide ^ 15485863
+    x[i].narrow = x[i].narrow * 33
+  end
+  for i in 0...n
+    x[i].wide = x[i].wide - a
+    x[i].narrow = x[i].narrow + b
+  end
+end

@@ -7,6 +7,8 @@ mod antt;
 mod lean;
 mod native;
 mod parse;
+mod plan;
+use plan::{Plan, Stage};
 #[cfg(test)]
 mod tests;
 
@@ -119,10 +121,7 @@ impl Procedure {
         self.contract.post.len()
     }
     pub fn obligations(&self) -> Obligations {
-        lean::emit(self)
-    }
-    pub(crate) fn rust(&self) -> String {
-        native::emit(self)
+        self.plan(true).obligations()
     }
     pub fn antt(&self) -> Result<String> {
         antt::emit(self)
