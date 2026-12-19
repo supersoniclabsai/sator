@@ -204,7 +204,8 @@ impl Step {
 }
 
 const ROWS: usize = 4;
-const COLS: usize = 32;
+const COLS: usize = 64;
+const TERMS: usize = 4;
 
 struct Gemm<'a, T> {
     x: &'a [T],
@@ -262,18 +263,14 @@ impl<T: Scalar> Gemm<'_, T> {
         for (block, dst) in output.chunks_mut(ROWS * self.cols).enumerate() {
             let r0 = first + block * ROWS;
             let height = dst.len() / self.cols;
+            let x = &self.x[r0 * self.depth..(r0 + height) * self.depth];
             for c0 in (0..self.cols).step_by(COLS) {
                 let width = COLS.min(self.cols - c0);
                 let mut accum = [[T::default(); COLS]; ROWS];
-                for k in 0..self.depth {
-                    let start = k * self.cols + c0;
-                    let w = &self.weights[start..start + width];
-                    for (r, row) in accum[..height].iter_mut().enumerate() {
-                        let a = self.x[(r0 + r) * self.depth + k];
-                        for (v, &b) in row.iter_mut().zip(w) {
-                            *v += a * b;
-                        }
-                    }
+                if height == ROWS && width == COLS {
+                    self.reduce::<true>(x, c0, height, width, &mut accum);
+                } else {
+                    self.reduce::<false>(x, c0, height, width, &mut accum);
                 }
                 for (r, row) in accum[..height].iter().enumerate() {
                     let start = r * self.cols + c0;
@@ -285,6 +282,50 @@ impl<T: Scalar> Gemm<'_, T> {
                         *v =
                             publish::<OUTPUT, _>(if self.activation { relu(total) } else { total });
                     }
+                }
+            }
+        }
+    }
+
+    // Fixed bounds let the compiler vectorize across columns on full tiles.
+    // Share the same ordered arithmetic with the clipped right and bottom edges.
+    fn reduce<const FULL: bool>(
+        &self,
+        x: &[T],
+        c0: usize,
+        height: usize,
+        width: usize,
+        accum: &mut [[T; COLS]; ROWS],
+    ) {
+        let (height, width) = if FULL { (ROWS, COLS) } else { (height, width) };
+        let groups = self.depth / TERMS;
+        for group in 0..groups {
+            let k = group * TERMS;
+            let weights: [&[T]; TERMS] = std::array::from_fn(|t| {
+                let start = (k + t) * self.cols + c0;
+                &self.weights[start..start + width]
+            });
+            for (r, row) in accum[..height].iter_mut().enumerate() {
+                let start = r * self.depth + k;
+                let input = &x[start..start + TERMS];
+                // Index all four weight rows and the accumulator with the
+                // same column bound so the full tile has a constant trip count.
+                for j in 0..width {
+                    // Carry one running sum through consecutive terms. Separate
+                    // partial sums or a fused multiply-add would change rounding.
+                    for t in 0..TERMS {
+                        row[j] += input[t] * weights[t][j];
+                    }
+                }
+            }
+        }
+        for k in groups * TERMS..self.depth {
+            let start = k * self.cols + c0;
+            let w = &self.weights[start..start + width];
+            for (r, row) in accum[..height].iter_mut().enumerate() {
+                let a = x[r * self.depth + k];
+                for (v, &b) in row.iter_mut().zip(w) {
+                    *v += a * b;
                 }
             }
         }
