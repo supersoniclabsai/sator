@@ -86,6 +86,8 @@ jobs:
       - *review-checkout
       - *review-tools
       - *review-build
+      - name: Verify unified applications with the Rust and Python launchers
+        run: python3 tools/check_unified_review.py target/debug/tenet ${{ matrix.family }}
       - name: Reject internal changes that preserve the entire Wasm application
         if: matrix.family == 'scalar'
         run: python3 tools/check_transfers.py target/debug/opera
@@ -131,6 +133,8 @@ jobs:
       - *review-build
       - name: Verify the exact compiler, reader and writer Wasm images from SATOR sources
         run: python3 tools/check_kernel_host.py target/debug/tenet
+      - name: Check a unified mutable kernel and reject one changed vector element
+        run: python3 tools/check_unified_review.py target/debug/tenet kernel
       - name: Replay kernel compilation and reject an incorrect self-reproducing compiler
         run: python3 tools/check_kernel_invocation.py target/debug/tenet
       - name: Rebuild the SATOR compiler twice in Wasm and review the resulting adder
