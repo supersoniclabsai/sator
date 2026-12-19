@@ -277,6 +277,13 @@ sator run examples/soma.sator --verified
 For a separate specification, pass `--contract spec.sator` to the producer,
 verifier and runner. See [accepted syntax, guarantees and trust assumptions](research/independent-verification.md).
 
+To review the compiler itself alongside a translation, supply its
+[unified Wasm module](opera/README.md#one-compiler-module-for-three-wasm-targets)
+with `--unified-wasm`. The [scalar](opera/README.md#unified-scalar-targets)
+and [binary64](opera/README.md#unified-binary64-targets) examples check
+a Linux ELF, PTX or Verilog file alongside the application Wasm.
+Binary64 laws cover the supplied invocation.
+
 ### What Lean checks
 
 | Command | Purpose |

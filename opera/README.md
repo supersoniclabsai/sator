@@ -142,7 +142,37 @@ both the reader return and the writer call. The [transfer proof](../proof/OperaT
 binds these observations to the execution producing the checked bytes.
 For F64 the reviewer checks the exact input to `lower64` and its Wasm return.
 The compiler supplies no trace. See [scope and trust assumptions](../research/independent-verification.md#unified-wasm-review).
-For scalar ELF, PTX and Verilog, use [stage rebuilding](#rebuilding-the-compiler-stages).
+
+### Unified scalar targets
+
+Supply the compiler, its application Wasm and one scalar target. The
+Wasm and target writers receive the same linked MIR. Lean reconstructs
+that MIR from the source, checks both outputs and checks the laws on
+the same private snapshots. This example uses the earlier `unified.wasm`
+and `linked.wasm`. The target writer sources must be available to Node.
+
+```sh
+src=examples/linked/main.sator
+law=examples/linked/spec.sator
+node tools/opera.mjs unified.wasm "$src" --elf -o linked.elf
+target/debug/tenet verify "$src" --contract "$law" --unified-wasm unified.wasm \
+  --wasm linked.wasm --elf linked.elf
+python3 tools/verify.py "$src" --contract "$law" --unified-wasm unified.wasm \
+  --wasm linked.wasm --elf linked.elf
+```
+
+Choose `--ptx` or `--verilog` when generating and reviewing a different target.
+To build and check a new file in a reviewed checkout with Python and
+Lean, run the following command.
+
+```sh
+python3 tools/compile_sator.py "$src" --contract "$law" --unified-wasm unified.wasm \
+  --verilog -o linked.v
+```
+
+This command checks the application Wasm privately and publishes only
+the requested Verilog. See [the four-target theorem](../proof/OperaScalarTargets.lean)
+and the [scope of the device models](../research/independent-verification.md#unified-device-review).
 
 ### Unified binary64 targets
 

@@ -17,7 +17,7 @@ def main():
     parser.add_argument("--binary64", action="store_true", help="binary64 Wasm, ELF, PTX or Verilog with a checked observation")
     target.add_argument("--kernel", action="store_true", help="compile an OPERA bootstrap kernel to Wasm")
     seed = parser.add_mutually_exclusive_group()
-    seed.add_argument("--unified-wasm", help="reproduce Wasm output with the single-module OPERA compiler")
+    seed.add_argument("--unified-wasm", help="reproduce application Wasm and any selected target with one OPERA compiler")
     seed.add_argument("--compiler-wasm", help="rebuild the OPERA stages or kernel with a reviewed Wasm seed")
     parser.add_argument("--replay", nargs=2, metavar=("INPUT", "OUTPUT"), help="require a matching kernel invocation")
     target.add_argument("--elf", action="store_true", help="emit a Linux x86-64 executable")

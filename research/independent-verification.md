@@ -415,6 +415,20 @@ before F64 lowering, and still emits byte-identical applications.
 
 ### Unified device review
 
+For [scalar targets](../opera/README.md#unified-scalar-targets),
+[Trace.scalar_writer](../proof/OperaTrace.lean) ties the reproduced
+writer to the same word sequence observed inside the compiler.
+Both application Wasm and the requested output must pass their own
+direct checks. When the three device checks hold for the same input,
+[scalar_targets](../proof/OperaScalarTargets.lean) establishes one common
+MIR, all scalar laws and agreement of the Wasm bytes, Linux stack
+payload, PTX lane and combinational circuit models. The theorem assumes
+typed inputs, an active lane and a matching input column. PTX and RTL
+are checked against exact text and modeled schedules. It does not
+verify the OS, external assemblers, synthesis, drivers or physical
+hardware. The [synthetic swap test](../tools/check_scalar_targets.py)
+checks two valid translations before exchanging their outputs.
+
 A [binary64 device check](../opera/README.md#unified-binary64-targets)
 also reproduces the selected writer from its SATOR source using that
 same unified seed. This uses its unprefixed kernel path. The reviewer
