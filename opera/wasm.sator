@@ -1,0 +1,222 @@
+# Scalar WebAssembly backend. The host serializes an already linked MIR.
+# Header: name length, parameter count, instruction count, result ID and result type.
+# Then ASCII name bytes, parameter tags (word 0, Bool 1), and 4-word records.
+# A zero-length result rejects the input.
+
+kernel def width(n: U32): U32
+  count = 1
+  while n >= 128
+    n = n >> 7
+    count = count + 1
+  end
+  return count
+end
+
+kernel def unsigned(out: Mut(U32), at: U32, n: U32): U32
+  while n >= 128
+    out[at] = 128 + (n & 127)
+    at = at + 1
+    n = n >> 7
+  end
+  out[at] = n
+  return at + 1
+end
+
+# An i32 constant travels as its two's complement U32 pattern.
+kernel def signed(out: Mut(U32), at: U32, n: U32): U32
+  while n >= 64 && n < 0xffffffc0
+    out[at] = 128 + (n & 127)
+    at = at + 1
+    fill = select(n >= 0x80000000, 0xfe000000, 0)
+    n = (n >> 7) + fill
+  end
+  out[at] = n & 127
+  return at + 1
+end
+
+# Instruction tags follow the MIR, independent of Wasm's opcodes.
+kernel def opcode(tag: U32): U32
+  if tag <= 5
+    return 0x6a + (tag - 3)
+  end
+  if tag <= 8
+    return 0x71 + (tag - 6)
+  end
+  if tag <= 10
+    return 0x46 + (tag - 9)
+  end
+  if tag == 11
+    return 0x49
+  end
+  if tag == 12
+    return 0x4d
+  end
+  if tag == 13
+    return 0x4b
+  end
+  return 0x4f
+end
+
+kernel def get_local(out: Mut(U32), at: U32, id: U32): U32
+  out[at] = 0x20
+  return unsigned(out, at + 1, id)
+end
+
+# 0 is U32, 1 is Bool and 2 rejects the instruction.
+kernel def infer_binary(tag: U32, left: U32, right: U32): U32
+  if tag < 3 || tag > 14 || left != right || left > 1
+    return 2
+  end
+  if tag <= 5
+    return select(left == 0, 0, 2)
+  end
+  if tag <= 8
+    return left
+  end
+  return select(tag <= 10 || left == 0, 1, 2)
+end
+
+kernel def compile(input: Array(U32)): Array(U32)
+  if len(input) < 5
+    return buffer(0, 0)
+  end
+  label = input[0]
+  params = input[1]
+  count = input[2]
+  result = input[3]
+  expected = input[4]
+  if label == 0 || label > 255 || params > 1000 || count > 50000
+    return buffer(0, 0)
+  end
+  if params + count > 50000 || result >= params + count
+    return buffer(0, 0)
+  end
+  types = 5 + label
+  code = types + params
+  if len(input) != code + 4 * count
+    return buffer(0, 0)
+  end
+
+  # IDs are below 50000, hence at most three LEB bytes. Each select
+  # needs three local.gets, one select and one local.set (17 bytes).
+  kinds = buffer(params + count, 2)
+  body = buffer(16 + params * 11 + count * 17, 0)
+  body[0] = 1
+  pos = unsigned(body, 1, count)
+  body[pos] = 0x7f
+  pos = pos + 1
+  for i in 0...params
+    if input[types + i] > 1
+      return buffer(0, 0)
+    end
+    kinds[i] = input[types + i]
+    if kinds[i] == 1
+      pos = get_local(body, pos, i)
+      body[pos] = 0x41
+      body[pos + 1] = 1
+      body[pos + 2] = 0x4b
+      body[pos + 3] = 4
+      body[pos + 4] = 0x40
+      body[pos + 5] = 0
+      body[pos + 6] = 11
+      pos = pos + 7
+    end
+  end
+  for i in 0...count
+    k = code + i * 4
+    tag = input[k]
+    a = input[k + 1]
+    b = input[k + 2]
+    c = input[k + 3]
+    dst = params + i
+    if tag < 2
+      if (tag == 1 && a > 1) || b != 0 || c != 0
+        return buffer(0, 0)
+      end
+      kinds[dst] = tag
+      body[pos] = 0x41
+      pos = signed(body, pos + 1, a)
+    else
+      if a >= dst || b >= dst
+        return buffer(0, 0)
+      end
+      if tag == 2
+        if c >= dst
+          return buffer(0, 0)
+        end
+        if kinds[a] != 1 || kinds[b] != kinds[c]
+          return buffer(0, 0)
+        end
+        kinds[dst] = kinds[b]
+        pos = get_local(body, pos, b)
+        pos = get_local(body, pos, c)
+        pos = get_local(body, pos, a)
+        body[pos] = 0x1b
+      else
+        ty = infer_binary(tag, kinds[a], kinds[b])
+        if ty > 1 || c != 0
+          return buffer(0, 0)
+        end
+        kinds[dst] = ty
+        pos = get_local(body, pos, a)
+        pos = get_local(body, pos, b)
+        body[pos] = opcode(tag)
+      end
+      pos = pos + 1
+    end
+    body[pos] = 0x21
+    pos = unsigned(body, pos + 1, dst)
+  end
+  if kinds[result] != expected
+    return buffer(0, 0)
+  end
+  pos = get_local(body, pos, result)
+  body[pos] = 11
+  pos = pos + 1
+
+  # Compute all length prefixes before allocating the exact output.
+  signature = 4 + width(params) + params
+  export_size = 3 + width(label) + label
+  code_size = 1 + width(pos) + pos
+  size = 8 + 1 + width(signature) + signature + 4
+  size = size + 1 + width(export_size) + export_size
+  size = size + 1 + width(code_size) + code_size
+  out = buffer(size, 0)
+  out[1] = 0x61
+  out[2] = 0x73
+  out[3] = 0x6d
+  out[4] = 1
+  out[8] = 1
+  at = unsigned(out, 9, signature)
+  out[at] = 1
+  out[at + 1] = 0x60
+  at = unsigned(out, at + 2, params)
+  for i in 0...params
+    out[at + i] = 0x7f
+  end
+  at = at + params
+  out[at] = 1
+  out[at + 1] = 0x7f
+  out[at + 2] = 3
+  out[at + 3] = 2
+  out[at + 4] = 1
+  out[at + 5] = 0
+  out[at + 6] = 7
+  at = unsigned(out, at + 7, export_size)
+  out[at] = 1
+  at = unsigned(out, at + 1, label)
+  for i in 0...label
+    out[at + i] = input[5 + i]
+  end
+  at = at + label
+  out[at] = 0
+  out[at + 1] = 0
+  out[at + 2] = 10
+  at = unsigned(out, at + 3, code_size)
+  out[at] = 1
+  at = unsigned(out, at + 1, pos)
+  for i in 0...pos
+    out[at + i] = body[i]
+  end
+  return out
+end

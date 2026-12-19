@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 pub(super) mod batch;
+pub(super) mod bootstrap;
 mod gpu;
 pub(super) mod ice40;
 pub(super) mod verdict;
@@ -14,13 +15,17 @@ pub(super) use gpu::{disassemble, Image};
 struct Stage(PathBuf);
 impl Stage {
     fn new() -> Result<Self> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
         use std::time::SystemTime;
+        // On coarse clocks concurrent stages can share a timestamp and PID.
+        static SERIAL: AtomicUsize = AtomicUsize::new(0);
+        let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
         let nonce = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_err(|e| e.to_string())?
             .as_nanos();
         let id = std::process::id();
-        let path = std::env::temp_dir().join(format!("sator-{id}-{nonce}"));
+        let path = std::env::temp_dir().join(format!("sator-{id}-{nonce}-{serial}"));
         let dir = fs::DirBuilder::new();
         #[cfg(unix)]
         let dir = {
@@ -38,6 +43,8 @@ impl Stage {
 impl Drop for Stage {
     fn drop(&mut self) {
         for name in [
+            "input.mir",
+            "output.wasm",
             "rotas.rs",
             "Verdict.lean",
             "Verdict.olean",

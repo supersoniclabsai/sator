@@ -1,4 +1,197 @@
-# Compiling OPERA's comparison rules
+# Compiling OPERA with SATOR
+
+## Standalone compiler
+
+[compiler.sator](compiler.sator) reads its own source, collects signatures,
+checks names, types and array access, and emits a complete Wasm module.
+The initial `opera bootstrap` compiles the bundled compiler through Rust
+and feeds that executable its original SATOR text. After this step the
+[Node driver](../tools/opera.mjs) passes bytes to the Wasm compiler.
+The module imports nothing. Output paths must be new.
+
+```sh
+cargo build --locked --bins
+target/debug/opera bootstrap -o compiler.wasm
+node tools/opera.mjs compiler.wasm opera/compiler.sator -o second.wasm
+node tools/opera.mjs second.wasm opera/compiler.sator -o third.wasm
+cmp compiler.wasm second.wasm
+cmp second.wasm third.wasm
+node tools/opera.mjs third.wasm opera/wasm.sator -o backend.wasm
+python3 tools/check_self_host.py target/debug/tenet
+```
+
+Use `--entry NAME` before `-o` to select a function other than `compile`.
+This dialect accepts `kernel def` with U32, Bool, Unit returns, Array(U32),
+Mut(U32), named array arguments, buffers, calls, recursion, indexing,
+assignment, if, while, for, len and scalar select. It rejects unsupported
+syntax including laws, floating point, tuples and parallel operators.
+The host uses a fresh instance per request. A vector is a byte pointer
+to a little-endian word count followed by U32 elements. At pointer zero,
+the input vector contains the entry byte count, entry bytes and source
+bytes, one byte per word. The result vector holds Wasm bytes. An empty
+result signals rejection. Array accesses check bounds. Invalid Boolean
+parameters, zero divisors, exhausted heap or stack can trap. The caller
+must supply valid, disjoint array storage and respect the borrowing rules.
+
+Limits include 131072 request words, 256 functions, 64 parameters,
+1024 live bindings, nesting depth 48 and output below 1 MiB. Linear memory
+is 32 MiB, including 2 MiB reserved for input. Storage lasts for the
+instance lifetime. Use trusted compiler images and limit execution
+externally when running arbitrary programs.
+
+The [CI check](../tools/check_self_host.py) compares all three compiler
+images byte for byte, exercises synthetic programs and uses generation
+three to compile the scalar writer. It gives that writer the Rust-linked
+adder schedule, checks its exact output with Lean against the original
+source and contract, then runs all 512 inputs. Reproducibility cannot
+exclude shared bugs. The Lean verdict covers the adder artifact. The
+kernel compiler, seed toolchain, Wasm runtime and host remain trusted
+for self-compilation. The bootstrap command rejects `--verified`.
+
+## Standalone scalar translation
+
+With the standalone compiler above, `--scalar` compiles the [scalar
+reader](scalar.sator) and [writer](wasm.sator) in memory. The reader
+shares the kernel tokenizer and symbol table. It parses the original
+file, checks all definitions, and lowers the selected entry to a vector
+of typed MIR records. The driver passes the vector unchanged to the
+writer. Neither stage invokes Rust. Keep the three SATOR sources next
+to the driver in the repository layout.
+
+```sh
+node tools/opera.mjs compiler.wasm examples/adder/ripple.sator --scalar --entry ripple -o ripple-direct.wasm
+python3 tools/verify.py examples/adder/ripple.sator --entry ripple --contract examples/adder/spec.sator --wasm ripple-direct.wasm
+target/debug/tenet verify examples/adder/ripple.sator --entry ripple --contract examples/adder/spec.sator --wasm ripple-direct.wasm
+python3 tools/check_scalar_host.py target/debug/tenet
+```
+
+This path supports pure `def` with U1 through U32, Bool, decimal
+constants, immutable bindings, casts, literal shifts, comparisons,
+arithmetic, bit operations and nested conditionals. It has no optimizer.
+It rejects calls, embedded laws, non-scalar types and reserved kernel
+identifiers. Use separate contracts for review. The instruction limit
+including parameters is 50000. The full evidence verifier has a smaller
+limit of 1008 slots and requires `--no-opt` on the evidence producer
+to reproduce the direct schedule reliably.
+
+The standalone reviewer takes the original source, original contract and
+published module. [direct_sound](../proof/Verdict.lean) connects successful
+source reconstruction, type checks, exact Wasm bytes and replay of the
+laws to the modeled result on every typed input. The Python launcher
+and Lean checker run without Rust. A direct verdict concerns only that
+scalar translation. It does not certify the compiler binary or Node.
+
+The [test](../tools/check_scalar_host.py) translates the adder and both OPERA
+comparison rules and reviews them before asking Rust for any evidence. It compares every
+record and byte, submits the translations to Lean, swaps valid modules
+between programs, and checks execution. The [external image
+theorem](../proof/Verdict.lean) connects a separately supplied Wasm
+file to execution of the original scalar body on typed inputs. The
+test also exercises synthetic width, shift and rejection cases.
+
+## Standalone binary64 translation
+
+`--binary64` compiles the [binary64 frontend and writer](float.sator)
+with the standalone compiler, then translates a kernel file to Wasm.
+Use the same fresh `compiler.wasm` as above.
+
+```sh
+node tools/opera.mjs compiler.wasm examples/checked64/tree.sator --binary64 -o tree.wasm
+python3 tools/verify.py examples/checked64/tree.sator --binary64 --contract examples/checked64/spec.sator --wasm tree.wasm --result 33153 --arg 257 --arg 1.0000000000000002
+target/debug/tenet verify examples/checked64/tree.sator --binary64 --contract examples/checked64/spec.sator --wasm tree.wasm --result 33153 -- 257 1.0000000000000002
+python3 tools/check_float_host.py target/debug/tenet
+```
+
+The subset has U32, Bool and F64 parameters and returns, calls, recursion,
+immutable local bindings, terminal if/else, lazy Boolean operators and
+select, arithmetic, comparisons, conversions, sqrt, abs, min, max and
+two-word bit operations. Use `1.0f64` for a literal. The reader requires
+digits on both sides of the point, at most 1200 characters including
+the point, and the lowercase suffix. It rejects overflow, floating
+remainder, shifts, integer negation, loops, arrays and mutable locals.
+
+The decimal converter uses U32 operations to extract powers of two,
+including a guard bit and the remaining nonzero tail for ties to even.
+Returns and bit observations publish a canonical NaN. Min and max
+preserve the first of two equal zeros. The [test](../tools/check_float_host.py)
+compares a synthetic 170-literal module with the Rust emitter and checks
+the constant bits against Python. It also sends the actual SATOR-produced
+Wasm, source, contract and observations through the binary64 Lean reviewer.
+The standalone reviewer reconstructs the kernel tree directly from the
+source. It requires the actual Wasm file, arguments and observed result.
+Use `--evidence DIR` as well to check the Rust text and serialized tree.
+The verdict covers the specified invocation. Decimal conversion
+inside the compiler and real engine execution have no general proof here.
+
+## Scalar Wasm backend
+
+[wasm.sator](wasm.sator) writes the complete binary module used in a
+certified scalar Wasm build. It chooses instructions and local indices,
+encodes signed constants and unsigned lengths, inserts Bool guards and
+constructs the type, function, export and code sections. It consumes
+linked MIR for one U32 or Bool function. The separate F64 kernel backend
+uses a different representation.
+
+```sh
+cargo build --locked --bins
+target/debug/sator build examples/adder/ripple.sator --entry ripple --target wasm --verified --contract examples/adder/spec.sator -o ripple.wasm
+python3 tools/check_wasm_bootstrap.py target/debug/tenet
+python3 tools/check_compiler_wasm.py target/debug/tenet
+```
+
+The [host](../src/cli/opera/bootstrap.rs) validates operand types and
+references, then serializes little-endian U32 words. Five header words
+give name length, arity, instruction count, result ID and result type. Name bytes and
+parameter tags follow, one per word. Every instruction has a tag and
+three payload words. The tags 0, 1 and 2 represent word, Bool and select.
+The remaining tags denote MIR operators. Only the embedded SATOR source
+is compiled with OPERA's kernel frontend and host `rustc` (or
+`SATOR_RUSTC`). User MIR travels in a separate file as data. This adds
+a host compilation to certified scalar Wasm builds. Ordinary uncertified
+scalar builds still use the Rust emitter directly.
+
+The SATOR loop independently infers the type of every destination while
+emitting. It rejects forward references, mixed operands, arithmetic or
+ordering on Bool, non-Boolean guards, mismatched branches and an incorrect
+declared result type. Bit operations and equality support both types.
+[OperaTypes.same_check](../proof/OperaTypes.lean) proves equivalence between
+the numeric tag model and `Core.check` on linked instructions.
+`writer_sound` applies `check_sound` to the accepted type table and
+establishes a well-typed result for every valid input. The [capacity
+proof](../proof/OperaBuffers.lean) bounds the body by the allocated
+`16 + 11 * parameter_count + 17 * instruction_count` bytes and proves the
+capacity fits in U32. This is a size bound on the functional model.
+
+The output must equal every byte of the Rust reference module checked
+by the translation certificate. A compilation failure, malformed output
+or mismatch stops the build before the output file is created. With
+`--verified`, Lean also checks the original program and contract. The
+[CI test](../tools/check_wasm_bootstrap.py) takes the published module,
+submits it to the standalone reviewer and exercises all 512 input rows
+of the example in Node.
+
+[OperaWasm.stage_correct](../proof/OperaWasm.lean) proves that the functional
+model of the writer produces the same complete image as the scalar Wasm
+specification and that decoding and running it yields the checked schedule's
+result or rejects invalid Bool inputs. The signed LEB128 proof covers all
+32-bit patterns. The model starts with typed MIR and uses the existing
+unsigned encoder. It abstracts away mutable buffers, the serialization
+bridge and the compilation of the writer itself. The equality check protects
+each published translation against a faulty writer. The production scalar parser, linker,
+optimizer infrastructure and bootstrap host still need Rust. The standalone
+compiler rebuilds only the subset described above.
+
+## Compiling part of the compiler
+
+[check_compiler_wasm.py](../tools/check_compiler_wasm.py) builds both
+comparison functions below using the SATOR writer. It supplies the
+published modules, original sources, contracts and exact Rust host module
+to the independent bootstrap reviewer. Only after the review succeeds
+does it run both Wasm exports in Node and both Rust functions from the
+checked-in module. It compares the decisions with each other and with
+an independent calculation on 10,000 synthetic tuples of boundary words.
+
+## Comparison rules
 
 [comparison.sator](comparison.sator) implements two decisions used in the scalar [optimizer](../src/mir/fuse.rs).
 
@@ -32,4 +225,4 @@ The [bootstrap check](../tools/check_bootstrap.py) asks the compiler for two dat
 
 [Bootstrap.module_sound](../proof/Bootstrap.lean) proves that acceptance gives a pair of blocks whose printed text matches the file and whose modeled results on typed inputs agree with both source functions. It carries the source laws through the independent verdict. The module check uses fixed function signatures and law names. The reviewer must choose the intended contract and check that the caller supplies sound bounds.
 
-Only these two OPERA decisions are compiled from SATOR here. The proof assumes the meaning of the printed Rust subset, the independent source reader and the verifier's trust boundary. Rust compilation, actual machine execution and the optimizer's surrounding control flow remain outside the proof.
+The comparison proof assumes the meaning of the printed Rust subset, the independent source reader and the verifier's trust boundary. Rust compilation, actual machine execution and the optimizer's surrounding control flow remain outside the proof.

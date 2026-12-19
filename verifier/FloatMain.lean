@@ -11,6 +11,10 @@ run_cmd do
     unless [`propext, `Classical.choice, `Quot.sound].contains ax do
       throwError "unexpected binary64 proof dependency {ax}"
 
+  for ax in ← Lean.collectAxioms `Sator.FloatSource.Web.direct_sound do
+    unless [`propext, `Classical.choice, `Quot.sound].contains ax do
+      throwError "unexpected direct binary64 proof dependency {ax}"
+
   for ax in ← Lean.collectAxioms `Sator.FloatSource.Web.accepted_wasm_sound do
     unless [`propext, `Classical.choice, `Quot.sound].contains ax do
       throwError "unexpected Wasm proof dependency {ax}"
@@ -56,17 +60,24 @@ def main (args : List String) : IO Unit := do
   let sources ← (paths.take n).mapM source
   let contracts ← (paths.drop n).mapM source
   let r : Request := ⟨sources,contracts,name,inputs⟩
-  let d ← evidence dir
   let c ← match derive r with
     | .ok c => pure c
     | .error e => throw (IO.userError ("binary64 source or evaluation rejected: " ++ e))
-  -- This path belongs to the reviewed, private directory, never the bundle.
-  let runtime ← readText "rotas.rs"
-  unless binding r d c do throw (IO.userError "binary64 source, contract or IR mismatch")
-  unless gate runtime r d c do
-    unless d.moduleText == artifact runtime c.program c.entry c.id do
-      throw (IO.userError "binary64 Rust artifact mismatch")
-    throw (IO.userError "binary64 contract false or unsupported for these arguments")
+  let direct := dir == "--direct-wasm"
+  if direct then
+    unless answer.isSome && wasm.isSome do throw (IO.userError "expected Wasm and an observation")
+    unless c.entry.decl.name == r.name do throw (IO.userError "binary64 entry mismatch")
+    unless c.program.laws.all (holds c.program c.entry c.args) do
+      throw (IO.userError "binary64 contract false or unsupported for these arguments")
+  else
+    let d ← evidence dir
+    -- This path belongs to the reviewed, private directory, never the bundle.
+    let runtime ← readText "rotas.rs"
+    unless binding r d c do throw (IO.userError "binary64 source, contract or IR mismatch")
+    unless gate runtime r d c do
+      unless d.moduleText == artifact runtime c.program c.entry c.id do
+        throw (IO.userError "binary64 Rust artifact mismatch")
+      throw (IO.userError "binary64 contract false or unsupported for these arguments")
   match answer with
   | none =>
     if wasm.isSome then throw (IO.userError "Wasm requires an observation")
@@ -77,5 +88,6 @@ def main (args : List String) : IO Unit := do
       let file ← readBytes path 1048576
       unless Web.checkBytes c (file.data.toList.map UInt8.toNat) do
         throw (IO.userError "binary64 Wasm artifact mismatch or unsupported operation")
-      IO.println s!"TENET_ACCEPT binary64-wasm {c.program.laws.length}"
+      let kind := if direct then "direct-binary64-wasm" else "binary64-wasm"
+      IO.println s!"TENET_ACCEPT {kind} {c.program.laws.length}"
     else IO.println s!"TENET_ACCEPT binary64 {c.program.laws.length}"

@@ -1,0 +1,500 @@
+# Wasm generation for immutable returning F64/U32/Bool kernel trees.
+# This file shares the compiler.sator scanner, signatures and Wasm encoders.
+# p[7] is the scratch local base, [9] enables F64, [49000..] are local tags.
+
+kernel def fp_tag(ty: U32): U32
+  return select(ty == 6, 0x7c, 0x7f)
+end
+
+kernel def fp_const(out: Mut(U32), lo: U32, hi: U32): Unit
+  put(out, 0x44)
+  for i in 0...4
+    put(out, (lo >> (8 * i)) & 255)
+  end
+  for i in 0...4
+    put(out, (hi >> (8 * i)) & 255)
+  end
+end
+
+# Decimal digits [58000..59199]. Binary powers -1075..1023 use
+# [59925..62023] with 61000 as the units position. Division and
+# doubling produce exact bits. Keep a sticky bit for the remaining tail.
+kernel def fp_decimal(src: Array(U32), p: Mut(U32), out: Mut(U32), start: U32): Unit
+  endpos = start
+  dot = start
+  while src[endpos] != 102
+    if src[endpos] == 46
+      dot = endpos
+    end
+    endpos = endpos + 1
+  end
+  if endpos - start > 1200
+    p[1] = 1
+    return
+  end
+  for i in start...endpos
+    p[58000 + i - start] = src[i] - 48
+  end
+  cut = 58000 + dot - start
+  limit = 58000 + endpos - start
+  first = 58000
+  pos = 61000
+  while first < cut
+    if p[first] == 0
+      first = first + 1
+    else
+      if pos >= 62024
+        p[1] = 1
+        return
+      end
+      carry = 0
+      for i in first...cut
+        n = p[i] + carry * 10
+        p[i] = n >> 1
+        carry = n & 1
+      end
+      p[pos] = carry
+      pos = pos + 1
+    end
+  end
+  # Extract fraction until the first nonzero bit and 53 following
+  # bits, stopping at the subnormal rounding position.
+  top = select(pos == 61000, 0, pos - 1)
+  pos = 61000
+  while pos > 59925 && (top == 0 || pos > top - 53)
+    carry = 0
+    i = limit
+    while i > cut + 1
+      i = i - 1
+      n = 2 * p[i] + carry
+      p[i] = n % 10
+      carry = n / 10
+    end
+    pos = pos - 1
+    p[pos] = carry
+    if top == 0 && carry == 1
+      top = pos
+    end
+  end
+  sticky = false
+  for i in cut + 1...limit
+    if p[i] != 0
+      sticky = true
+    end
+  end
+  if top > 61053
+    for i in 61000...top - 53
+      if p[i] != 0
+        sticky = true
+      end
+    end
+  end
+  exponent = 0
+  if top >= 59978
+    exponent = top - 59977
+  else
+    top = 59978
+  end
+  hi = exponent << 20
+  lo = 0
+  for j in 1...53
+    if j <= 20
+      hi = hi | (p[top - j] << (20 - j))
+    else
+      lo = (lo << 1) | p[top - j]
+    end
+  end
+  if p[top - 53] == 1 && (sticky || (lo & 1) != 0)
+    lo = lo + 1
+    if lo == 0
+      hi = hi + 1
+    end
+  end
+  if hi >= 0x7ff00000
+    p[1] = 1
+    return
+  end
+  fp_const(out, lo, hi)
+end
+
+kernel def fp_observe(out: Mut(U32), id: U32): Unit
+  op_arg(out, 0x21, id)
+  op_arg(out, 0x20, id)
+  fp_const(out, 0, 0x7ff80000)
+  op_arg(out, 0x20, id)
+  op_arg(out, 0x20, id)
+  put(out, 0x61)
+  put(out, 0x1b)
+end
+
+kernel def fp_choose(out: Mut(U32), scratch: U32, floating: Bool, least: Bool): Unit
+  i = scratch + select(floating, 0, 2)
+  op_arg(out, 0x21, i + 1)
+  op_arg(out, 0x21, i)
+  for j in 0...2
+    op_arg(out, 0x20, i)
+    op_arg(out, 0x20, i + 1)
+  end
+  if floating
+    put(out, select(least, 0x65, 0x66))
+    op_arg(out, 0x20, i + 1)
+    op_arg(out, 0x20, i + 1)
+    put(out, 0x62)
+    put(out, 0x72)
+  else
+    put(out, select(least, 0x4d, 0x4f))
+  end
+  put(out, 0x1b)
+end
+
+kernel def fp_require(src: Array(U32), t: Array(U32), p: Mut(U32), out: Mut(U32), depth: U32, wanted: U32): Unit
+  actual = fp_expr(src, t, p, out, depth, 1)
+  if actual != wanted
+    p[1] = 1
+  end
+end
+
+kernel def fp_intrinsic(src: Array(U32), t: Array(U32), p: Mut(U32), out: Mut(U32), depth: U32, x: U32): U32
+  expect(t, p, 40)
+  a = fp_expr(src, t, p, out, depth, 1)
+  if x == 317
+    if a != 1
+      p[1] = 1
+    end
+    expect(t, p, 44)
+    op_arg(out, 4, 0x7f)
+    slot = out[0]
+    ty = fp_expr(src, t, p, out, depth, 1)
+    if slot < len(out)
+      out[slot] = fp_tag(ty)
+    end
+    put(out, 5)
+    expect(t, p, 44)
+    fp_require(src, t, p, out, depth, ty)
+    expect(t, p, 41)
+    put(out, 11)
+    return ty
+  end
+  if a == 1
+    p[1] = 1
+    return 5
+  end
+  if x >= 328
+    expect(t, p, 44)
+    fp_require(src, t, p, out, depth, a)
+    expect(t, p, 41)
+    fp_choose(out, p[7], a == 6, x == 328)
+    return a
+  end
+  if x == 327 && a == 0
+    put(out, 0xad)
+    expect(t, p, 44)
+    fp_require(src, t, p, out, depth, 0)
+    expect(t, p, 41)
+    put(out, 0xad)
+    op_arg(out, 0x42, 32)
+    put(out, 0x86)
+    put(out, 0x84)
+    put(out, 0xbf)
+    return 6
+  end
+  expect(t, p, 41)
+  if x == 320 || (x == 321 && a == 0)
+    if a == 0
+      put(out, 0xb8)
+    end
+    return 6
+  end
+  if x == 302 || (x == 322 && a == 6)
+    if a == 6
+      op_arg(out, 0xfc, 3)
+    end
+    return 0
+  end
+  if a == 6 && (x == 323 || x == 324)
+    put(out, select(x == 323, 0x9f, 0x99))
+    return 6
+  end
+  if a == 6 && (x == 325 || x == 326)
+    fp_observe(out, p[7])
+    put(out, 0xbd)
+    if x == 326
+      op_arg(out, 0x42, 32)
+      put(out, 0x88)
+    end
+    put(out, 0xa7)
+    return 0
+  end
+  p[1] = 1
+  return 5
+end
+
+kernel def fp_atom(src: Array(U32), t: Array(U32), p: Mut(U32), out: Mut(U32), depth: U32): U32
+  x = t[p[0]]
+  v = t[p[0] + 1]
+  if x == 0
+    p[1] = 1
+    return 5
+  end
+  p[0] = p[0] + 2
+  if x == 258
+    fp_decimal(src, p, out, v)
+    return 6
+  end
+  if x == 257
+    constant(out, v)
+    return 0
+  end
+  if x == 314 || x == 315
+    constant(out, 315 - x)
+    return 1
+  end
+  if x == 40
+    ty = fp_expr(src, t, p, out, depth, 1)
+    expect(t, p, 41)
+    return ty
+  end
+  if x == 33 || x == 45
+    ty = fp_expr(src, t, p, out, depth, 11)
+    if ty != select(x == 33, 1, 6)
+      p[1] = 1
+    end
+    put(out, select(x == 33, 0x45, 0x9a))
+    return ty
+  end
+  if x == 302 || x == 317 || (x >= 320 && x <= 329)
+    return fp_intrinsic(src, t, p, out, depth, x)
+  end
+  if x == 256
+    if t[p[0]] == 40
+      id = find_fn(p, v)
+      if id == 256
+        p[1] = 1
+        return 5
+      end
+      f = signature(id)
+      p[0] = p[0] + 2
+      for i in 0...p[f + 1]
+        if i > 0
+          expect(t, p, 44)
+        end
+        ty = p[f + 5 + 2 * i]
+        fp_require(src, t, p, out, depth, ty)
+      end
+      expect(t, p, 41)
+      op_arg(out, 0x10, id)
+      return p[f + 2]
+    end
+    j = binding(p, v)
+    if j != 0
+      op_arg(out, 0x20, p[j + 1])
+      return p[j + 2]
+    end
+  end
+  p[1] = 1
+  return 5
+end
+
+kernel def fp_opcode(op: U32): U32
+  if op >= 0x6a && op <= 0x6c
+    return op + 0x36
+  end
+  if op == 0x6e
+    return 0xa3
+  end
+  if op <= 0x47
+    return op + 0x1b
+  end
+  return 0x63 + ((op - 0x49) >> 1)
+end
+
+kernel def fp_expr(src: Array(U32), t: Array(U32), p: Mut(U32), out: Mut(U32), depth: U32, floor: U32): U32
+  if depth >= 48 || p[1] != 0
+    p[1] = 1
+    return 5
+  end
+  a = fp_atom(src, t, p, out, depth + 1)
+  while p[1] == 0
+    op = operator(t[p[0]])
+    prec = op >> 8
+    if prec < floor
+      return a
+    end
+    p[0] = p[0] + 2
+    code = op & 255
+    if prec == 8 || (a == 1 && prec > 6) || (a != 1 && prec < 3) || (a == 6 && (prec < 6 || code == 0x70))
+      p[1] = 1
+      return 5
+    end
+    if prec < 3
+      op_arg(out, 4, 0x7f)
+      if prec == 1
+        constant(out, 1)
+        put(out, 5)
+      end
+    end
+    b = fp_expr(src, t, p, out, depth + 1, prec + 1)
+    if a != b
+      p[1] = 1
+      return 5
+    end
+    if prec < 3
+      if prec == 2
+        put(out, 5)
+        constant(out, 0)
+      end
+      put(out, 11)
+    else
+      put(out, select(a == 6, fp_opcode(code), code))
+      if prec == 6 || prec == 7
+        a = 1
+      end
+    end
+  end
+  return a
+end
+
+# Every branch yields a value. Restrict locals to immutable scalars.
+kernel def fp_block(src: Array(U32), t: Array(U32), p: Mut(U32), out: Mut(U32), depth: U32): Unit
+  if depth >= 48 || p[1] != 0
+    p[1] = 1
+    return
+  end
+  mark = p[3]
+  while t[p[0]] == 256 && p[1] == 0
+    sym = t[p[0] + 1]
+    p[0] = p[0] + 2
+    expect(t, p, 61)
+    ty = fp_expr(src, t, p, out, 0, 1)
+    id = p[4]
+    declare(p, sym, ty, 0)
+    p[49000 + id] = fp_tag(ty)
+    op_arg(out, 0x21, id)
+    newline(t, p)
+  end
+  ret = p[5]
+  if t[p[0]] == 307
+    p[0] = p[0] + 2
+    fp_require(src, t, p, out, 0, 1)
+    newline(t, p)
+    op_arg(out, 4, fp_tag(ret))
+    fp_block(src, t, p, out, depth + 1)
+    expect(t, p, 308)
+    newline(t, p)
+    put(out, 5)
+    fp_block(src, t, p, out, depth + 1)
+    expect(t, p, 309)
+    put(out, 11)
+  else
+    expect(t, p, 310)
+    fp_require(src, t, p, out, 0, ret)
+    if ret == 6
+      fp_observe(out, p[7])
+    end
+  end
+  newline(t, p)
+  p[3] = mark
+end
+
+kernel def fp_method(src: Array(U32), t: Array(U32), p: Mut(U32), b: Mut(U32), code: Mut(U32), f: U32): Bool
+  p[0] = p[f + 3]
+  p[3] = 0
+  p[4] = 0
+  p[5] = p[f + 2]
+  n = p[f + 1]
+  p[7] = n
+  for i in 0...n
+    sym = p[f + 4 + i * 2]
+    ty = p[f + 5 + i * 2]
+    declare(p, sym, ty, 0)
+    if ty == 1
+      op_arg(b, 0x20, i)
+      constant(b, 1)
+      put(b, 0x4b)
+      trap_if(b)
+    end
+  end
+  for i in 0...4
+    p[49000 + n + i] = select(i < 2, 0x7c, 0x7f)
+  end
+  p[4] = n + 4
+  fp_block(src, t, p, b, 0)
+  expect(t, p, 309)
+  newline(t, p)
+  if p[1] != 0 || (t[p[0]] != 300 && t[p[0]] != 0)
+    return false
+  end
+  put(b, 11)
+  count = p[4] - n
+  leb(code, b[0] + 2 * count + select(count < 128, 1, 2))
+  leb(code, count)
+  for i in n...p[4]
+    op_arg(code, 1, p[49000 + i])
+  end
+  append_bytes(code, b)
+  b[0] = 0
+  return true
+end
+
+kernel def lower64(input: Array(U32)): Array(U32)
+  if len(input) < 3 || len(input) > 131072 || input[0] == 0 || input[0] > 128 || input[0] + 1 >= len(input)
+    return buffer(0, 0)
+  end
+  t = buffer(len(input) * 2 + 8, 0)
+  p = buffer(62024, 0)
+  p[9] = 1
+  if !scan(input, t, 2) || !declarations(t, p)
+    return buffer(0, 0)
+  end
+  entry = find_fn(p, 1)
+  if entry == 256
+    return buffer(0, 0)
+  end
+  out = buffer(1048576, 0)
+  part = buffer(1048576, 0)
+  b = buffer(1048576, 0)
+  put(out, 0)
+  put(out, 0x61)
+  put(out, 0x73)
+  put(out, 0x6d)
+  put(out, 1)
+  put(out, 0)
+  put(out, 0)
+  put(out, 0)
+  leb(part, p[2])
+  for i in 0...p[2]
+    f = signature(i)
+    op_arg(part, 0x60, p[f + 1])
+    for j in 0...p[f + 1]
+      put(part, fp_tag(p[f + 5 + 2 * j]))
+    end
+    op_arg(part, 1, fp_tag(p[f + 2]))
+  end
+  section(out, 1, part)
+  leb(part, p[2])
+  for i in 0...p[2]
+    leb(part, i)
+  end
+  section(out, 3, part)
+  op_arg(part, 1, input[0])
+  for i in 1...input[0] + 1
+    put(part, input[i])
+  end
+  op_arg(part, 0, entry)
+  section(out, 7, part)
+  leb(part, p[2])
+  for i in 0...p[2]
+    if !fp_method(input, t, p, b, part, signature(i))
+      return buffer(0, 0)
+    end
+  end
+  section(out, 10, part)
+  if out[0] >= len(out)
+    return buffer(0, 0)
+  end
+  result = buffer(out[0], 0)
+  for i in 0...out[0]
+    result[i] = out[i + 1]
+  end
+  return result
+end

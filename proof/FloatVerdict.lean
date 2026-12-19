@@ -47,6 +47,34 @@ def matchesValue (c : Candidate) (observed : String) : Bool :=
 def Accepted (runtime : String) (r : Request) (d : Bundle) (c : Candidate) (out : String) : Prop :=
   derive r = .ok c ∧ gate runtime r d c ∧ matchesValue c out
 
+/-- The invocation part of both verdicts. No compiler-produced tree or
+    native artifact is needed to determine the program, inputs and value. -/
+theorem invocation_sound {r : Request} {c : Candidate} {out : String}
+    (origin : derive r = .ok c) (name : c.entry.decl.name = r.name)
+    (laws : c.program.laws.all (holds c.program c.entry c.args))
+    (seen : matchesValue c out) :
+    read r.sources r.contracts = .ok c.program ∧
+    c.program.defs[c.id]? = some c.entry ∧ c.entry.decl.name = r.name ∧
+    arguments c.entry r.inputs = some c.args ∧
+    applyMethod c.program.defs c.entry c.args = .ok c.value ∧
+    (parseValue c.entry.decl.ret out).map (observable c.entry.decl.ret) =
+      some (observable c.entry.decl.ret c.value) ∧
+    ∀ l ∈ c.program.laws, l.decl.args.map Prod.snd = c.entry.decl.args.map Prod.snd ∧
+      applyMethod c.program.defs l c.args = .ok 1 := by
+  refine ⟨?_,?_,name,?_,?_,beq_iff_eq.mp seen,?_⟩
+  case refine_5 =>
+    intro l hl
+    have h := List.all_eq_true.mp laws l hl
+    simp only [holds,Bool.and_eq_true,beq_iff_eq] at h
+    refine ⟨h.1,?_⟩
+    have value := h.2
+    cases e : applyMethod c.program.defs l c.args <;> simp [e, Except.toOption] at value ⊢
+    exact value
+  all_goals
+    simp only [derive,bind,Except.bind] at origin
+    repeat split at origin <;> try contradiction
+    all_goals cases origin; assumption
+
 /-- Observation only. The typed source tree and generated Rust text are
     fixed independently. Each contract is evaluated at this invocation. -/
 theorem accepted_sound {runtime : String} {r : Request} {d : Bundle} {c : Candidate} {out : String}
@@ -65,19 +93,8 @@ theorem accepted_sound {runtime : String} {r : Request} {d : Bundle} {c : Candid
   obtain ⟨origin,g,seen⟩ := ok
   simp only [gate,binding,Bool.and_eq_true,beq_iff_eq] at g
   obtain ⟨⟨⟨⟨⟨source,contract⟩,name⟩,tree⟩,text⟩,laws⟩ := g
-  refine ⟨?_,?_,name,?_,source,contract,tree,text,?_,beq_iff_eq.mp seen,?_⟩
-  case refine_5 =>
-    intro l hl
-    have h := List.all_eq_true.mp laws l hl
-    simp only [holds,Bool.and_eq_true,beq_iff_eq] at h
-    refine ⟨h.1,?_⟩
-    have value := h.2
-    cases e : applyMethod c.program.defs l c.args <;> simp [e, Except.toOption] at value ⊢
-    exact value
-  all_goals
-    simp only [derive,bind,Except.bind] at origin
-    repeat split at origin <;> try contradiction
-    all_goals cases origin; assumption
+  obtain ⟨src,entry,_,args,value,actual,proved⟩ := invocation_sound origin name laws seen
+  exact ⟨src,entry,name,args,source,contract,tree,text,value,actual,proved⟩
 
 end Sator.FloatSource
 

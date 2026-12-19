@@ -22,15 +22,18 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
             "expected tenet verify file.sator [--contract spec.sator] --evidence DIR".into(),
         );
     }
-    if o.wasm_file.is_some() && !o.binary64 {
-        return Err("--wasm FILE requires binary64 verification".into());
-    }
     if o.binary64 && o.observed.is_none() {
         return Err(
             "binary64 verification requires --result VALUE and the original arguments".into(),
         );
     }
-    let dir = absolute(o.evidence.as_deref().ok_or("expected --evidence DIR")?)?;
+    let dir = match o.evidence.as_deref() {
+        Some(path) => absolute(path)?,
+        None if o.wasm_file.is_some() && (o.binary64 || o.observed.is_none()) => {
+            "--direct-wasm".into()
+        }
+        None => return Err("expected --evidence DIR".into()),
+    };
     let files = o
         .inputs
         .iter()
@@ -38,6 +41,20 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
         .map(|p| absolute(p))
         .collect::<Result<Vec<_>>>()?;
     let n = Reviewer::new(o.binary64)?.verify(&dir, o, o.inputs.len(), &files)?;
+    if o.evidence.is_none() && o.binary64 {
+        return Ok(format!(
+            "checked binary64 {} for this invocation ({n} {}, direct Wasm)",
+            o.entry,
+            if n == 1 { "contract" } else { "contracts" }
+        ));
+    }
+    if o.evidence.is_none() {
+        return Ok(format!(
+            "verified scalar {} ({n} {}, direct Wasm)",
+            o.entry,
+            if n == 1 { "law" } else { "laws" }
+        ));
+    }
     if o.binary64 {
         return Ok(format!(
             "checked binary64 {} for this invocation ({n} {}, Rust source{})",
@@ -51,10 +68,15 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
         ));
     }
     Ok(format!(
-        "verified scalar {} ({} {}, 9 artifacts){}",
+        "verified scalar {} ({} {}, 9 artifacts){}{}",
         o.entry,
         n,
         if n == 1 { "law" } else { "laws" },
+        if o.wasm_file.is_some() {
+            ", external Wasm matched"
+        } else {
+            ""
+        },
         o.observed
             .as_ref()
             .map(|v| format!(", result {v}"))
@@ -181,11 +203,6 @@ impl Reviewer {
             return Err("verification requires Lean 4.36.0".into());
         }
         let (model, driver) = if binary64 {
-            fs::write(
-                checker.stage.0.join("rotas.rs"),
-                include_str!("../../kernel/rotas.rs"),
-            )
-            .map_err(|e| e.to_string())?;
             (
                 tenet::float_model(),
                 include_str!("../../../verifier/FloatMain.lean"),
@@ -215,6 +232,13 @@ impl Reviewer {
     }
 
     fn verify(&self, dir: &str, o: &Options, inputs: usize, files: &[String]) -> Result<usize> {
+        if o.binary64 && dir != "--direct-wasm" {
+            fs::write(
+                self.stage.0.join("rotas.rs"),
+                include_str!("../../kernel/rotas.rs"),
+            )
+            .map_err(|e| e.to_string())?;
+        }
         let count = inputs.to_string();
         let mut args = vec![
             "-M4096",
@@ -234,17 +258,21 @@ impl Reviewer {
         let kind = if let Some(answer) = &o.observed {
             args.extend(["observe", answer.as_str()]);
             args.extend(o.args.iter().map(String::as_str));
-            if wasm.is_some() {
-                "binary64-wasm"
-            } else if o.binary64 {
-                "binary64"
-            } else {
-                "observation"
+            match (o.binary64, wasm.is_some()) {
+                (true, true) if dir == "--direct-wasm" => "direct-binary64-wasm",
+                (true, true) => "binary64-wasm",
+                (true, false) => "binary64",
+                (false, true) => "observation-wasm",
+                (false, false) => "observation",
             }
         } else if o.binary64 {
             args.push("predict");
             args.extend(o.args.iter().map(String::as_str));
             "prediction"
+        } else if dir == "--direct-wasm" {
+            "direct-wasm"
+        } else if wasm.is_some() {
+            "scalar-wasm"
         } else {
             "scalar"
         };

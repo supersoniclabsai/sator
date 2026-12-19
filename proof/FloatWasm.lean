@@ -126,6 +126,32 @@ theorem accepted_wasm_sound {runtime : String} {r : Request} {d : Bundle} {c : C
   rw [name] at h
   exact ⟨src,tree,beq_iff_eq.mp h,value,seen⟩
 
+/-- Standalone review. The only submitted artifact is the original
+    Wasm binary. The entry point and observations are reviewer inputs. -/
+def Direct (r : Request) (c : Candidate) (out : String) (file : Data) : Prop :=
+  derive r = .ok c ∧ c.entry.decl.name = r.name ∧
+  c.program.laws.all (holds c.program c.entry c.args) ∧
+  matchesValue c out ∧ checkBytes c file
+
+theorem direct_sound {r : Request} {c : Candidate} {out : String} {file : Data}
+    (ok : Direct r c out file) :
+    read r.sources r.contracts = .ok c.program ∧
+    c.program.defs[c.id]? = some c.entry ∧ c.entry.decl.name = r.name ∧
+    arguments c.entry r.inputs = some c.args ∧
+    image c.program r.name c.id = some file ∧
+    applyMethod c.program.defs c.entry c.args = .ok c.value ∧
+    (parseValue c.entry.decl.ret out).map (observable c.entry.decl.ret) =
+      some (observable c.entry.decl.ret c.value) ∧
+    ∀ l ∈ c.program.laws, l.decl.args.map Prod.snd = c.entry.decl.args.map Prod.snd ∧
+      applyMethod c.program.defs l c.args = .ok 1 := by
+  obtain ⟨origin,name,laws,seen,bytes⟩ := ok
+  obtain ⟨src,entry,_,args,value,actual,proved⟩ := invocation_sound origin name laws seen
+  unfold checkBytes at bytes
+  rw [name] at bytes
+  exact ⟨src,entry,name,args,beq_iff_eq.mp bytes,value,actual,proved⟩
+
 end Sator.FloatSource.Web
+
+#print axioms Sator.FloatSource.Web.direct_sound
 
 #print axioms Sator.FloatSource.Web.accepted_wasm_sound

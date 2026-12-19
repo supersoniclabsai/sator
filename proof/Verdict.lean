@@ -213,5 +213,62 @@ theorem accepted_sound {i : Input} {d : Data} {c : Candidate} (ok : Accepted i d
     repeat split at origin <;> try contradiction
     all_goals cases origin; assumption
 
+/-- Bind a separately supplied image to the same bytes as the reviewed
+    bundle. The verifier reads the external file once, without executing it. -/
+def externalWasm (d : Data) (image : Octets) : Bool :=
+  d.outputs[4]? == some image
+
+theorem external_wasm_sound {i : Input} {d : Data} {c : Candidate} {image : Octets}
+    (ok : Accepted i d c) (same : externalWasm d image)
+    (ρ : Env) (args : Models (CAbi.context c.root.types) ρ) :
+    (WasmBytes.runModule (bytes c.root.name) c.root.types c.target.code.length
+      (WasmBytes.instructions c.target.code c.root.types.length c.target.output).length
+      ρ image).map Bytes.encode = some (Bytes.encode (result c.root.body ρ)) := by
+  obtain ⟨_,_,_,_,_,_,_,_,_,files,checked⟩ := accepted_sound ok
+  unfold externalWasm at same
+  rw [files] at same
+  have equal : (artifacts c d.x86).wasm = image := by
+    exact Option.some.inj (eq_of_beq same)
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,run⟩ := checked
+  rw [← equal]
+  exact (run ρ args).1
+
+/-- The standalone reader emits the unoptimized linked program. Its only
+    required evidence is the actual Wasm image. The original source and
+    contracts come from the reviewer, and Lean constructs the schedule. -/
+def directGate (book : Book) (root : Method) (image : Octets) : Bool :=
+  (book.defs ++ book.laws).all wellTyped && wellTyped root &&
+  decide ((bytes root.name).length ≤ 255) && decide (root.types.length ≤ 1000) &&
+  decide (root.types.length + root.body.code.length ≤ 50000) &&
+  image == WasmBytes.moduleBytes (bytes root.name) root.types root.body.code root.body.output
+
+def Direct (i : Input) (book : Book) (root : Method) (image : Octets) : Prop :=
+  VerifySource.read i.sources i.contracts = .ok book ∧
+  book.defs.find? (·.name == i.entry) = some root ∧
+  directGate book root image ∧ Evidence (book.laws.map claim)
+
+theorem direct_sound {i : Input} {book : Book} {root : Method} {image : Octets}
+    (ok : Direct i book root image) :
+    VerifySource.read i.sources i.contracts = .ok book ∧
+    book.defs.find? (·.name == i.entry) = some root ∧
+    (∀ m ∈ book.laws, Holds (Models (CAbi.context m.types)) m.body) ∧
+    ∀ ρ, Models (CAbi.context root.types) ρ →
+      WasmBytes.runModule (bytes root.name) root.types root.body.code.length
+        (WasmBytes.instructions root.body.code root.types.length root.body.output).length
+        ρ image = some (result root.body ρ) ∧ Well root.out (result root.body ρ) := by
+  obtain ⟨origin,entry,gateOK,laws⟩ := ok
+  simp only [directGate,Bool.and_eq_true,beq_iff_eq,decide_eq_true_eq] at gateOK
+  obtain ⟨⟨⟨⟨⟨_,typedRoot⟩,name⟩,params⟩,slots⟩,file⟩ := gateOK
+  obtain ⟨arity,Δ,checked,out⟩ := evidence typedRoot
+  refine ⟨origin,entry,fun m hm => law_sound laws (claim m) (List.mem_map.mpr ⟨m,hm,rfl⟩),?_⟩
+  intro ρ args
+  unfold result
+  rw [arity]
+  exact WasmBytes.concrete_result image (bytes root.name) root.types root.body.code
+    root.body.output ρ file name params slots checked out args
+
+#print axioms direct_sound
+
+#print axioms external_wasm_sound
 #print axioms accepted_sound
 end Sator.Verdict
