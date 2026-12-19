@@ -110,6 +110,16 @@ theorem impossible (i : Nat) : ¬ Packed 0 i := fun h => Nat.not_lt_zero _ (unpa
 
 theorem read (h : i < n) : SafeAt i n := fun _ xs => by simpa using h
 theorem same (h : m = n) : Shape m n := fun _ xs => by simpa using h
+theorem normalized {via : Nat} (a : m = via) (b : n = via) : Shape m n :=
+  same (a.trans b.symm)
+theorem checked_add {v : Nat} (h : fits (m + n) = some v) :
+    m + n < cap ∧ add m n = v := by
+  obtain ⟨lt, rfl⟩ := checked.mp h
+  exact ⟨lt, exact_word lt⟩
+theorem checked_mul {v : Nat} (h : fits (m * n) = some v) :
+    m * n < cap ∧ mul m n = v := by
+  obtain ⟨lt, rfl⟩ := checked.mp h
+  exact ⟨lt, exact_word lt⟩
 theorem transport (xs : Vector α n) (h : i < n) (v : α) :
     (xs.set i v h).toArray.size = xs.toArray.size := by simp
 theorem lookup (p : Package) (xs : Vector α p.1) :
