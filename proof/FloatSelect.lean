@@ -6,7 +6,7 @@ import FloatWasm
 namespace Sator.FloatSource.Web
 open Binary64 Soft64
 
-private theorem ordered (x y : Bits) (hx : isNaN x = false) (hy : isNaN y = false) :
+theorem ordered (x y : Bits) (hx : isNaN x = false) (hy : isNaN y = false) :
     (less x y || equal x y) = !less y x := by
   by_cases eq : x = y
   · subst y

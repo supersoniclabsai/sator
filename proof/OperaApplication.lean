@@ -1,6 +1,6 @@
 import OperaPipeline
 import Verdict
-import FloatCircuitFile
+import FloatElf
 
 /-! Compose the two isolated stages on the same source, contracts and raw
     module. The launcher must preserve those values across the I/O boundary. -/
@@ -123,5 +123,26 @@ theorem circuit_application {reader writer src entry out : String} {contracts in
   obtain ⟨srcOK,args,web,value,vm,reported,laws,p,plan,file,result⟩ := Circuit.sound checked
   have same := List.append_cancel_right file
   exact ⟨front,srcOK,args,web,value,vm,reported,laws,p,plan,same,same.symm ▸ back,result⟩
+
+open FloatSource in
+theorem native_application {reader writer src entry out : String} {contracts inputs : List String}
+    {wasm image : List UInt8} {c : Candidate}
+    (compiled : emit64 "executable" reader writer src entry contracts = .ok (wasm,image))
+    (checked : Native.Direct ⟨[src],contracts,entry,inputs⟩ c out
+      (wasm.map UInt8.toNat) (image.map UInt8.toNat)) :
+    (Ran reader "lower64" (KernelSource.Web.Machine.request src entry) (wasm.map UInt8.toNat) ∧
+      Ran writer "executable" (wasm.map UInt8.toNat) (image.map UInt8.toNat)) ∧
+    read [src] contracts = .ok c.program ∧ arguments c.entry inputs = some c.args ∧
+    Web.image c.program entry c.id = some (wasm.map UInt8.toNat) ∧
+    applyMethod c.program.defs c.entry c.args = .ok c.value ∧
+    Machine.runModule (wasm.map UInt8.toNat) entry c.args = some (Machine.expected c) ∧
+    Machine.reported c.entry.decl.ret out = some (Machine.expected c) ∧
+    (∀ l ∈ c.program.laws, l.decl.args.map Prod.snd = c.entry.decl.args.map Prod.snd ∧
+      applyMethod c.program.defs l c.args = .ok 1) ∧
+    ∃ p, Circuit.build entry (wasm.map UInt8.toNat) = some p ∧
+      Native.file p = some (image.map UInt8.toNat) ∧
+      Circuit.run p c.args = some (Gpu.raw (Machine.expected c)) ∧
+      X64.run (image.map UInt8.toNat) c.args = some (Gpu.raw (Machine.expected c)) :=
+  ⟨emit64_sound compiled,Native.sound checked⟩
 
 end Sator.OperaPipeline

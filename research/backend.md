@@ -16,7 +16,8 @@ The line and header scanner is shared with [standalone services](service-build.m
 
 * Require CRLF lines, one nonempty valid Host and a complete head within 8192 bytes and 64 fields. Limit the request target to 2048 bytes. Reject upgrades, expectation negotiation, compressed bodies, transfer encodings, repeated framing fields and any ambiguous length.
 * Require one exact decimal Content-Length for POST. Accept at most 65536 body bytes. GET has no request body. Read exactly the declared bytes and dispatch once per connection. Close after a response. Full HTTP features such as chunked decoding, persistence, TLS and protocol upgrades belong in a trusted reverse proxy.
-* Use a fixed worker count and bounded pending queue. Reject excess work with service unavailable. A deadline runs from admission, including queue time. Use finite socket timeouts to observe cancellation during reads. Stop admission on cancellation, close waiting work and join workers before shutdown returns. An active pure handler can finish within its checked work limit. No asynchronous interruption of a net rewrite is required.
+* The [pending queue](service-admission.md) holds `max(32, workers)` connections in a server process and one per worker in the cancellable library API. The listener tries to return HTTP 503 when the queue fills. The five-second request deadline includes queue time.
+* The Rust library checks the caller's stop flag while waiting for connections and during reads. On cancellation it stops accepting connections, drops waiting jobs and joins the workers before returning. An active pure handler can finish within its checked work limit.
 * Test on loopback with ephemeral ports. Bind publicly only under a deliberate deployment policy including authentication, TLS, rate limiting and operational monitoring. A capacity bound is independent from scheduling fairness and wall-clock latency.
 
 ## Evidence

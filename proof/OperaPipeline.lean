@@ -1,4 +1,4 @@
-import KernelReplay
+import KernelInvocation
 import OperaTypes
 
 /-! Run the original OPERA readers and writer as SATOR source in Lean.
@@ -118,24 +118,24 @@ theorem build_sound {reader src entry : String} {writer : Option String} {bytes 
     simp only [eq_of_beq eq]
     first | exact compiled | exact stage_sound compiled
 
-/-- Link the executed lower64 reader to the PTX or RTL writer. Keep both byte
+/-- Link the executed lower64 reader to the PTX, RTL or ELF writer. Keep both byte
     sequences so the verifier can check the exact intermediate as well. -/
-def device64 (reader writer src entry : String) (contracts : List String) :
+def emit64 (method reader writer src entry : String) (contracts : List String) :
     R (List UInt8 × List UInt8) :=
   match build reader none src entry contracts with
   | .error e => .error e
   | .ok wasm =>
-    match stage writer "compile" (wasm.map UInt8.toNat) with
+    match stage writer method (wasm.map UInt8.toNat) with
     | .error e => .error e
     | .ok file =>
       let bytes := file.map UInt8.ofNat
       if bytes.map UInt8.toNat == file then .ok (wasm,bytes) else .error "non-byte device output"
 
-theorem device64_sound {reader writer src entry : String} {wasm image : List UInt8}
-    {contracts : List String} (ok : device64 reader writer src entry contracts = .ok (wasm,image)) :
+theorem emit64_sound {method reader writer src entry : String} {wasm image : List UInt8}
+    {contracts : List String} (ok : emit64 method reader writer src entry contracts = .ok (wasm,image)) :
     Ran reader "lower64" (request src entry) (wasm.map UInt8.toNat) ∧
-    Ran writer "compile" (wasm.map UInt8.toNat) (image.map UInt8.toNat) := by
-  unfold device64 at ok
+    Ran writer method (wasm.map UInt8.toNat) (image.map UInt8.toNat) := by
+  unfold emit64 at ok
   split at ok
   · contradiction
   rename_i module compiled
@@ -152,6 +152,14 @@ theorem device64_sound {reader writer src entry : String} {wasm image : List UIn
   exact stage_sound emitted
 
 
+abbrev device64 := emit64 "compile"
+
+theorem device64_sound {reader writer src entry : String} {wasm image : List UInt8}
+    {contracts : List String} (ok : device64 reader writer src entry contracts = .ok (wasm,image)) :
+    Ran reader "lower64" (request src entry) (wasm.map UInt8.toNat) ∧
+    Ran writer "compile" (wasm.map UInt8.toNat) (image.map UInt8.toNat) :=
+  emit64_sound ok
+
 abbrev gpu := device64
 
 theorem gpu_sound {reader writer src entry : String} {wasm image : List UInt8}
@@ -159,5 +167,37 @@ theorem gpu_sound {reader writer src entry : String} {wasm image : List UInt8}
     Ran reader "lower64" (request src entry) (wasm.map UInt8.toNat) ∧
     Ran writer "compile" (wasm.map UInt8.toNat) (image.map UInt8.toNat) := by
   exact device64_sound ok
+
+/-- Run the SATOR compiler itself on a mutable kernel, independent of
+    any seed. Only a lossless conversion to Wasm bytes may leave this stage. -/
+def kernel (compiler src entry : String) : R (List UInt8) :=
+  match stage compiler "compile" (request src entry) with
+  | .error e => .error e
+  | .ok file =>
+    let bytes := file.map UInt8.ofNat
+    if bytes.map UInt8.toNat == file then .ok bytes else .error "non-byte kernel output"
+
+theorem kernel_sound {compiler src entry : String} {bytes : List UInt8}
+    (ok : kernel compiler src entry = .ok bytes) :
+    Ran compiler "compile" (request src entry) (bytes.map UInt8.toNat) := by
+  unfold kernel at ok
+  split at ok
+  · contradiction
+  rename_i file compiled
+  simp only at ok
+  split at ok
+  case isFalse => contradiction
+  rename_i exactBytes
+  cases ok
+  rw [eq_of_beq exactBytes]
+  exact stage_sound compiled
+
+theorem kernel_application {compiler src entry : String} {bytes : List UInt8}
+    {input output : Data} {count : Nat}
+    (compiled : kernel compiler src entry = .ok bytes)
+    (review : Invocation.verify src entry (bytes.map UInt8.toNat) input output = .ok count) :
+    Ran compiler "compile" (request src entry) (bytes.map UInt8.toNat) ∧
+    Invocation.Accepted src entry (bytes.map UInt8.toNat) input output count :=
+  ⟨kernel_sound compiled,Invocation.sound review⟩
 
 end Sator.OperaPipeline

@@ -27,7 +27,7 @@ opera build
 | [ROTAS](src/kernel/rotas.rs) | Parallel kernel runtime | `ROTAS_THREADS=4 sator run examples/recursive_sum.sator` |
 | [AREPO](src/cli/arepo.rs) | Local package manager | `arepo list` |
 
-A [standalone subset of OPERA](opera/README.md) can compile its own SATOR source to WebAssembly. Run `python3 tools/seed.py opera/compiler.sator -o compiler.wasm` with Lean 4.36.0 to build and check the first generation without Rust. Check that the compiler reproduces itself in Lean with `tenet verify opera/compiler.sator --self-host --wasm compiler.wasm`. Subsequent generations need only Node and the SATOR source. Python and Lean alone can build [scalar and binary64 Wasm applications](opera/README.md#compiling-applications-directly-from-source) and [scalar Linux x86-64 executables](opera/README.md#linux-x86-64-executables).
+A [standalone subset of OPERA](opera/README.md) can compile its own SATOR source to WebAssembly. Run `python3 tools/seed.py opera/compiler.sator -o compiler.wasm` with Lean 4.36.0 to build and check the first generation without Rust. Check that the compiler reproduces itself in Lean with `tenet verify opera/compiler.sator --self-host --wasm compiler.wasm`. Subsequent generations need only Node and the SATOR source. Python and Lean alone can [build and replay mutable kernels](opera/README.md#replay-a-mutable-kernel) and build [scalar and binary64 Wasm applications](opera/README.md#compiling-applications-directly-from-source) and Linux x86-64 executables for [scalar](opera/README.md#linux-x86-64-executables) and [binary64](opera/README.md#binary64-linux-x86-64) programs.
 
 Create a local package with `arepo new demo`. Run `arepo list demo` to see its resolved sources, then `arepo check demo` and `arepo build demo`. AREPO resolves local `require` declarations inside the package root. There is no remote registry yet.
 
@@ -415,9 +415,15 @@ Use `--target wasm` to build a standalone module for these pure kernels.
 covers the Rust translation and, with `--wasm FILE`, the exact module bytes.
 The [standalone reviewer](opera/README.md#standalone-binary64-translation)
 can check a Wasm file directly from the source, contract and observation.
+The [binary64 Linux writer](opera/README.md#binary64-linux-x86-64)
+emits a static x86-64 executable. Lean checks every byte and replays
+the decoded instruction groups for that invocation.
 The [binary64 PTX writer](opera/README.md#binary64-ptx) uses that module
 as its intermediate. Lean checks the entire PTX file and evaluates the
-register schedule for the supplied inputs. GPU execution is outside this proof.
+register schedule for the supplied inputs. The [binary64 Verilog writer](opera/README.md#binary64-verilog)
+generates a sequential circuit with an instruction ROM and bounded recursion.
+Lean also checks the complete Verilog file and replays the ROM. Physical devices
+and synthesis tools remain outside these proofs.
 
 ```sh
 sator run examples/checked64/tree.sator --check-f64 --contract examples/checked64/spec.sator -- 257 1.0000000000000002
@@ -511,6 +517,8 @@ end
 ```
 
 Run `sator serve api.sator` and request `http://127.0.0.1:8080/sum?x=40&y=2`. The response is `{"result":42}`. GET reads the query string. POST accepts form-encoded fields up to a 64 KiB body. Use `sator build api.sator -o sum-server` for a standalone [HTTP service](research/service-build.md) built with `rustc`. See [request limits](research/backend.md) before deployment.
+
+Both `serve` and the built executable wait in a blocking `accept`. Set `--workers` on `serve` or `build` to choose 1 through 64 workers (default 4). The [pending queue](research/service-admission.md) holds `max(32, workers)` connections. When full, the server tries to return HTTP 503. The Rust library's `Service::serve` keeps one pending slot per worker and checks a stop flag even when idle.
 
 To call SATOR from C or Rust, generate a header, Rust bindings and a shared library. These Linux commands export `st_soma_saturada`.
 

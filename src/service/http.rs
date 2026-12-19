@@ -284,15 +284,26 @@ pub(super) fn validate_workers(workers: usize) -> io::Result<()> {
     Ok(())
 }
 
+/// A process can wait inside accept. An externally cancelled server
+/// needs a bounded wait even when no new connections arrive.
 pub(super) fn serve(
     router: &Router<'_>,
     listener: TcpListener,
     workers: usize,
-    stop: &AtomicBool,
+    cancel: Option<&AtomicBool>,
 ) -> io::Result<()> {
     validate_workers(workers)?;
-    listener.set_nonblocking(true)?;
-    let (send, receive) = mpsc::sync_channel::<Job>(workers);
+    let running = AtomicBool::new(false);
+    let stop = cancel.unwrap_or(&running);
+    listener.set_nonblocking(cancel.is_some())?;
+    // A short burst may be queued before the OS first runs a worker.
+    // Preserve the embedded API's existing one-place-per-worker limit.
+    let pending = if cancel.is_some() {
+        workers
+    } else {
+        workers.max(32)
+    };
+    let (send, receive) = mpsc::sync_channel::<Job>(pending);
     let receive = Mutex::new(receive);
     thread::scope(|scope| {
         for i in 0..workers {

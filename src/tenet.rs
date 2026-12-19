@@ -298,6 +298,8 @@ pub(crate) fn kernel_wasm_model() -> String {
         include_str!("../proof/KernelMachine.lean"),
         include_str!("../proof/KernelDecode.lean"),
         include_str!("../proof/KernelReplay.lean"),
+        include_str!("../proof/KernelInvocation.lean"),
+        include_str!("../proof/KernelCompiler.lean"),
     ] {
         append_module(&mut model, file);
     }
@@ -325,6 +327,8 @@ pub(crate) fn float_model() -> String {
         include_str!("../proof/FloatPtxFile.lean"),
         include_str!("../proof/FloatCircuit.lean"),
         include_str!("../proof/FloatCircuitFile.lean"),
+        include_str!("../proof/FloatX86.lean"),
+        include_str!("../proof/FloatElf.lean"),
     ] {
         append_module(&mut model, file);
     }

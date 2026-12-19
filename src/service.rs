@@ -232,7 +232,12 @@ impl Service {
     /// Run a bounded HTTP/1.1 listener. Use a trusted proxy for TLS or
     /// persistent connections. Shutdown joins all worker threads.
     pub fn serve(&self, listener: TcpListener, workers: usize, stop: &AtomicBool) -> Result<()> {
-        http::serve(&self.router()?, listener, workers, stop).map_err(|e| e.to_string())
+        http::serve(&self.router()?, listener, workers, Some(stop)).map_err(|e| e.to_string())
+    }
+
+    /// Run until terminated by the host process or a listener error.
+    pub(crate) fn serve_process(&self, listener: TcpListener, workers: usize) -> Result<()> {
+        http::serve(&self.router()?, listener, workers, None).map_err(|e| e.to_string())
     }
 }
 
