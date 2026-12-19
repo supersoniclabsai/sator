@@ -43,7 +43,7 @@ def verifier(*, bootstrap=False, binary64=False):
             modules.append(re.sub(r"^(import |#print ).*$", "", source, flags=re.M))
 
         if binary64:
-            visit("FloatVerdict")
+            visit("FloatWasm")
             Path(tmp, "rotas.rs").write_bytes((ROOT / "src/kernel/rotas.rs").read_bytes())
             driver = ROOT / "verifier/FloatMain.lean"
         else:
@@ -58,8 +58,12 @@ def verifier(*, bootstrap=False, binary64=False):
         if build.returncode or build.stdout:
             raise SystemExit(build.stdout or "verifier build failed")
 
-        def verify(bundle, entry, sources, contracts, observation=None):
+        def verify(bundle, entry, sources, contracts, observation=None, *, wasm=None):
             paths = [str(Path(p).absolute()) for p in [*sources, *contracts]]
+            if wasm is not None:
+                if not binary64 or observation is None:
+                    raise ValueError("Wasm requires a binary64 observation")
+                paths[:0] = ["wasm", str(Path(wasm).absolute())]
             if observation is not None:
                 result, args = observation
                 paths.extend(["observe", str(result), *map(str, args)])
@@ -81,9 +85,12 @@ def main():
     parser.add_argument("--contract", action="append", default=[])
     parser.add_argument("--evidence", required=True)
     parser.add_argument("--binary64", action="store_true")
+    parser.add_argument("--wasm")
     parser.add_argument("--result")
     parser.add_argument("--arg", action="append", default=[])
     args = parser.parse_args()
+    if args.wasm is not None and not args.binary64:
+        parser.error("--wasm requires --binary64")
     if args.binary64 and args.result is None:
         parser.error("--binary64 requires --result")
     if args.arg and args.result is None:
@@ -91,9 +98,9 @@ def main():
     obs = None if args.result is None else (args.result, args.arg)
     kind = "scalar" if obs is None else "observation"
     if args.binary64:
-        kind = "binary64"
+        kind = "binary64-wasm" if args.wasm is not None else "binary64"
     with verifier(binary64=args.binary64) as verify:
-        result = verify(args.evidence, args.entry, args.sources, args.contract, obs)
+        result = verify(args.evidence, args.entry, args.sources, args.contract, obs, wasm=args.wasm)
     if result.returncode or not re.fullmatch(rf"TENET_ACCEPT {kind} [0-9]+\n", result.stdout):
         raise SystemExit(result.stdout or "missing verdict")
     print(result.stdout, end="")

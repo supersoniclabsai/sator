@@ -22,6 +22,9 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
             "expected tenet verify file.sator [--contract spec.sator] --evidence DIR".into(),
         );
     }
+    if o.wasm_file.is_some() && !o.binary64 {
+        return Err("--wasm FILE requires binary64 verification".into());
+    }
     if o.binary64 && o.observed.is_none() {
         return Err(
             "binary64 verification requires --result VALUE and the original arguments".into(),
@@ -37,9 +40,14 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
     let n = Reviewer::new(o.binary64)?.verify(&dir, o, o.inputs.len(), &files)?;
     if o.binary64 {
         return Ok(format!(
-            "checked binary64 {} for this invocation ({n} {}, Rust source)",
+            "checked binary64 {} for this invocation ({n} {}, Rust source{})",
             o.entry,
-            if n == 1 { "contract" } else { "contracts" }
+            if n == 1 { "contract" } else { "contracts" },
+            if o.wasm_file.is_some() {
+                ", Wasm bytes"
+            } else {
+                ""
+            }
         ));
     }
     Ok(format!(
@@ -218,11 +226,17 @@ impl Reviewer {
             &o.entry,
             &count,
         ];
+        let wasm = o.wasm_file.as_deref().map(absolute).transpose()?;
+        if let Some(wasm) = &wasm {
+            args.extend(["wasm", wasm.as_str()]);
+        }
         args.extend(files.iter().map(String::as_str));
         let kind = if let Some(answer) = &o.observed {
             args.extend(["observe", answer.as_str()]);
             args.extend(o.args.iter().map(String::as_str));
-            if o.binary64 {
+            if wasm.is_some() {
+                "binary64-wasm"
+            } else if o.binary64 {
                 "binary64"
             } else {
                 "observation"

@@ -404,7 +404,9 @@ sator run examples/recursive_sum.sator
 
 To check a recursive CPU call, supply the [triangular number contract](examples/checked64/spec.sator).
 The result is `33153`. Lean replays this invocation using integer arithmetic.
-See [binary64 evidence](research/independent-verification.md#binary64-kernels) for independent review and limits.
+Use `--target wasm` to build a standalone module for these pure kernels.
+[Binary64 evidence](research/independent-verification.md#binary64-kernels)
+covers the Rust translation and, with `--wasm FILE`, the exact module bytes.
 
 ```sh
 sator run examples/checked64/tree.sator --check-f64 --contract examples/checked64/spec.sator -- 257 1.0000000000000002
