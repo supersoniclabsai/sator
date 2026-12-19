@@ -178,6 +178,7 @@ impl Facts {
 struct Context<'a> {
     module: &'a Module,
     current: &'a Function,
+    current_id: usize,
     result: Option<Contract>,
     writes: std::vec::IntoIter<Usage>,
     locals: HashMap<String, Facts>,
@@ -417,6 +418,16 @@ impl Context<'_> {
 
     fn expr(&mut self, e: &Expr) -> Result<Facts> {
         let mut out = Facts::default();
+        // Either direct recursive call can run first. Check both from
+        // the fork point, even if the runtime selects sequential execution.
+        if let Some((l, r)) = super::recursive::siblings(e, self.current_id, self.current) {
+            let start = self.scope.mark();
+            for child in [l, r] {
+                self.expr(child)?;
+                self.scope.restore(start);
+            }
+            return Ok(out);
+        }
         match &e.kind {
             Node::Var(k) => out = self.locals.get(k).cloned().unwrap_or_default(),
             Node::Word(x) if e.ty == Ty::U32 => out.number = Some(Term::Number(*x)),
@@ -557,8 +568,10 @@ impl Context<'_> {
                     }
                 }
                 Stmt::Assign(a, b) => {
-                    self.expr(a)?;
+                    // All backends evaluate the value before the place.
+                    // A check in the destination cannot justify this load.
                     let value = self.expr(b)?;
+                    self.expr(a)?;
                     if (value.strict || value.row_length.is_some())
                         && matches!(a.kind, Node::Var(_))
                     {
@@ -613,7 +626,8 @@ impl Context<'_> {
     }
 }
 
-pub(super) fn check(module: &Module, f: &Function, proofs: &mut Derivations) -> Result<()> {
+pub(super) fn check(module: &Module, id: usize, proofs: &mut Derivations) -> Result<()> {
+    let f = &module.functions[id];
     let mut live = f
         .params
         .iter()
@@ -626,6 +640,7 @@ pub(super) fn check(module: &Module, f: &Function, proofs: &mut Derivations) -> 
     let mut ctx = Context {
         module,
         current: f,
+        current_id: id,
         proofs,
         result: None,
         writes: locals.into_iter(),

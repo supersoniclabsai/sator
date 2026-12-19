@@ -149,7 +149,7 @@ pub fn parse(sources: &[(&str, &str)]) -> Result<Module> {
         let mut derivations = super::dependent::Derivations::default();
         for (id, (input, _)) in bodies.iter().enumerate() {
             let f = &module.functions[id];
-            super::dependent::check(&module, f, &mut derivations).map_err(|e| {
+            super::dependent::check(&module, id, &mut derivations).map_err(|e| {
                 input
                     .source
                     .error(input.peek().pos, format_args!("in {}: {e}", f.name))
