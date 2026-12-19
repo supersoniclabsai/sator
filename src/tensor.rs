@@ -1,6 +1,6 @@
 //! Statically shaped, row-major binary32 and binary64 tensor methods.
 //!
-//! One checked schedule drives native Rust, C, CUDA and PTX. It keeps immutable
+//! One checked schedule drives native Rust, C, CUDA, PTX and WebAssembly. It keeps immutable
 //! input views separate from the final output and the intermediate workspace.
 //! See proof/Tensor.lean for the indexing and ordered reduction theorems.
 //! On success every output NaN is a positive canonical quiet NaN, including when returning
@@ -13,6 +13,7 @@ mod cpu;
 mod driver;
 mod emit;
 mod parse;
+mod portable;
 mod program;
 mod ptx;
 mod standalone;
