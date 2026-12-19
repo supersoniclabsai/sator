@@ -142,5 +142,7 @@ jobs:
         run: |
           target/debug/opera bootstrap -o "$RUNNER_TEMP/device-seed.wasm"
           node tools/check_device_mir.mjs "$RUNNER_TEMP/device-seed.wasm"
+      - name: Compare PTX and Verilog on synthetic scalar programs
+        run: node tools/check_device_programs.mjs target/debug/tenet "$RUNNER_TEMP/device-seed.wasm"
       - name: Verify standalone PTX and Verilog and simulate the resulting circuit
         run: python3 tools/check_devices.py target/debug/tenet
