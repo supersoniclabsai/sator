@@ -151,8 +151,8 @@ impl Boundary {
         }
         let _ = writeln!(text, "  _v{}", f.result);
 
-        // Require definitional equality on *arbitrary* inputs before
-        // specializing them to the enumerated domain.
+        // Prove the link on arbitrary inputs. If reflexivity gets stuck,
+        // normalize the concrete register reads, leaving gate data symbolic.
         let _ = write!(
             text,
             "theorem {name}Connected (ρ : Env) : result {name} ρ = {name}Circuit"
@@ -160,7 +160,10 @@ impl Boundary {
         for arg in &self.args {
             let _ = write!(text, " {}", arg.argument(true));
         }
-        let _ = writeln!(text, " := by rfl");
+        let _ = writeln!(
+            text,
+            " := by\n  first\n  | rfl\n  | simp only [result, {name}, {name}Circuit, execute, run, Sator.TruthTable.read_put,\n      Nat.reduceAdd, Nat.reduceBEq, Bool.cond_true, Bool.cond_false]"
+        );
         let _ = write!(text, "def {name}Eval (");
         for i in 0..domain.masks.len() {
             let _ = write!(text, "_i{i} ");
