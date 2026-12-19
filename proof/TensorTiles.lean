@@ -22,6 +22,35 @@ theorem tail {n w : Nat} (pos : 0 < w) :
   have k := Nat.mod_lt n pos
   exact ⟨h, k, by unfold extent; omega⟩
 
+/-- A group of consecutive inner terms can share loads. Concatenate full
+    groups in increasing order and run the short suffix exactly once. -/
+def groups (width : Nat) : Nat → List Nat
+  | 0 => []
+  | t+1 => groups width t ++ List.range' (t*width) width
+
+theorem group_order (width count : Nat) :
+    groups width count = List.range' 0 (count*width) := by
+  induction count with
+  | zero => simp [groups]
+  | succ n ih =>
+    rw [groups, ih, Nat.succ_mul]
+    simpa using List.range'_append_1 (s := 0) (m := n*width) (n := width)
+
+theorem grouped_terms (width depth : Nat) :
+    groups width (depth/width) ++ List.range' (depth/width*width) (depth%width) =
+      List.range depth := by
+  rw [group_order, List.range_eq_range']
+  have h := List.range'_append_1 (s := 0) (m := depth/width*width) (n := depth%width)
+  rw [Nat.zero_add, Nat.div_add_mod'] at h
+  exact h
+
+theorem group_bound {width depth block slot : Nat}
+    (full : block < depth/width) (inside : slot < width) : block*width+slot < depth := by
+  have stop := Nat.mul_le_mul_right width full
+  have last := Nat.div_mul_le_self depth width
+  rw [Nat.succ_mul] at stop
+  omega
+
 theorem live {s : Shape} {r c h w u v : Nat}
     (row : u < extent s.rows r h) (col : v < extent s.cols c w) :
     s.inside (r+u) (c+v) := by
@@ -85,6 +114,12 @@ theorem read_write_disjoint {src dst : Shape} {x y i j u v : Nat}
 
 variable {α : Type}
 
+theorem grouped_fold (step : α → Nat → α) (init : α) (width depth : Nat) :
+    (List.range' (depth/width*width) (depth%width)).foldl step
+      ((groups width (depth/width)).foldl step init) =
+    (List.range depth).foldl step init := by
+  rw [← List.foldl_append, grouped_terms]
+
 def advance (ops : Arithmetic α) (x weights : Matrix α) (i j rows cols : Nat)
     (sums : Matrix α) (k : Nat) : Matrix α :=
   fun r c => if r < rows ∧ c < cols then
@@ -142,6 +177,10 @@ theorem binary64 {spec native : Tensor64.Engine} (strict : Tensor64.Strict spec 
 
 #print axioms coverage
 #print axioms tail
+#print axioms group_order
+#print axioms grouped_terms
+#print axioms group_bound
+#print axioms grouped_fold
 #print axioms live
 #print axioms contiguous
 #print axioms addresses
