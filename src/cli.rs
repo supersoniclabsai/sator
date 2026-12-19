@@ -39,6 +39,7 @@ SATOR tools
   sator cuda file.sator --entry name [-o file.cu]
   sator lean file.sator ... [--contract reviewed.sator]
   sator run file.sator ... [--entry name] [--stats] [--no-opt] [-- values...]
+  sator run checked.sator [--no-opt] -- --raw
   sator net file.sator ... [--entry name] [--no-opt]
   sator asm file.sator ... [-o module.sasm]
   sator link file.sasm ... [-o linked.sasm]
@@ -104,6 +105,7 @@ struct Options {
     binary64: bool,
     kernel_wasm: bool,
     compiler_wasm: Option<String>,
+    unified_wasm: Option<String>,
     kernel_replay: Option<(String, String)>,
     word_output: bool,
     self_host: bool,
@@ -152,6 +154,11 @@ impl Options {
                 }
                 "--kernel" if options.command == "verify" && !options.kernel_wasm => {
                     options.kernel_wasm = true
+                }
+                "--unified-wasm"
+                    if options.command == "verify" && options.unified_wasm.is_none() =>
+                {
+                    options.unified_wasm = Some(it.next().ok_or("missing unified Wasm file")?);
                 }
                 "--compiler-wasm"
                     if options.command == "verify" && options.compiler_wasm.is_none() =>
@@ -538,6 +545,9 @@ fn indexed_command(o: &Options, sources: &[(&str, &str)], session: &mut Session)
     if o.stats || !o.links.is_empty() {
         return Err("checked procedures have no external links or net statistics".into());
     }
+    if o.command == "rust" && o.target.as_deref() == Some("cuda") {
+        return Err("checked procedures have no CUDA binding".into());
+    }
     if session.indexed.is_none() {
         session.indexed = Some(tenet::indexed::parse(sources, &session.contracts)?);
     }
@@ -545,6 +555,7 @@ fn indexed_command(o: &Options, sources: &[(&str, &str)], session: &mut Session)
         .indexed
         .as_ref()
         .ok_or("missing checked procedure")?;
+    let plan = proc.plan(!o.no_opt);
     if o.explicit_entry && proc.name() != o.entry {
         return Err(format!("unknown checked procedure {}", o.entry));
     }
@@ -556,7 +567,7 @@ fn indexed_command(o: &Options, sources: &[(&str, &str)], session: &mut Session)
                 proc.postconditions()
             ))
         }
-        "lean" if !o.verified => return output(o, proc.obligations().script().into()),
+        "lean" if !o.verified => return output(o, plan.obligations().script().into()),
         "prove" | "run" | "build" | "lean" | "antt" | "rust" => {}
         _ => {
             return Err(
@@ -565,7 +576,7 @@ fn indexed_command(o: &Options, sources: &[(&str, &str)], session: &mut Session)
         }
     }
     if session.laws.is_none() {
-        let laws = proc.obligations();
+        let laws = plan.obligations();
         laws.verify()?;
         session.laws = Some(laws);
     }
@@ -598,7 +609,7 @@ fn indexed_command(o: &Options, sources: &[(&str, &str)], session: &mut Session)
             o,
             session.verified_antt.clone().ok_or("missing AnTT proof")?,
         ),
-        _ => opera::standalone_output(o, &proc.rust(), false),
+        _ => opera::checked_output(o, &plan.rust()),
     }
 }
 
@@ -735,7 +746,7 @@ impl Tool {
         match self {
             Self::Sator=>HELP,
             Self::Opera=>"OPERA · SATOR compiler\n  opera build [file.sator | directory]\n  opera check [file.sator]\n  opera bootstrap [--verified opera/compiler.sator] -o compiler.wasm\n  opera help tools",
-            Self::Tenet=>"TENET · SATOR proof checker\n  tenet verify compiler.sator --self-host --wasm FILE\n  tenet verify file.sator ... --tensor --wasm FILE [--entry name]\n  tenet verify file.sator ... --kernel --wasm FILE [--entry name] [--compiler-wasm SEED] [--replay INPUT OUTPUT]\n  tenet verify file.sator (--elf FILE | --verilog FILE | --ptx FILE) [--entry name] [--contract spec.sator]\n  tenet verify file.sator --binary64 (--elf FILE | --ptx FILE | --verilog FILE) [--wasm FILE] [--entry name] [--contract spec.sator] --result N -- values...\n  tenet verify file.sator --wasm FILE [--entry name] [--contract spec.sator] [--binary64 --result N -- values...]\n  tenet verify file.sator ... [--binary64] [--wasm FILE] [--contract spec.sator] [--entry name] --evidence DIR [--result N -- values...]\n  tenet evidence file.sator ... [--binary64] [--contract spec.sator] [--entry name] [--no-opt] -o DIR\n  tenet prove [file.sator | directory] [--contract spec.sator]\n  tenet antt file.sator [--contract spec.sator] [-o checked.antt]\n  tenet equiv [file.sator] [--entry name]\n  tenet fpga [file.sator] [--entry name] [-o ice40.v]\n  tenet certificate file.sator [-o proof.lean]",
+            Self::Tenet=>"TENET · SATOR proof checker\n  tenet verify compiler.sator --self-host --wasm FILE\n  tenet verify file.sator --unified-wasm COMPILER --wasm FILE [--elf FILE | --ptx FILE | --verilog FILE] [--contract spec.sator] [--binary64 --result N -- values...]\n  tenet verify file.sator ... --tensor --wasm FILE [--entry name]\n  tenet verify file.sator ... --kernel --wasm FILE [--entry name] [--compiler-wasm SEED | --unified-wasm COMPILER] [--replay INPUT OUTPUT]\n  tenet verify file.sator (--elf FILE | --verilog FILE | --ptx FILE) [--entry name] [--contract spec.sator]\n  tenet verify file.sator --binary64 (--elf FILE | --ptx FILE | --verilog FILE) [--wasm FILE] [--entry name] [--contract spec.sator] --result N -- values...\n  tenet verify file.sator --wasm FILE [--entry name] [--contract spec.sator] [--binary64 --result N -- values...]\n  tenet verify file.sator ... [--binary64] [--wasm FILE] [--contract spec.sator] [--entry name] --evidence DIR [--result N -- values...]\n  tenet evidence file.sator ... [--binary64] [--contract spec.sator] [--entry name] [--no-opt] -o DIR\n  tenet prove [file.sator | directory] [--contract spec.sator]\n  tenet antt file.sator [--contract spec.sator] [-o checked.antt]\n  tenet equiv [file.sator] [--entry name]\n  tenet fpga [file.sator] [--entry name] [-o ice40.v]\n  tenet certificate file.sator [-o proof.lean]",
             Self::Arepo=>"AREPO · SATOR local package manager\n  arepo new NAME\n  arepo list [directory]\n  arepo check [directory]\n  arepo build [directory]"
         }
     }

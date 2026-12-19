@@ -1,0 +1,1669 @@
+{
+ "cpu": "Intel(R) Xeon(R) Platinum 8488C",
+ "cpus": [
+  0,
+  1,
+  2,
+  3
+ ],
+ "package_core": [
+  [
+   0,
+   0
+  ],
+  [
+   0,
+   1
+  ],
+  [
+   0,
+   2
+  ],
+  [
+   0,
+   3
+  ]
+ ],
+ "rows": 262143,
+ "versions": {
+  "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "lean": "Lean (version 4.36.0, x86_64-unknown-linux-gnu, commit 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9, Release)"
+ },
+ "flags": [
+  "-O",
+  "-Ccodegen-units=1",
+  "--edition=2021",
+  "-Dwarnings"
+ ],
+ "sator_sha256": "b9cff954abac1a97f078dcd8093dcf272fd8d831d143aa4e239ac2de4f250682",
+ "runner_sha256": "f08814374aab6f81aa0d52b0e9e6932e474d37f91e27ddd343331db6086a4a9c",
+ "cases": {
+  "shift": {
+   "sha256": {
+    "source": "1a22d54a237e08abed4fc07db6702a41e88cb6da33287f99c174a3a7d41a1e45",
+    "separate_apply.rs": "62df40d50cd509b16263b959f51c5167e95cbf2d71b7c67d124a498a5a594f05",
+    "separate_apply": "e9e5f073f49bef933f02b6895920b70763d48083a95c7b01ddb5ca9f2196bc8b",
+    "separate.rs": "ee24978a5693d70b965fd93dca1e2d2e9086fff31268d6d15fdae711c68d5969",
+    "separate": "a00b7f9bb64ad0d0c144f8b2e21e2fbd37271308205798a66d077d3bde6f8d91",
+    "fused_apply.rs": "4e6de530999b54816b96d46a0866721ec474a4db54795d30e3d69dfbe687d943",
+    "fused_apply": "08116c2d6ff6103f4094ee5dd3253c17d487221e7d52964191aa8c5de02ab948",
+    "fused.rs": "2f0fe4329c91c778dc94b48f585fedc9236695baa94c0b2d182c7bcbfffc8401",
+    "fused": "b3078745dc46d06b1320e8b718fe1188e3295929983b2081a2b5ebede8c8b3d1"
+   },
+   "groups": {
+    "separate-1": [
+     {
+      "sweeps": 1,
+      "cost": 6,
+      "workers": 1
+     },
+     {
+      "sweeps": 1,
+      "cost": 3,
+      "workers": 1
+     }
+    ],
+    "fused-1": [
+     {
+      "sweeps": 2,
+      "cost": 9,
+      "workers": 1
+     }
+    ],
+    "separate-4": [
+     {
+      "sweeps": 1,
+      "cost": 6,
+      "workers": 1
+     },
+     {
+      "sweeps": 1,
+      "cost": 3,
+      "workers": 1
+     }
+    ],
+    "fused-4": [
+     {
+      "sweeps": 2,
+      "cost": 9,
+      "workers": 1
+     }
+    ]
+   },
+   "apply": {
+    "summary": {
+     "separate-1": {
+      "median_ns": 640117.0,
+      "min_ns": 601068,
+      "max_ns": 669455
+     },
+     "fused-1": {
+      "median_ns": 321412.0,
+      "min_ns": 293011,
+      "max_ns": 390198
+     },
+     "separate-4": {
+      "median_ns": 615833.5,
+      "min_ns": 590108,
+      "max_ns": 858824
+     },
+     "fused-4": {
+      "median_ns": 312388.0,
+      "min_ns": 286194,
+      "max_ns": 369150
+     }
+    },
+    "samples": [
+     {
+      "seed": 7,
+      "order": [
+       "separate-1",
+       "fused-1",
+       "fused-4",
+       "separate-4"
+      ],
+      "ns": {
+       "separate-1": 655728,
+       "fused-1": 319776,
+       "fused-4": 287757,
+       "separate-4": 858824
+      }
+     },
+     {
+      "seed": 123456789,
+      "order": [
+       "fused-1",
+       "separate-4",
+       "separate-1",
+       "fused-4"
+      ],
+      "ns": {
+       "fused-1": 343748,
+       "separate-4": 620058,
+       "separate-1": 625950,
+       "fused-4": 322918
+      }
+     },
+     {
+      "seed": 4294967295,
+      "order": [
+       "separate-4",
+       "fused-4",
+       "fused-1",
+       "separate-1"
+      ],
+      "ns": {
+       "separate-4": 618458,
+       "fused-4": 295336,
+       "fused-1": 390198,
+       "separate-1": 621988
+      }
+     },
+     {
+      "seed": 7,
+      "order": [
+       "fused-4",
+       "separate-1",
+       "separate-4",
+       "fused-1"
+      ],
+      "ns": {
+       "fused-4": 312316,
+       "separate-1": 617531,
+       "separate-4": 590108,
+       "fused-1": 336946
+      }
+     },
+     {
+      "seed": 123456789,
+      "order": [
+       "separate-1",
+       "fused-1",
+       "fused-4",
+       "separate-4"
+      ],
+      "ns": {
+       "separate-1": 601068,
+       "fused-1": 293011,
+       "fused-4": 291383,
+       "separate-4": 597105
+      }
+     },
+     {
+      "seed": 4294967295,
+      "order": [
+       "fused-1",
+       "separate-4",
+       "separate-1",
+       "fused-4"
+      ],
+      "ns": {
+       "fused-1": 316839,
+       "separate-4": 600927,
+       "separate-1": 669455,
+       "fused-4": 295324
+      }
+     },
+     {
+      "seed": 7,
+      "order": [
+       "separate-4",
+       "fused-4",
+       "fused-1",
+       "separate-1"
+      ],
+      "ns": {
+       "separate-4": 626435,
+       "fused-4": 314577,
+       "fused-1": 312736,
+       "separate-1": 654808
+      }
+     },
+     {
+      "seed": 123456789,
+      "order": [
+       "fused-4",
+       "separate-1",
+       "separate-4",
+       "fused-1"
+      ],
+      "ns": {
+       "fused-4": 286194,
+       "separate-1": 647367,
+       "separate-4": 612359,
+       "fused-1": 319995
+      }
+     },
+     {
+      "seed": 4294967295,
+      "order": [
+       "separate-1",
+       "fused-1",
+       "fused-4",
+       "separate-4"
+      ],
+      "ns": {
+       "separate-1": 655267,
+       "fused-1": 295739,
+       "fused-4": 369150,
+       "separate-4": 635365
+      }
+     },
+     {
+      "seed": 7,
+      "order": [
+       "fused-1",
+       "separate-4",
+       "separate-1",
+       "fused-4"
+      ],
+      "ns": {
+       "fused-1": 322829,
+       "separate-4": 613209,
+       "separate-1": 632867,
+       "fused-4": 312460
+      }
+     },
+     {
+      "seed": 123456789,
+      "order": [
+       "separate-4",
+       "fused-4",
+       "fused-1",
+       "separate-1"
+      ],
+      "ns": {
+       "separate-4": 760649,
+       "fused-4": 314461,
+       "fused-1": 366471,
+       "separate-1": 630884
+      }
+     },
+     {
+      "seed": 4294967295,
+      "order": [
+       "fused-4",
+       "separate-1",
+       "separate-4",
+       "fused-1"
+      ],
+      "ns": {
+       "fused-4": 330224,
+       "separate-1": 660464,
+       "separate-4": 608978,
+       "fused-1": 342065
+      }
+     }
+    ],
+    "warmups": [
+     {
+      "seed": 7,
+      "order": [
+       "separate-1",
+       "fused-1",
+       "fused-4",
+       "separate-4"
+      ],
+      "ns": {
+       "separate-1": 660926,
+       "fused-1": 306238,
+       "fused-4": 303841,
+       "separate-4": 783048
+      }
+     },
+     {
+      "seed": 123456789,
+      "order": [
+       "fused-1",
+       "separate-4",
+       "separate-1",
+       "fused-4"
+      ],
+      "ns": {
+       "fused-1": 338758,
+       "separate-4": 689848,
+       "separate-1": 638101,
+       "fused-4": 302212
+      }
+     }
+    ]
+   },
+   "process": {
+    "summary": {
+     "separate-1": {
+      "median_ns": 19569698.0,
+      "min_ns": 18864421,
+      "max_ns": 21548801
+     },
+     "fused-1": {
+      "median_ns": 19148877.5,
+      "min_ns": 18430568,
+      "max_ns": 19680103
+     },
+     "separate-4": {
+      "median_ns": 17595538.0,
+      "min_ns": 16469405,
+      "max_ns": 19549469
+     },
+     "fused-4": {
+      "median_ns": 17728959.0,
+      "min_ns": 17000685,
+      "max_ns": 19267200
+     }
+    },
+    "samples": [
+     {
+      "seed": 7,
+      "order": [
+       "separate-1",
+       "fused-1",
+       "fused-4",
+       "separate-4"
+      ],
+      "ns": {
+       "separate-1": 20631678,
+       "fused-1": 18844761,
+       "fused-4": 17942215,
+       "separate-4": 16469405
+      }
+     },
+     {
+      "seed": 123456789,
+      "order": [
+       "fused-1",
+       "separate-4",
+       "separate-1",
+       "fused-4"
+      ],
+      "ns": {
+       "fused-1": 19392001,
+       "separate-4": 17125369,
+       "separate-1": 19870907,
+       "fused-4": 17395587
+      }
+     },
+     {
+      "seed": 4294967295,
+      "order": [
+       "separate-4",
+       "fused-4",
+       "fused-1",
+       "separate-1"
+      ],
+      "ns": {
+       "separate-4": 18128368,
+       "fused-4": 17217444,
+       "fused-1": 19680103,
+       "separate-1": 19051655
+      }
+     },
+     {
+      "seed": 7,
+      "order": [
+       "fused-4",
+       "separate-1",
+       "separate-4",
+       "fused-1"
+      ],
+      "ns": {
+       "fused-4": 17710504,
+       "separate-1": 19913353,
+       "separate-4": 17449999,
+       "fused-1": 18936955
+      }
+     },
+     {
+      "seed": 123456789,
+      "order": [
+       "separate-1",
+       "fused-1",
+       "fused-4",
+       "separate-4"
+      ],
+      "ns": {
+       "separate-1": 18943937,
+       "fused-1": 18430568,
+       "fused-4": 17747414,
+       "separate-4": 18265279
+      }
+     },
+     {
+      "seed": 4294967295,
+      "order": [
+       "fused-1",
+       "separate-4",
+       "separate-1",
+       "fused-4"
+      ],
+      "ns": {
+       "fused-1": 19468955,
+       "separate-4": 17594622,
+       "separate-1": 19485151,
+       "fused-4": 17000685
+      }
+     },
+     {
+      "seed": 7,
+      "order": [
+       "separate-4",
+       "fused-4",
+       "fused-1",
+       "separate-1"
+      ],
+      "ns": {
+       "separate-4": 16693506,
+       "fused-4": 17135520,
+       "fused-1": 19631547,
+       "separate-1": 19043853
+      }
+     },
+     {
+      "seed": 123456789,
+      "order": [
+       "fused-4",
+       "separate-1",
+       "separate-4",
+       "fused-1"
+      ],
+      "ns": {
+       "fused-4": 18465184,
+       "separate-1": 19654245,
+       "separate-4": 17486827,
+       "fused-1": 19190528
+      }
+     },
+     {
+      "seed": 4294967295,
+      "order": [
+       "separate-1",
+       "fused-1",
+       "fused-4",
+       "separate-4"
+      ],
+      "ns": {
+       "separate-1": 18864421,
+       "fused-1": 18475418,
+       "fused-4": 18278149,
+       "separate-4": 18580343
+      }
+     },
+     {
+      "seed": 7,
+      "order": [
+       "fused-1",
+       "separate-4",
+       "separate-1",
+       "fused-4"
+      ],
+      "ns": {
+       "fused-1": 19593717,
+       "separate-4": 19549469,
+       "separate-1": 21548801,
+       "fused-4": 17691630
+      }
+     },
+     {
+      "seed": 123456789,
+      "order": [
+       "separate-4",
+       "fused-4",
+       "fused-1",
+       "separate-1"
+      ],
+      "ns": {
+       "separate-4": 17596454,
+       "fused-4": 19267200,
+       "fused-1": 18890021,
+       "separate-1": 19459477
+      }
+     },
+     {
+      "seed": 4294967295,
+      "order": [
+       "fused-4",
+       "separate-1",
+       "separate-4",
+       "fused-1"
+      ],
+      "ns": {
+       "fused-4": 18135932,
+       "separate-1": 19903619,
+       "separate-4": 17643623,
+       "fused-1": 19107227
+      }
+     }
+    ],
+    "warmups": [
+     {
+      "seed": 7,
+      "order": [
+       "separate-1",
+       "fused-1",
+       "fused-4",
+       "separate-4"
+      ],
+      "ns": {
+       "separate-1": 19210967,
+       "fused-1": 18619781,
+       "fused-4": 17352622,
+       "separate-4": 17916608
+      }
+     },
+     {
+      "seed": 123456789,
+      "order": [
+       "fused-1",
+       "separate-4",
+       "separate-1",
+       "fused-4"
+      ],
+      "ns": {
+       "fused-1": 19510729,
+       "separate-4": 18382157,
+       "separate-1": 19489274,
+       "fused-4": 17992930
+      }
+     }
+    ]
+   }
+  },
+  "light": {
+   "sha256": {
+    "source": "478f6afd5ff8907f120e1a93d910e2b38537131614a62974b6aa5d8dc6022f0b",
+    "separate_apply.rs": "7ce8c6aa909c729ff94329a5467fa413539418528cb716fa870da7192999c539",
+    "separate_apply": "f350a9f1b198e5a552401699daf8ee12259eda3664d3e15d0ff75c08faf64d38",
+    "separate.rs": "7b385fd2557decfbee93fe12d2c756a1bf349c6ee849e6db9d6a3b8026ac3920",
+    "separate": "da54b3a97dd1bf2bb6675636f590333351552d7997bae213f68259f9447acdf0",
+    "fused_apply.rs": "7ce8c6aa909c729ff94329a5467fa413539418528cb716fa870da7192999c539",
+    "fused_apply": "5d29b59d5dcaeb9429857cbde6dc34d3b1bef92ef2191500bdda03f74d5c12dd",
+    "fused.rs": "7b385fd2557decfbee93fe12d2c756a1bf349c6ee849e6db9d6a3b8026ac3920",
+    "fused": "e9588857ad6f2e89796d64c0a80388b486e7e9aff0f371541445fab83fb472f4"
+   },
+   "groups": {
+    "separate-1": [
+     {
+      "sweeps": 1,
+      "cost": 3,
+      "workers": 1
+     }
+    ],
+    "fused-1": [
+     {
+      "sweeps": 1,
+      "cost": 3,
+      "workers": 1
+     }
+    ],
+    "separate-4": [
+     {
+      "sweeps": 1,
+      "cost": 3,
+      "workers": 1
+     }
+    ],
+    "fused-4": [
+     {
+      "sweeps": 1,
+      "cost": 3,
+      "workers": 1
+     }
+    ]
+   },
+   "apply": {
+    "summary": {
+     "separate-1": {
+      "median_ns": 74605.0,
+      "min_ns": 72618,
+      "max_ns": 87800
+     },
+     "fused-1": {
+      "median_ns": 73745.5,
+      "min_ns": 72604,
+      "max_ns": 87597
+     },
+     "separate-4": {
+      "median_ns": 65750.0,
+      "min_ns": 60024,
+      "max_ns": 216614
+     },
+     "fused-4": {
+      "median_ns": 71690.0,
+      "min_ns": 62246,
+      "max_ns": 108570
+     }
+    },
+    "samples": [
+     {
+      "seed": 7,
+      "order": [
+       "separate-1",
+       "fused-1",
+       "fused-4",
+       "separate-4"
+      ],
+      "ns": {
+       "separate-1": 73449,
+       "fused-1": 74841,
+       "fused-4": 65020,
+       "separate-4": 78366
+      }
+     },
+     {
+      "seed": 123456789,
+      "order": [
+       "fused-1",
+       "separate-4",
+       "separate-1",
+       "fused-4"
+      ],
+      "ns": {
+       "fused-1": 72859,
+       "separate-4": 61153,
+       "separate-1": 74507,
+       "fused-4": 71687
+      }
+     },
+     {
+      "seed": 4294967295,
+      "order": [
+       "separate-4",
+       "fused-4",
+       "fused-1",
+       "separate-1"
+      ],
+      "ns": {
+       "separate-4": 216614,
+       "fused-4": 76827,
+       "fused-1": 87597,
+       "separate-1": 73012
+      }
+     },
+     {
+      "seed": 7,
+      "order": [
+       "fused-4",
+       "separate-1",
+       "separate-4",
+       "fused-1"
+      ],
+      "ns": {
+       "fused-4": 82868,
+       "separate-1": 72618,
+       "separate-4": 67484,
+       "fused-1": 74989
+      }
+     },
+     {
+      "seed": 123456789,
+      "order": [
+       "separate-1",
+       "fused-1",
+       "fused-4",
+       "separate-4"
+      ],
+      "ns": {
+       "separate-1": 80599,
+       "fused-1": 76109,
+       "fused-4": 64076,
+       "separate-4": 67473
+      }
+     },
+     {
+      "seed": 4294967295,
+      "order": [
+       "fused-1",
+       "separate-4",
+       "separate-1",
+       "fused-4"
+      ],
+      "ns": {
+       "fused-1": 73520,
+       "separate-4": 61193,
+       "separate-1": 74703,
+       "fused-4": 63457
+      }
+     },
+     {
+      "seed": 7,
+      "order": [
+       "separate-4",
+       "fused-4",
+       "fused-1",
+       "separate-1"
+      ],
+      "ns": {
+       "separate-4": 60024,
+       "fused-4": 75869,
+       "fused-1": 73437,
+       "separate-1": 79841
+      }
+     },
+     {
+      "seed": 123456789,
+      "order": [
+       "fused-4",
+       "separate-1",
+       "separate-4",
+       "fused-1"
+      ],
+      "ns": {
+       "fused-4": 66018,
+       "separate-1": 87800,
+       "separate-4": 64645,
+       "fused-1": 73971
+      }
+     },
+     {
+      "seed": 4294967295,
+      "order": [
+       "separate-1",
+       "fused-1",
+       "fused-4",
+       "separate-4"
+      ],
+      "ns": {
+       "separate-1": 73204,
+       "fused-1": 72969,
+       "fused-4": 74095,
+       "separate-4": 65364
+      }
+     },
+     {
+      "seed": 7,
+      "order": [
+       "fused-1",
+       "separate-4",
+       "separate-1",
+       "fused-4"
+      ],
+      "ns": {
+       "fused-1": 73226,
+       "separate-4": 71522,
+       "separate-1": 86803,
+       "fused-4": 62246
+      }
+     },
+     {
+      "seed": 123456789,
+      "order": [
+       "separate-4",
+       "fused-4",
+       "fused-1",
+       "separate-1"
+      ],
+      "ns": {
+       "separate-4": 66136,
+       "fused-4": 71693,
+       "fused-1": 76762,
+       "separate-1": 74412
+      }
+     },
+     {
+      "seed": 4294967295,
+      "order": [
+       "fused-4",
+       "separate-1",
+       "separate-4",
+       "fused-1"
+      ],
+      "ns": {
+       "fused-4": 108570,
+       "separate-1": 81666,
+       "separate-4": 60705,
+       "fused-1": 72604
+      }
+     }
+    ],
+    "warmups": [
+     {
+      "seed": 7,
+      "order": [
+       "separate-1",
+       "fused-1",
+       "fused-4",
+       "separate-4"
+      ],
+      "ns": {
+       "separate-1": 74286,
+       "fused-1": 88626,
+       "fused-4": 97156,
+       "separate-4": 88365
+      }
+     },
+     {
+      "seed": 123456789,
+      "order": [
+       "fused-1",
+       "separate-4",
+       "separate-1",
+       "fused-4"
+      ],
+      "ns": {
+       "fused-1": 76165,
+       "separate-4": 61410,
+       "separate-1": 76571,
+       "fused-4": 60916
+      }
+     }
+    ]
+   },
+   "process": {
+    "summary": {
+     "separate-1": {
+      "median_ns": 4781444.5,
+      "min_ns": 4738533,
+      "max_ns": 4917086
+     },
+     "fused-1": {
+      "median_ns": 4796012.0,
+      "min_ns": 4684017,
+      "max_ns": 4843461
+     },
+     "separate-4": {
+      "median_ns": 3681232.5,
+      "min_ns": 3519350,
+      "max_ns": 4062217
+     },
+     "fused-4": {
+      "median_ns": 3639920.5,
+      "min_ns": 3492677,
+      "max_ns": 4398765
+     }
+    },
+    "samples": [
+     {
+      "seed": 7,
+      "order": [
+       "separate-1",
+       "fused-1",
+       "fused-4",
+       "separate-4"
+      ],
+      "ns": {
+       "separate-1": 4776741,
+       "fused-1": 4684017,
+       "fused-4": 3637890,
+       "separate-4": 3714709
+      }
+     },
+     {
+      "seed": 123456789,
+      "order": [
+       "fused-1",
+       "separate-4",
+       "separate-1",
+       "fused-4"
+      ],
+      "ns": {
+       "fused-1": 4825726,
+       "separate-4": 3519350,
+       "separate-1": 4744427,
+       "fused-4": 3514463
+      }
+     },
+     {
+      "seed": 4294967295,
+      "order": [
+       "separate-4",
+       "fused-4",
+       "fused-1",
+       "separate-1"
+      ],
+      "ns": {
+       "separate-4": 3813527,
+       "fused-4": 3575908,
+       "fused-1": 4794615,
+       "separate-1": 4738533
+      }
+     },
+     {
+      "seed": 7,
+      "order": [
+       "fused-4",
+       "separate-1",
+       "separate-4",
+       "fused-1"
+      ],
+      "ns": {
+       "fused-4": 3876460,
+       "separate-1": 4786095,
+       "separate-4": 3601219,
+       "fused-1": 4772552
+      }
+     },
+     {
+      "seed": 123456789,
+      "order": [
+       "separate-1",
+       "fused-1",
+       "fused-4",
+       "separate-4"
+      ],
+      "ns": {
+       "separate-1": 4811756,
+       "fused-1": 4722644,
+       "fused-4": 3672631,
+       "separate-4": 4054855
+      }
+     },
+     {
+      "seed": 4294967295,
+      "order": [
+       "fused-1",
+       "separate-4",
+       "separate-1",
+       "fused-4"
+      ],
+      "ns": {
+       "fused-1": 4843461,
+       "separate-4": 3647756,
+       "separate-1": 4743408,
+       "fused-4": 3492677
+      }
+     },
+     {
+      "seed": 7,
+      "order": [
+       "separate-4",
+       "fused-4",
+       "fused-1",
+       "separate-1"
+      ],
+      "ns": {
+       "separate-4": 4050880,
+       "fused-4": 3638581,
+       "fused-1": 4835013,
+       "separate-1": 4776794
+      }
+     },
+     {
+      "seed": 123456789,
+      "order": [
+       "fused-4",
+       "separate-1",
+       "separate-4",
+       "fused-1"
+      ],
+      "ns": {
+       "fused-4": 4398765,
+       "separate-1": 4828736,
+       "separate-4": 3586793,
+       "fused-1": 4714082
+      }
+     },
+     {
+      "seed": 4294967295,
+      "order": [
+       "separate-1",
+       "fused-1",
+       "fused-4",
+       "separate-4"
+      ],
+      "ns": {
+       "separate-1": 4765058,
+       "fused-1": 4769531,
+       "fused-4": 3742943,
+       "separate-4": 3591012
+      }
+     },
+     {
+      "seed": 7,
+      "order": [
+       "fused-1",
+       "separate-4",
+       "separate-1",
+       "fused-4"
+      ],
+      "ns": {
+       "fused-1": 4797409,
+       "separate-4": 3766034,
+       "separate-1": 4797102,
+       "fused-4": 4075547
+      }
+     },
+     {
+      "seed": 123456789,
+      "order": [
+       "separate-4",
+       "fused-4",
+       "fused-1",
+       "separate-1"
+      ],
+      "ns": {
+       "separate-4": 4062217,
+       "fused-4": 3641260,
+       "fused-1": 4814438,
+       "separate-1": 4917086
+      }
+     },
+     {
+      "seed": 4294967295,
+      "order": [
+       "fused-4",
+       "separate-1",
+       "separate-4",
+       "fused-1"
+      ],
+      "ns": {
+       "fused-4": 3585980,
+       "separate-1": 4801358,
+       "separate-4": 3559036,
+       "fused-1": 4799939
+      }
+     }
+    ],
+    "warmups": [
+     {
+      "seed": 7,
+      "order": [
+       "separate-1",
+       "fused-1",
+       "fused-4",
+       "separate-4"
+      ],
+      "ns": {
+       "separate-1": 4776398,
+       "fused-1": 4763188,
+       "fused-4": 3707694,
+       "separate-4": 3896354
+      }
+     },
+     {
+      "seed": 123456789,
+      "order": [
+       "fused-1",
+       "separate-4",
+       "separate-1",
+       "fused-4"
+      ],
+      "ns": {
+       "fused-1": 4747770,
+       "separate-4": 3488798,
+       "separate-1": 4750687,
+       "fused-4": 3602343
+      }
+     }
+    ]
+   }
+  },
+  "mixed": {
+   "sha256": {
+    "source": "d34c946700196d93f71d7aa3e7cab6fb9af6531b3e98cbde477ff3e6a1e30ca2",
+    "separate_apply.rs": "b093f17fb9b9503f8ac0b2e5a89659a0e806a2085b0b9426d83ad3b8536691d3",
+    "separate_apply": "6c01e5e37efc6b0be2adb26f2d27ffafe6abe6788715713f40b8305431c4acf2",
+    "separate.rs": "19b6ae8fea77496007d51b461b4a8884358ea41352baf983dc8f0e1ce21d0ccf",
+    "separate": "6839a1fbf14d095b3b0c7f7423729791c949f3f79ecbb3cf0ab01940e0ea591e",
+    "fused_apply.rs": "55f32450d39cd75bd07f949122a5cbb2b87ea9a157019ddad2efd252838e21d2",
+    "fused_apply": "b0e2912329593b55034b3cce13f94cb5de3784dd4957d742fef8c24e20ae414a",
+    "fused.rs": "a792e011a184e5e98361f584e7a06175c7cc8c309d74bc9f44985a873812ff2c",
+    "fused": "1f87f85db7c2edbede6dc8b050be1e4bb417aabe7071017c341d65a734927463"
+   },
+   "groups": {
+    "separate-1": [
+     {
+      "sweeps": 1,
+      "cost": 7,
+      "workers": 1
+     },
+     {
+      "sweeps": 1,
+      "cost": 6,
+      "workers": 1
+     },
+     {
+      "sweeps": 1,
+      "cost": 6,
+      "workers": 1
+     },
+     {
+      "sweeps": 1,
+      "cost": 6,
+      "workers": 1
+     },
+     {
+      "sweeps": 1,
+      "cost": 6,
+      "workers": 1
+     },
+     {
+      "sweeps": 1,
+      "cost": 6,
+      "workers": 1
+     }
+    ],
+    "fused-1": [
+     {
+      "sweeps": 3,
+      "cost": 19,
+      "workers": 1
+     },
+     {
+      "sweeps": 3,
+      "cost": 18,
+      "workers": 1
+     }
+    ],
+    "separate-4": [
+     {
+      "sweeps": 1,
+      "cost": 7,
+      "workers": 1
+     },
+     {
+      "sweeps": 1,
+      "cost": 6,
+      "workers": 1
+     },
+     {
+      "sweeps": 1,
+      "cost": 6,
+      "workers": 1
+     },
+     {
+      "sweeps": 1,
+      "cost": 6,
+      "workers": 1
+     },
+     {
+      "sweeps": 1,
+      "cost": 6,
+      "workers": 1
+     },
+     {
+      "sweeps": 1,
+      "cost": 6,
+      "workers": 1
+     }
+    ],
+    "fused-4": [
+     {
+      "sweeps": 3,
+      "cost": 19,
+      "workers": 3
+     },
+     {
+      "sweeps": 3,
+      "cost": 18,
+      "workers": 3
+     }
+    ]
+   },
+   "apply": {
+    "summary": {
+     "separate-1": {
+      "median_ns": 1132802.0,
+      "min_ns": 1116847,
+      "max_ns": 1259183
+     },
+     "fused-1": {
+      "median_ns": 511107.0,
+      "min_ns": 469489,
+      "max_ns": 540258
+     },
+     "separate-4": {
+      "median_ns": 1066458.0,
+      "min_ns": 1020410,
+      "max_ns": 1346954
+     },
+     "fused-4": {
+      "median_ns": 418113.5,
+      "min_ns": 386335,
+      "max_ns": 478641
+     }
+    },
+    "samples": [
+     {
+      "seed": 7,
+      "order": [
+       "separate-1",
+       "fused-1",
+       "fused-4",
+       "separate-4"
+      ],
+      "ns": {
+       "separate-1": 1121576,
+       "fused-1": 469489,
+       "fused-4": 454543,
+       "separate-4": 1058691
+      }
+     },
+     {
+      "seed": 123456789,
+      "order": [
+       "fused-1",
+       "separate-4",
+       "separate-1",
+       "fused-4"
+      ],
+      "ns": {
+       "fused-1": 498697,
+       "separate-4": 1077181,
+       "separate-1": 1259183,
+       "fused-4": 412184
+      }
+     },
+     {
+      "seed": 4294967295,
+      "order": [
+       "separate-4",
+       "fused-4",
+       "fused-1",
+       "separate-1"
+      ],
+      "ns": {
+       "separate-4": 1022896,
+       "fused-4": 407858,
+       "fused-1": 539703,
+       "separate-1": 1130774
+      }
+     },
+     {
+      "seed": 7,
+      "order": [
+       "fused-4",
+       "separate-1",
+       "separate-4",
+       "fused-1"
+      ],
+      "ns": {
+       "fused-4": 478641,
+       "separate-1": 1175424,
+       "separate-4": 1052145,
+       "fused-1": 477388
+      }
+     },
+     {
+      "seed": 123456789,
+      "order": [
+       "separate-1",
+       "fused-1",
+       "fused-4",
+       "separate-4"
+      ],
+      "ns": {
+       "separate-1": 1134830,
+       "fused-1": 512630,
+       "fused-4": 434569,
+       "separate-4": 1050431
+      }
+     },
+     {
+      "seed": 4294967295,
+      "order": [
+       "fused-1",
+       "separate-4",
+       "separate-1",
+       "fused-4"
+      ],
+      "ns": {
+       "fused-1": 511732,
+       "separate-4": 1092781,
+       "separate-1": 1123569,
+       "fused-4": 386335
+      }
+     },
+     {
+      "seed": 7,
+      "order": [
+       "separate-4",
+       "fused-4",
+       "fused-1",
+       "separate-1"
+      ],
+      "ns": {
+       "separate-4": 1082956,
+       "fused-4": 394644,
+       "fused-1": 510482,
+       "separate-1": 1186222
+      }
+     },
+     {
+      "seed": 123456789,
+      "order": [
+       "fused-4",
+       "separate-1",
+       "separate-4",
+       "fused-1"
+      ],
+      "ns": {
+       "fused-4": 392717,
+       "separate-1": 1116847,
+       "separate-4": 1040873,
+       "fused-1": 526186
+      }
+     },
+     {
+      "seed": 4294967295,
+      "order": [
+       "separate-1",
+       "fused-1",
+       "fused-4",
+       "separate-4"
+      ],
+      "ns": {
+       "separate-1": 1119584,
+       "fused-1": 476008,
+       "fused-4": 466411,
+       "separate-4": 1121254
+      }
+     },
+     {
+      "seed": 7,
+      "order": [
+       "fused-1",
+       "separate-4",
+       "separate-1",
+       "fused-4"
+      ],
+      "ns": {
+       "fused-1": 487459,
+       "separate-4": 1074225,
+       "separate-1": 1121583,
+       "fused-4": 424043
+      }
+     },
+     {
+      "seed": 123456789,
+      "order": [
+       "separate-4",
+       "fused-4",
+       "fused-1",
+       "separate-1"
+      ],
+      "ns": {
+       "separate-4": 1346954,
+       "fused-4": 401056,
+       "fused-1": 540258,
+       "separate-1": 1190016
+      }
+     },
+     {
+      "seed": 4294967295,
+      "order": [
+       "fused-4",
+       "separate-1",
+       "separate-4",
+       "fused-1"
+      ],
+      "ns": {
+       "fused-4": 448931,
+       "separate-1": 1168777,
+       "separate-4": 1020410,
+       "fused-1": 515533
+      }
+     }
+    ],
+    "warmups": [
+     {
+      "seed": 7,
+      "order": [
+       "separate-1",
+       "fused-1",
+       "fused-4",
+       "separate-4"
+      ],
+      "ns": {
+       "separate-1": 1168614,
+       "fused-1": 487609,
+       "fused-4": 472760,
+       "separate-4": 1373550
+      }
+     },
+     {
+      "seed": 123456789,
+      "order": [
+       "fused-1",
+       "separate-4",
+       "separate-1",
+       "fused-4"
+      ],
+      "ns": {
+       "fused-1": 494829,
+       "separate-4": 1041831,
+       "separate-1": 1113074,
+       "fused-4": 526508
+      }
+     }
+    ]
+   },
+   "process": {
+    "summary": {
+     "separate-1": {
+      "median_ns": 11495925.5,
+      "min_ns": 11113505,
+      "max_ns": 11679150
+     },
+     "fused-1": {
+      "median_ns": 10540447.5,
+      "min_ns": 10339280,
+      "max_ns": 10969686
+     },
+     "separate-4": {
+      "median_ns": 10321666.0,
+      "min_ns": 9191884,
+      "max_ns": 11709152
+     },
+     "fused-4": {
+      "median_ns": 9702968.5,
+      "min_ns": 9255404,
+      "max_ns": 10332602
+     }
+    },
+    "samples": [
+     {
+      "seed": 7,
+      "order": [
+       "separate-1",
+       "fused-1",
+       "fused-4",
+       "separate-4"
+      ],
+      "ns": {
+       "separate-1": 11603103,
+       "fused-1": 10484750,
+       "fused-4": 9882448,
+       "separate-4": 11145778
+      }
+     },
+     {
+      "seed": 123456789,
+      "order": [
+       "fused-1",
+       "separate-4",
+       "separate-1",
+       "fused-4"
+      ],
+      "ns": {
+       "fused-1": 10969092,
+       "separate-4": 11709152,
+       "separate-1": 11598504,
+       "fused-4": 10332602
+      }
+     },
+     {
+      "seed": 4294967295,
+      "order": [
+       "separate-4",
+       "fused-4",
+       "fused-1",
+       "separate-1"
+      ],
+      "ns": {
+       "separate-4": 11023451,
+       "fused-4": 9255404,
+       "fused-1": 10821068,
+       "separate-1": 11421177
+      }
+     },
+     {
+      "seed": 7,
+      "order": [
+       "fused-4",
+       "separate-1",
+       "separate-4",
+       "fused-1"
+      ],
+      "ns": {
+       "fused-4": 10090974,
+       "separate-1": 11616332,
+       "separate-4": 10315249,
+       "fused-1": 10445021
+      }
+     },
+     {
+      "seed": 123456789,
+      "order": [
+       "separate-1",
+       "fused-1",
+       "fused-4",
+       "separate-4"
+      ],
+      "ns": {
+       "separate-1": 11481599,
+       "fused-1": 10452840,
+       "fused-4": 9886396,
+       "separate-4": 10382947
+      }
+     },
+     {
+      "seed": 4294967295,
+      "order": [
+       "fused-1",
+       "separate-4",
+       "separate-1",
+       "fused-4"
+      ],
+      "ns": {
+       "fused-1": 10869591,
+       "separate-4": 9730769,
+       "separate-1": 11679150,
+       "fused-4": 9492664
+      }
+     },
+     {
+      "seed": 7,
+      "order": [
+       "separate-4",
+       "fused-4",
+       "fused-1",
+       "separate-1"
+      ],
+      "ns": {
+       "separate-4": 10194074,
+       "fused-4": 9730299,
+       "fused-1": 10802294,
+       "separate-1": 11199189
+      }
+     },
+     {
+      "seed": 123456789,
+      "order": [
+       "fused-4",
+       "separate-1",
+       "separate-4",
+       "fused-1"
+      ],
+      "ns": {
+       "fused-4": 9675638,
+       "separate-1": 11475868,
+       "separate-4": 10261261,
+       "fused-1": 10381306
+      }
+     },
+     {
+      "seed": 4294967295,
+      "order": [
+       "separate-1",
+       "fused-1",
+       "fused-4",
+       "separate-4"
+      ],
+      "ns": {
+       "separate-1": 11300146,
+       "fused-1": 10339280,
+       "fused-4": 9645823,
+       "separate-4": 10328083
+      }
+     },
+     {
+      "seed": 7,
+      "order": [
+       "fused-1",
+       "separate-4",
+       "separate-1",
+       "fused-4"
+      ],
+      "ns": {
+       "fused-1": 10969686,
+       "separate-4": 10343245,
+       "separate-1": 11510252,
+       "fused-4": 9429218
+      }
+     },
+     {
+      "seed": 123456789,
+      "order": [
+       "separate-4",
+       "fused-4",
+       "fused-1",
+       "separate-1"
+      ],
+      "ns": {
+       "separate-4": 9191884,
+       "fused-4": 9284775,
+       "fused-1": 10591178,
+       "separate-1": 11113505
+      }
+     },
+     {
+      "seed": 4294967295,
+      "order": [
+       "fused-4",
+       "separate-1",
+       "separate-4",
+       "fused-1"
+      ],
+      "ns": {
+       "fused-4": 10135966,
+       "separate-1": 11571490,
+       "separate-4": 9711924,
+       "fused-1": 10489717
+      }
+     }
+    ],
+    "warmups": [
+     {
+      "seed": 7,
+      "order": [
+       "separate-1",
+       "fused-1",
+       "fused-4",
+       "separate-4"
+      ],
+      "ns": {
+       "separate-1": 11439739,
+       "fused-1": 10379827,
+       "fused-4": 9500401,
+       "separate-4": 9789813
+      }
+     },
+     {
+      "seed": 123456789,
+      "order": [
+       "fused-1",
+       "separate-4",
+       "separate-1",
+       "fused-4"
+      ],
+      "ns": {
+       "fused-1": 10997280,
+       "separate-4": 9825291,
+       "separate-1": 11744024,
+       "fused-4": 9823207
+      }
+     }
+    ]
+   }
+  }
+ }
+}

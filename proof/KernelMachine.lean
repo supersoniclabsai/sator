@@ -83,6 +83,7 @@ def arithmetic (op : Inst) (x y : W) : Option W :=
   | _ => none
 
 structure Caller where
+  callee : Nat
   fn : Func
   pc : Nat
   locals : Array W
@@ -94,9 +95,38 @@ def enter (f : Func) (args : List W) : Option (Array W) := do
     if t == .bit then guard (v.toNat ≤ 1)
   return args.toArray ++ Array.replicate f.locals 0
 
+def vectorWords (h : Store) (ptr : W) : Option (List Nat) := do
+  let n ← readWord h ptr
+  let first := ptr.toNat / 4 + 1
+  guard (0 < n.toNat && n.toNat < 1048576 && first + n.toNat ≤ h.size)
+  return (h.extract first (first+n.toNat)).toList.map BitVec.toNat
+
+def outputWords (h : Store) (ptr : W) : Option (List Nat) := do
+  guard (ptr.toNat ≥ heapStart)
+  vectorWords h ptr
+
+/-- Direct vector calls from the entry point, in reverse order while
+    executing. Each event records the method index, whether this is a
+    return, and all the U32 words at the instant of transfer. At most two
+    calls are retained. An overflow or invalid snapshot invalidates only
+    the observation, never the underlying execution. -/
+abbrev Transfer := Nat × Bool × List Nat
+abbrev Transfers := Option (List Transfer)
+
+def capture (events : Transfers) (id : Nat) (returning : Bool)
+    (values : List W) (h : Store) : Transfers := do
+  let seen ← events
+  guard (seen.length < 4)
+  let [ptr] := values | none
+  let words ← if returning then outputWords h ptr else vectorWords h ptr
+  return (id,returning,words) :: seen
+
+def vectorABI (f : Func) := f.params == [.shared] && f.result == .owned
+
 /-- Flat call stack and one global step budget. No host function imports. -/
-def run (book : Array Func) (entry : Nat) (args : List W) (initial : Store)
-    (fuel : Nat) : Option (List W × Store) := do
+def runTraced (book : Array Func) (entry : Nat) (args : List W) (initial : Store)
+    (fuel : Nat) : Option ((List W × Store) × Transfers) := do
+  let mut events : Transfers := some []
   let mut fn ← book[entry]?
   let mut locals ← enter fn args
   let mut stack : List W := []
@@ -120,7 +150,9 @@ def run (book : Array Func) (entry : Nat) (args : List W) (initial : Store)
       let callee ← book[id]?
       guard (calls.length < 512)
       let (actual,rest) := stack.splitAt callee.params.length
-      calls := ⟨fn,pc,locals,rest⟩ :: calls
+      if calls.isEmpty && vectorABI callee then
+        events := capture events id false actual h
+      calls := ⟨id,fn,pc,locals,rest⟩ :: calls
       locals ← enter callee actual.reverse
       stack := []
       fn := callee
@@ -128,8 +160,10 @@ def run (book : Array Func) (entry : Nat) (args : List W) (initial : Store)
     | .ret =>
       guard (stack.length == if fn.result == .unit then 0 else 1)
       match calls with
-      | [] => return (stack,h)
+      | [] => return ((stack,h),events.map List.reverse)
       | c::cs =>
+        if cs.isEmpty && vectorABI fn then
+          events := capture events c.callee true stack h
         fn := c.fn
         pc := c.pc
         locals := c.locals
@@ -169,6 +203,10 @@ def run (book : Array Func) (entry : Nat) (args : List W) (initial : Store)
       stack := (← arithmetic op x y) :: s
   none
 
+def run (book : Array Func) (entry : Nat) (args : List W) (initial : Store)
+    (fuel : Nat) : Option (List W × Store) :=
+  (runTraced book entry args initial fuel).map Prod.fst
+
 /-- Fresh instance, vector at address zero and zeroed input padding.
     The reader may pass a vector of U32 words to a second stage. -/
 def start (input : List Nat) : Option Store :=
@@ -177,20 +215,17 @@ def start (input : List Nat) : Option Store :=
       Array.replicate (heapStart / 4 - input.length - 1) 0)
   else none
 
-def outputWords (h : Store) (ptr : W) : Option (List Nat) := do
-  guard (ptr.toNat ≥ heapStart)
-  let n ← readWord h ptr
-  let first := ptr.toNat / 4 + 1
-  guard (0 < n.toNat && n.toNat < 1048576 && first + n.toNat ≤ h.size)
-  return (h.extract first (first+n.toNat)).toList.map BitVec.toNat
-
-def invokeWords (methods : List Method) (id : Nat) (input : List Nat)
-    (fuel : Nat) : Option (List Nat) := do
+def invokeWithTransfers (methods : List Method) (id : Nat) (input : List Nat)
+    (fuel : Nat) : Option (List Nat × Transfers) := do
   let book := (← methods.mapM prepare).toArray
   let entry ← book[id]?
-  guard (entry.params == [.shared] && entry.result == .owned)
-  let ([ptr],h) ← run book id [0] (← start input) fuel | none
-  outputWords h ptr
+  guard (vectorABI entry)
+  let (([ptr],h),events) ← runTraced book id [0] (← start input) fuel | none
+  return (← outputWords h ptr,events)
+
+def invokeWords (methods : List Method) (id : Nat) (input : List Nat)
+    (fuel : Nat) : Option (List Nat) :=
+  (invokeWithTransfers methods id input fuel).map Prod.fst
 
 /-- Executable modules must contain bytes, never truncated MIR words. -/
 def invoke (methods : List Method) (id : Nat) (input : List Nat)

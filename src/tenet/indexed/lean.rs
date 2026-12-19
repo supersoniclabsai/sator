@@ -51,35 +51,94 @@ fn expr(e: &Expr, w: u8, source: &str) -> String {
     }
 }
 
-fn command(cmd: &Command) -> String {
-    match cmd {
-        Command::Point(c, v) => format!(
-            ".point {} {} (fun s => pack ({}))",
-            index(c.index),
-            col(*c),
-            expr(v, c.width, "s")
-        ),
-        Command::Each(body) => {
-            let mut out = String::from(".each (fun _ r =>\n");
-            for a in body {
-                match a {
-                    Action::Bind(id, w, v) => {
-                        let _ = writeln!(out, "    let t{id} := {}", expr(v, *w, "r"));
-                    }
-                    Action::Set(c, v) => {
-                        let _ = writeln!(
-                            out,
-                            "    let r := patch r {} (pack ({}))",
-                            col(*c),
-                            expr(v, c.width, "r")
-                        );
-                    }
-                }
+fn point(c: Cell, v: &Expr) -> String {
+    format!(
+        ".point {} {} (fun s => pack ({}))",
+        index(c.index),
+        col(c),
+        expr(v, c.width, "s")
+    )
+}
+
+fn row(body: &[Action]) -> String {
+    let mut out = String::from("(fun _ r =>\n");
+    for a in body {
+        match a {
+            Action::Bind(id, w, v) => {
+                let _ = writeln!(out, "    let t{id} := {}", expr(v, *w, "r"));
             }
-            out.push_str("    r)");
-            out
+            Action::Set(c, v) => {
+                let _ = writeln!(
+                    out,
+                    "    let r := patch r {} (pack ({}))",
+                    col(*c),
+                    expr(v, c.width, "r")
+                );
+            }
         }
     }
+    out.push_str("    r)");
+    out
+}
+
+fn command(cmd: &Command) -> String {
+    match cmd {
+        Command::Point(c, v) => point(*c, v),
+        Command::Each(body) => format!(".each {}", row(body)),
+    }
+}
+
+fn stage(group: &Stage<'_>) -> String {
+    match group {
+        Stage::Point(c, v) => point(*c, v),
+        Stage::Group { first, rest } => {
+            let tail = rest
+                .iter()
+                .map(|body| row(body))
+                .collect::<Vec<_>>()
+                .join(",\n  ");
+            format!(".group {} [{tail}]", row(first))
+        }
+    }
+}
+
+// Layout is checked in Lean by reduction. Exhibit the first mutable
+// region by its position so this proof requires no equality on functions.
+fn schema(sig: &Signature) -> String {
+    let mut writable = None;
+    let mut args = Vec::new();
+    for (_, arg) in &sig.args {
+        args.push(match arg {
+            Kind::Length => continue,
+            Kind::Word(w) => format!(".word .u{w}"),
+            Kind::Pointer(_) => ".index".into(),
+            Kind::Region {
+                mutable,
+                first,
+                fields,
+                ..
+            } => {
+                if *mutable {
+                    writable.get_or_insert(args.len());
+                }
+                let fields = fields
+                    .iter()
+                    .enumerate()
+                    .map(|(i, f)| format!("⟨⟨{}, by decide⟩, .u{}⟩", first + i, f.width))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!(".region {mutable} [{fields}]")
+            }
+        });
+    }
+    let mut proof = String::from("List.mem_cons_self");
+    for _ in 0..writable.expect("checked procedure has a mutable region") {
+        proof = format!("List.mem_cons_of_mem _ ({proof})");
+    }
+    format!(
+        "def stSchema : Sator.IndexedBytes.Schema {} :=\n  ⟨[{}], by decide, by decide, ⟨_, {proof}⟩, by decide⟩",
+        sig.columns, args.join(",\n    ")
+    )
 }
 
 // After identifying mutually ordered indices, give each equivalence
@@ -124,10 +183,22 @@ fn witness(p: &Procedure, ptrs: &[usize]) -> String {
     args
 }
 
-pub(super) fn emit(p: &Procedure) -> Obligations {
+pub(super) fn emit(plan: &Plan<'_>) -> Obligations {
+    let p = plan.procedure;
     let mut text = String::from("import Std\n");
-    crate::tenet::append_module(&mut text, include_str!("../../../proof/IndexedMemory.lean"));
-    text.push_str("\nopen Sator.IndexedMemory\nset_option linter.unusedVariables false\nset_option linter.unusedSimpArgs false\n");
+    for src in [
+        include_str!("../../../proof/IndexedMemory.lean"),
+        include_str!("../../../proof/IndexedSchedule.lean"),
+        include_str!("../../../proof/Kernel.lean"),
+        include_str!("../../../proof/Threading.lean"),
+        include_str!("../../../proof/IndexedDispatch.lean"),
+        include_str!("../../../proof/IndexedBytes.lean"),
+        include_str!("../../../proof/IndexedExecution.lean"),
+    ] {
+        crate::tenet::append_module(&mut text, src);
+    }
+    text.push_str("\nopen Sator.IndexedMemory Sator.IndexedSchedule Sator.IndexedExecution\nset_option linter.unusedVariables false\nset_option linter.unusedSimpArgs false\n");
+    let _ = writeln!(text, "{}", schema(&p.sig));
     let mut params = String::from("(n : Nat)");
     let mut args = String::from("n");
     let mut ptrs = Vec::new();
@@ -211,11 +282,48 @@ pub(super) fn emit(p: &Procedure) -> Obligations {
     simp [model, stCode, spec, write, patch] <;> grind
   · simp [model, stCode, spec, write, patch, stEnsures] <;> grind"
     );
+    // Generate stCode independently of the grouping pass. Lean will reject
+    // dropped or reordered bodies even if the user only specifies one field.
+    let stages = plan
+        .stages
+        .iter()
+        .map(stage)
+        .collect::<Vec<_>>()
+        .join(",\n  ");
+    let _ = writeln!(text,
+        "def stPlan {params} : List (Stage n {k}) := [\n  {stages}]
+theorem stExpansion {params} : expand (stPlan {args}) = stCode {args} := by rfl
+theorem stScheduled {params} (m : Flat n {k}) (vs : Nat → Visits n) (h : stRequires {indices}) :
+    Keeps (stWrites {indices}) (rows m) (rows (scheduled vs m (stPlan {args}))) ∧
+    stEnsures {args} (rows m) (rows (scheduled vs m (stPlan {args}))) :=
+  preserves (post := stEnsures {args}) vs m (stExpansion {args}) (stProgram {args} m h)
+
+open Sator.IndexedBytes in
+theorem stResponse {params} (data : List Byte) (xs : List Nat)
+    (ok : Sator.IndexedBytes.read stSchema data = some (n, xs))
+    (h : stRequires {indices}) (done : Nat → Completion n) (a b : Flat n {k}) :
+    let initial := install (payload stSchema n) xs a
+    let final := rows (execute done (stPlan {args}) initial)
+    Keeps (stWrites {indices}) (rows initial) final ∧ stEnsures {args} (rows initial) final ∧
+      response stSchema final = response stSchema (rows (run (stCode {args}) (install (payload stSchema n) xs b))) ∧
+      data.length ≤ 8388980 ∧ (response stSchema final).length ≤ 8388608 :=
+  with_contract (post := stEnsures {args}) (allow := stWrites {indices})
+    ok done (stExpansion {args}) a b (fun m => stProgram {args} m h)"
+    );
     let audits = [
         "Sator.IndexedMemory.eq_address",
         "Sator.IndexedMemory.refines",
         "stFeasible",
         "stProgram",
+        "Sator.IndexedDispatch.work_u64",
+        "Sator.IndexedDispatch.exclusive",
+        "Sator.IndexedBytes.packet_roundtrip",
+        "Sator.IndexedBytes.bad_position",
+        "Sator.IndexedBytes.rejected_unchanged",
+        "Sator.IndexedBytes.validated",
+        "stExpansion",
+        "stScheduled",
+        "stResponse",
     ]
     .map(String::from)
     .to_vec();

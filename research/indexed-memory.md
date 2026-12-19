@@ -48,9 +48,20 @@ sator build examples/transfer.sator
 
 The result is `7,0,23,1`. The second and fourth words are the original `dirty` fields. The length comes first. Each vector consumes one argument with its fields in declaration order for each row. For zero rows pass an empty string. A binary prints each mutable vector on its own line. Make the source its own project or add a `build do` block with `emit :binary, :proof`. The resulting native executable runs independently of Lean.
 
+Use [binary records](indexed-bytes.md) for long inputs. For example, after `sator build examples/transfer.sator -o transfer` on Linux, this sends two rows, two indices and one amount.
+
+```python
+import struct
+import subprocess
+
+request = struct.pack("<IQIQIIIQ", 2, 10, 0, 20, 1, 0, 1, 3)
+reply = subprocess.check_output(["./transfer", "--raw"], input=request)
+assert struct.unpack("<QIQI", reply) == (7, 0, 23, 1)
+```
+
 The operating system can limit the size of a command before the executable sees its inputs. For example, [CreateProcessW](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessw) on Windows accepts at most 32,767 UTF-16 code units for the entire command line, including the terminating null. Shells may impose smaller limits.
 
-[shift.sator](../examples/shift.sator) combines a read-only vector with a nested mutable record and uses two loops. `writes b[*].point.x` permits that field at every row. `ensures forall i in 0...n, ...` quantifies over every valid index. Both loops run in program order. The word `old` always refers to the state before the first command. Within a loop, a local binding keeps the value it read even if a subsequent line updates the same field. Named pointers are available outside the loop. The example covers both the empty vector and arbitrary row counts in Lean.
+[shift.sator](../examples/shift.sator) combines a read-only vector with a nested mutable record and uses two loops. `writes b[*].point.x` permits that field at every row. `ensures forall i in 0...n, ...` quantifies over every valid index. Each row sees the two updates in program order. [Fusion](indexed-schedule.md) lets the runtime visit each row once. The [dispatch policy](indexed-dispatch.md) assigns disjoint ranges to workers. The word `old` always refers to the state before the first command. Within a loop, a local binding keeps the value it read even if a subsequent line updates the same field. Named pointers are available outside the loop. The example covers both the empty vector and arbitrary row counts in Lean.
 
 For a separately reviewed specification, copy the record declarations and signature into a second file. Replace `checked def` with `contract def` there and keep only its `requires`, `writes`, `ensures` and `end`. Remove the contract clauses from the implementation. Use `tenet prove main.sator --contract reviewed.sator` or put `contract "reviewed.sator"` in the build block. Both files must agree on procedure name, parameter order and names, field paths, element type, widths, mutability and pointer origins. A review file cannot supply executable statements.
 
@@ -60,6 +71,8 @@ The [model](../proof/IndexedMemory.lean) covers point stores, in-place sweeps an
 
 * `stFeasible` exhibits a length and pointer assignment satisfying the precondition. Contradictory pointer relations fail even if their implication would be true.
 * `stProgram` quantifies over all lengths, bounded positions, scalar words and initial flat stores satisfying the precondition. It proves both the frame condition and every postcondition after the last command. The checker audits the dependency report of each theorem.
+* `stExpansion` equates the expanded schedule with the original list of commands. `stScheduled` transports the postconditions and the frame to legal visits.
+* `stResponse` compares the mutable output bytes of the scheduled and source programs on a decoded request, under the same preconditions and completion hypothesis. The [execution model](../proof/IndexedExecution.lean) installs the decoded vector cells. Indices and scalar parameters are universally quantified. Their binding to the corresponding input words, the [streaming implementation](../src/tenet/indexed/stream.rs) and OS writes remain trusted.
 * `requires` compares row positions. The expression language for stored values and postconditions has unsigned arithmetic `+`, `-`, `*`, bit operations `&`, `|`, `^` and the six comparisons `==`, `!=`, `<`, `<=`, `>`, `>=`. All operands in one expression have a common U32 or U64 width. The solver can reject valid but difficult statements.
 
 This fragment admits one `checked def` returning `Unit`, up to 48 parameters and 64 scalar columns across all regions. Input storage in the executable is limited to 1,048,576 cells. The source checker also bounds expression depth, actions and layout expansion. It excludes arbitrary pointer arithmetic, calls, recursion and unbounded loops. The port from source to typed terms and the native lowering remain trusted. The proof does not cover the object bytes of these procedures.

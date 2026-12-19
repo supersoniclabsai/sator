@@ -69,6 +69,143 @@ source and contract, then runs all 512 inputs. Reproducibility cannot
 exclude shared bugs. This adder verdict covers the adder artifact.
 Review the compiler itself separately before running it.
 
+## One compiler module for three Wasm targets
+
+The [SATOR driver](driver.sator) joins the bootstrap compiler, linked
+scalar frontend, scalar Wasm writer and binary64 frontend in one module.
+The [packager](../tools/assemble_opera.py) renames the two standalone
+`compile` declarations to `kernel_wasm` and `scalar_wasm` and concatenates
+the sources. Keep the assembled file for independent inspection.
+
+```sh
+export SATOR_LEAN="$(elan which lean)"
+python3 tools/assemble_opera.py -o unified.sator
+python3 tools/seed.py unified.sator -o unified.wasm
+target/debug/tenet verify unified.sator --self-host --wasm unified.wasm
+```
+
+The first two commands require only Python and Lean. The third repeats the
+self-host check through the Rust launcher. To compile on a separate machine,
+take the Wasm and [Node host](../tools/opera.mjs). There is no need to
+ship the readers or writers as separate files.
+
+```sh
+node tools/opera.mjs unified.wasm unified.sator -o next.wasm
+node tools/opera.mjs unified.wasm examples/scan.sator --entry main -o scan.wasm
+node tools/opera.mjs unified.wasm examples/linked/main.sator --entry scalar:main -o linked.wasm
+node tools/opera.mjs unified.wasm examples/checked64/tree.sator --entry binary64:main -o tree.wasm
+```
+
+This host compiles without checking contracts. An unprefixed name selects
+a bootstrap kernel, including `compile` for the compiler itself. The driver
+removes `scalar:` or `binary64:` before looking up the application entry.
+The 128-byte name and 131072-byte request limits include the prefix.
+
+For checked Wasm output, use a reviewed checkout and `--unified-wasm`.
+Give the actual application name as `--entry` (default `main`). The
+launcher chooses the prefix, requires the seed to match the assembled
+source and replay itself, and compares its output with the separate
+pipeline. It also requires a direct application verdict before publication.
+
+```sh
+python3 tools/compile_sator.py examples/linked/main.sator --unified-wasm unified.wasm \
+  --contract examples/linked/spec.sator -o checked-linked.wasm
+python3 tools/compile_sator.py examples/checked64/tree.sator --binary64 --unified-wasm unified.wasm \
+  --contract examples/checked64/spec.sator --arg 257 --arg 1.0000000000000002 \
+  --result 33153 -o checked-tree.wasm
+```
+
+To check existing artifacts, supply the original program, the compiler
+module and the application module separately. Use the unprefixed entry
+name. The following commands review the earlier Node outputs.
+
+```sh
+target/debug/tenet verify examples/linked/main.sator --contract examples/linked/spec.sator \
+  --unified-wasm unified.wasm --wasm linked.wasm
+target/debug/tenet verify examples/checked64/tree.sator --binary64 \
+  --contract examples/checked64/spec.sator --unified-wasm unified.wasm \
+  --wasm tree.wasm --result 33153 -- 257 1.0000000000000002
+python3 tools/verify.py examples/scan.sator --kernel --unified-wasm unified.wasm --wasm scan.wasm
+```
+
+Add [`--replay INPUT OUTPUT`](#replay-a-mutable-kernel) to the kernel
+command to check one call. Both launchers support all three modes.
+For binary64, Python takes one `--arg` per argument. Provide one application
+source and up to 63 contract files. Mutable bootstrap kernels exclude
+contracts. The unified option requires direct Wasm for review and excludes
+`--compiler-wasm`, `--self-host`, tensors and evidence directories.
+
+[OperaUnified](../proof/OperaUnified.lean) relates the decoded compilation,
+the separate build and the application verdict. The reviewer reconstructs
+the scalar MIR from the original program and compares every U32 word at
+both the reader return and the writer call. The [transfer proof](../proof/OperaTransfers.lean)
+binds these observations to the execution producing the checked bytes.
+For F64 the reviewer checks the exact input to `lower64` and its Wasm return.
+The compiler supplies no trace. See [scope and trust assumptions](../research/independent-verification.md#unified-wasm-review).
+
+### Unified scalar targets
+
+Supply the compiler, its application Wasm and one scalar target. The
+Wasm and target writers receive the same linked MIR. Lean reconstructs
+that MIR from the source, checks both outputs and checks the laws on
+the same private snapshots. This example uses the earlier `unified.wasm`
+and `linked.wasm`. The target writer sources must be available to Node.
+
+```sh
+src=examples/linked/main.sator
+law=examples/linked/spec.sator
+node tools/opera.mjs unified.wasm "$src" --elf -o linked.elf
+target/debug/tenet verify "$src" --contract "$law" --unified-wasm unified.wasm \
+  --wasm linked.wasm --elf linked.elf
+python3 tools/verify.py "$src" --contract "$law" --unified-wasm unified.wasm \
+  --wasm linked.wasm --elf linked.elf
+```
+
+Choose `--ptx` or `--verilog` when generating and reviewing a different target.
+To build and check a new file in a reviewed checkout with Python and
+Lean, run the following command.
+
+```sh
+python3 tools/compile_sator.py "$src" --contract "$law" --unified-wasm unified.wasm \
+  --verilog -o linked.v
+```
+
+This command checks the application Wasm privately and publishes only
+the requested Verilog. See [the four-target theorem](../proof/OperaScalarTargets.lean)
+and the [scope of the device models](../research/independent-verification.md#unified-device-review).
+
+### Unified binary64 targets
+
+In binary64 mode the same unified compiler also builds the selected
+device writer through its bootstrap kernel path. Use the Wasm from
+the previous example as the intermediate for review. Choose one of
+`--elf`, `--ptx` or `--verilog`. For example, generate and check a PTX
+file with no Rust or Node installation.
+
+```sh
+src=examples/checked64/tree.sator
+law=examples/checked64/spec.sator
+python3 tools/compile_sator.py "$src" --binary64 --unified-wasm unified.wasm \
+  --contract "$law" --ptx --arg 257 --arg 1.0000000000000002 --result 33153 -o tree.ptx
+python3 tools/verify.py "$src" --binary64 --unified-wasm unified.wasm \
+  --contract "$law" --wasm tree.wasm --ptx tree.ptx \
+  --arg 257 --arg 1.0000000000000002 --result 33153
+```
+
+With the Rust launcher the corresponding review command is
+
+```sh
+target/debug/tenet verify "$src" --binary64 --unified-wasm unified.wasm \
+  --contract "$law" --wasm tree.wasm --ptx tree.ptx --result 33153 -- 257 1.0000000000000002
+```
+
+Each review checks the supplied application Wasm, the regenerated
+writer module and the entire supplied target file. The [cross-target
+proof](../proof/OperaUnifiedTargets.lean) joins three such reviews of
+the same request. It covers the reported invocation in the Lean models.
+The Verilog writer emits the ROM wrapper and the launcher appends
+the reviewed hardware sources. No GPU or FPGA is required for this check.
+
 ## Compiling applications directly from source
 
 Python and Lean 4.36.0 can run the compiler's SATOR code directly. Start
@@ -121,6 +258,34 @@ termination, or the behavior of external Wasm engines.
 Run `python3 tools/check_pipeline.py target/debug/opera` after building the
 Rust binaries for a separate cross-check. The test introduces the Rust seed
 and Node only after exercising source-only compilation with an empty PATH.
+
+### Rebuilding the compiler stages
+
+Use the [standalone seed](#standalone-compiler) to check that the compiler
+can also regenerate every selected reader and writer. For example, build
+a Linux executable and check the recursive binary64 example with its law.
+
+```sh
+python3 tools/compile_sator.py examples/checked64/tree.sator --binary64 --elf \
+  --compiler-wasm compiler.wasm --contract examples/checked64/spec.sator \
+  --arg 257 --arg 1.0000000000000002 --result 33153 -o checked-tree
+```
+
+Add `--compiler-wasm compiler.wasm` to scalar or binary64 builds targeting
+Wasm, ELF, PTX or Verilog. Lean checks the seed against `compiler.sator`,
+runs it on itself, then uses the same seed to build every required stage.
+It checks the full Wasm of each stage and decodes its instructions.
+[OperaRebuild](../proof/OperaRebuild.lean) proves that these methods give
+the same execution as the reviewed stage sources for this compilation.
+Scalar readers pass the full MIR to the writer. Binary64 readers produce
+Wasm directly, with one further stage for other targets. The binary64
+Verilog writer produces only the ROM. The independently checked hardware
+files are appended separately.
+
+The compiler seed is optional. With or without it, the launcher requires
+a separate TENET verdict on the application before writing the output.
+The rebuild check covers this set of compiler inputs. Only the application
+verdict checks the application's contracts.
 
 ## Linux x86-64 executables
 

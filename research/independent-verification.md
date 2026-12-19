@@ -322,6 +322,12 @@ vectors on return, and the complete final contents of every Mut parameter.
 [KernelRegions](../proof/KernelRegions.lean) proves that the input vectors,
 including length words, are pairwise disjoint, bounded by the heap start,
 and their lengths can be read back at the computed addresses.
+[KernelCells](../proof/KernelCells.lean) relates the actual Wasm address
+helper to every input element at entry. It returns the corresponding
+frame word on a valid read and traps for an out-of-range index. At exit,
+each shared word must be unchanged. The proof locates each mutable word
+in the output after the return value and all earlier mutable vectors.
+These are entry and exit guarantees. They do not describe intermediate writes.
 
 Input and output are bounded regular files of at most 2 MiB and 4 MiB
 respectively. No pointers or code are supplied by the frames. A fresh
@@ -347,10 +353,99 @@ subtraction module for an addition source. The two programs even agree
 on the chosen input. The independent compilation check rejects it.
 
 For a source-only build, [compile_sator.py](../tools/compile_sator.py)
-runs the SATOR reader and, for scalar code, its Wasm or Linux writer in Lean.
+runs the SATOR reader and any selected writer in Lean.
 The [MIR check](../proof/OperaPipeline.lean) compares the full linked
 scalar vector before calling the writer. A separate direct verdict checks
 the final bytes and contracts. See [scope and commands](../opera/README.md#compiling-applications-directly-from-source).
+
+For scalar and binary64 builds, the [optional stage review](../opera/README.md#rebuilding-the-compiler-stages)
+uses a single reviewed compiler seed for all stages. The
+[reproduction theorems](../proof/OperaRebuild.lean) combine the fixed
+point, regenerated reader and writer images, decoding and stage executions
+with the exact MIR or Wasm intermediate. The build runs the independently
+translated methods. The proof establishes that the decoded methods are
+identical, so their modeled execution gives the same result. This does
+not verify the host Wasm engine. The [cross-check](../tools/check_rebuild.py)
+compares the artifacts with Node and exercises a synthetic compiler defect
+that changes only a writer build. The existing application verdict and
+its assumptions still apply.
+
+## Unified Wasm review
+
+Use [`--unified-wasm`](../opera/README.md#one-compiler-module-for-three-wasm-targets)
+to check a particular compiler invocation alongside an application verdict.
+The Rust launcher embeds the five OPERA sources and Lean code. The Python
+launcher takes them from the reviewer's checkout. Lean independently joins
+the original sources with the two export renamings. It checks the supplied
+seed against that program and requires byte-identical self-compilation.
+
+The [Lean machine](../proof/KernelMachine.lean) records direct calls from
+the dispatcher with signature `Array(U32) -> Array(U32)`. It copies the
+words from linear memory on entry and return, recording method indices and
+direction. These records never come from compiler-controlled evidence.
+At most four events are retained. An unreadable, empty or oversize vector,
+extra transfer, unresolved stage, wrong order or missing call fails the
+unified review. Other client executions project out the trace and retain
+their existing result even when the trace is unavailable.
+
+* For scalar programs, [Trace.scalar_sound](../proof/OperaTrace.lean)
+  reconstructs the linked entry and its exact wire representation.
+  [Trace.scalar_boundary](../proof/OperaTransfers.lean) requires the original
+  request at `lower_linked`, the same reviewed MIR at its return and the
+  `scalar_wasm` call, then the exact application Wasm on return.
+* Binary64 requires one `lower64` call with the original request and
+  its exact Wasm result. Bootstrap kernels require one `kernel_wasm`
+  call with the unprefixed request and the returned module. This scope
+  excludes nested calls and internal data structures of those methods.
+* [OperaUnified](../proof/OperaUnified.lean) joins these facts with the
+  separate build and direct checks for the same bytes. Scalar laws cover
+  all modeled inputs. Binary64 laws cover the supplied invocation only.
+  [Trace.kernel_boundary](../proof/OperaTransfers.lean) adds mutable replay
+  guarantees when input and output frames are supplied.
+
+Lean compares the application to the supplied bounded file and writes
+the matched bytes, source and contracts under private names. A separate
+application verdict reads those snapshots. Trust the reviewed models,
+assembly of the private verifier, Lean execution and kernel, launcher,
+path selection and private I/O. This leaves general compiler correctness,
+all other invocations and execution on a host engine outside the proof.
+The [synthetic regression](../tools/check_transfers.py) covers a compiler
+that reproduces itself, changes a Bool MIR to U32 or alters a comment
+before F64 lowering, and still emits byte-identical applications.
+
+### Unified device review
+
+For [scalar targets](../opera/README.md#unified-scalar-targets),
+[Trace.scalar_writer](../proof/OperaTrace.lean) ties the reproduced
+writer to the same word sequence observed inside the compiler.
+Both application Wasm and the requested output must pass their own
+direct checks. When the three device checks hold for the same input,
+[scalar_targets](../proof/OperaScalarTargets.lean) establishes one common
+MIR, all scalar laws and agreement of the Wasm bytes, Linux stack
+payload, PTX lane and combinational circuit models. The theorem assumes
+typed inputs, an active lane and a matching input column. PTX and RTL
+are checked against exact text and modeled schedules. It does not
+verify the OS, external assemblers, synthesis, drivers or physical
+hardware. The [synthetic swap test](../tools/check_scalar_targets.py)
+checks two valid translations before exchanging their outputs.
+
+A [binary64 device check](../opera/README.md#unified-binary64-targets)
+also reproduces the selected writer from its SATOR source using that
+same unified seed. This uses its unprefixed kernel path. The reviewer
+requires exact translation and equality of the decoded writer methods
+to the independently lowered ones. It checks the writer's output,
+the supplied intermediate and final files, then runs the existing
+target verdict on the matched snapshots. RTL review includes the
+fixed hardware source bytes in addition to the generated wrapper.
+
+[unified_targets](../proof/OperaUnifiedTargets.lean) composes ELF, PTX and
+RTL verdicts for a common request, intermediate, compiler and result.
+It connects the observed F64 lowering to the three reproduced writers,
+their exact outputs, source evaluation, laws, the decoded Wasm and
+x86-64 results, PTX register execution and the circuit ROM model.
+Only the supplied invocation is covered. This leaves OS loading,
+the host floating-point environment, a GPU driver, HDL synthesis,
+physical routing and actual devices outside the theorem.
 
 ## Binary64 kernels
 

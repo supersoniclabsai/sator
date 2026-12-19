@@ -13,6 +13,7 @@ These documents describe design decisions and the evidence required to support t
 | [Backend equivalence](byte-equivalence.md) | [Finite laws](truth-tables.md) · [WebAssembly bytes](wasm-bytes.md) · [Verilog and PTX text](text-bytes.md) · [C source](c-abi.md) |
 | [Independent verification](independent-verification.md) | [Source replay](../proof/VerifySource.lean) · [Verdict](../proof/Verdict.lean) · [Standalone checker](../tools/verify.py) |
 | [Indexed memory](indexed-memory.md) | [Dependent addresses and frame conditions](../proof/IndexedMemory.lean) · [Point updates](../examples/transfer.sator) · [Nested records](../examples/shift.sator) |
+| [Parallel checked updates](indexed-schedule.md) | [Work limits](indexed-dispatch.md) · [Binary frames](indexed-bytes.md) · [Execution](../proof/IndexedExecution.lean) · [Measurements](../benchmarks/checked/README.md) |
 | [Physical laws](physics.md) | [Physical proof model](../proof/Physics.lean) · [Capacitor](../examples/capacitor.sator) |
 | [Native kernels](kernels.md) | [Type checking](kernel-hir.md) · [CPU work distribution](threading.md) · [Storage reuse](kernel-reuse.md) · [Tiling](kernel-tiles.md) |
 | [Binary kernel output](kernel-output.md) | [Word encoding and chunk order](../proof/KernelOutput.lean) · [Native writer](../src/kernel/words.rs) · [CLI and executable tests](../tests/kernel_output.rs) |
