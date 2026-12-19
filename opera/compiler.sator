@@ -1,0 +1,1128 @@
+# OPERA bootstrap compiler. Request words: entry size, entry bytes, source bytes.
+# Tokens: ASCII punctuation, packed big-endian operators, 256 name, 257
+# number, 300..319 keywords. Each token has a second word (symbol or value).
+# Interning checks full spelling even when two identifiers hash to one slot.
+
+kernel def letter(x: U32): Bool
+  return (x >= 65 && x <= 90) || (x >= 97 && x <= 122) || x == 95
+end
+
+kernel def digit(x: U32): Bool
+  return x >= 48 && x <= 57
+end
+
+kernel def keyword(src: Array(U32), start: U32, n: U32): U32
+  if n > 9
+    return 256
+  end
+  a = 0
+  b = 0
+  c = 0
+  for i in 0...n
+    if i < 4
+      a = a * 256 + src[start + i]
+    else
+      if i < 8
+        b = b * 256 + src[start + i]
+      else
+        c = src[start + i]
+      end
+    end
+  end
+  if a == 0x6b65726e && b == 0x656c && c == 0
+    return 300 # kernel
+  end
+  if a == 0x646566 && b == 0x0 && c == 0
+    return 301 # def
+  end
+  if a == 0x553332 && b == 0x0 && c == 0
+    return 302 # U32
+  end
+  if a == 0x426f6f6c && b == 0x0 && c == 0
+    return 303 # Bool
+  end
+  if a == 0x41727261 && b == 0x79 && c == 0
+    return 304 # Array
+  end
+  if a == 0x4d7574 && b == 0x0 && c == 0
+    return 305 # Mut
+  end
+  if a == 0x556e6974 && b == 0x0 && c == 0
+    return 306 # Unit
+  end
+  if a == 0x6966 && b == 0x0 && c == 0
+    return 307 # if
+  end
+  if a == 0x656c7365 && b == 0x0 && c == 0
+    return 308 # else
+  end
+  if a == 0x656e64 && b == 0x0 && c == 0
+    return 309 # end
+  end
+  if a == 0x72657475 && b == 0x726e && c == 0
+    return 310 # return
+  end
+  if a == 0x7768696c && b == 0x65 && c == 0
+    return 311 # while
+  end
+  if a == 0x666f72 && b == 0x0 && c == 0
+    return 312 # for
+  end
+  if a == 0x696e && b == 0x0 && c == 0
+    return 313 # in
+  end
+  if a == 0x74727565 && b == 0x0 && c == 0
+    return 314 # true
+  end
+  if a == 0x66616c73 && b == 0x65 && c == 0
+    return 315 # false
+  end
+  if a == 0x62756666 && b == 0x6572 && c == 0
+    return 316 # buffer
+  end
+  if a == 0x73656c65 && b == 0x6374 && c == 0
+    return 317 # select
+  end
+  if a == 0x6c656e && b == 0x0 && c == 0
+    return 318 # len
+  end
+  if a == 0x6c6177 && b == 0x0 && c == 0
+    return 319 # law
+  end
+  if a == 0x65787465 && b == 0x726e && c == 0
+    return 319 # extern
+  end
+  if a == 0x62726561 && b == 0x6b && c == 0
+    return 319 # break
+  end
+  if a == 0x636f6e74 && b == 0x696e7565 && c == 0
+    return 319 # continue
+  end
+  if a == 0x553634 && b == 0x0 && c == 0
+    return 319 # U64
+  end
+  if a == 0x463332 && b == 0x0 && c == 0
+    return 319 # F32
+  end
+  if a == 0x463634 && b == 0x0 && c == 0
+    return 320 # F64
+  end
+  if a == 0x62697473 && b == 0x3634 && c == 0
+    return 319 # bits64
+  end
+  if a == 0x7061636b && b == 0x0 && c == 0
+    return 319 # pack
+  end
+  if a == 0x666c6f61 && b == 0x74 && c == 0
+    return 319 # float
+  end
+  if a == 0x646f7562 && b == 0x6c65 && c == 0
+    return 321 # double
+  end
+  if a == 0x62697473 && b == 0x5f6c6f && c == 0
+    return 325 # bits_lo
+  end
+  if a == 0x62697473 && b == 0x5f6869 && c == 0
+    return 326 # bits_hi
+  end
+  if a == 0x61735f64 && b == 0x6f75626c && c == 101
+    return 327 # as_double
+  end
+  if a == 0x776f7264 && b == 0x0 && c == 0
+    return 322 # word
+  end
+  if a == 0x62697473 && b == 0x0 && c == 0
+    return 319 # bits
+  end
+  if a == 0x61735f66 && b == 0x6c6f6174 && c == 0
+    return 319 # as_float
+  end
+  if a == 0x616273 && b == 0x0 && c == 0
+    return 324 # abs
+  end
+  if a == 0x73717274 && b == 0x0 && c == 0
+    return 323 # sqrt
+  end
+  if a == 0x6d696e && b == 0x0 && c == 0
+    return 328 # min
+  end
+  if a == 0x6d6178 && b == 0x0 && c == 0
+    return 329 # max
+  end
+  if a == 0x7061725f && b == 0x6d6170 && c == 0
+    return 319 # par_map
+  end
+  if a == 0x7061725f && b == 0x73756d && c == 0
+    return 319 # par_sum
+  end
+  if a == 0x73776170 && b == 0x0 && c == 0
+    return 319 # swap
+  end
+  if a == 0x5475706c && b == 0x65 && c == 0
+    return 319 # Tuple
+  end
+  return 256
+end
+
+kernel def intern(src: Array(U32), table: Mut(U32), start: U32, n: U32): U32
+  h = 0
+  for i in 0...n
+    h = h * 31 + src[start + i]
+  end
+  for probe in 0...16384
+    slot = ((h + probe) & 16383) * 2
+    pos = table[slot]
+    if pos == 0
+      table[slot] = start
+      table[slot + 1] = n
+      return start
+    end
+    if table[slot + 1] == n
+      j = 0
+      while j < n && src[pos + j] == src[start + j]
+        j = j + 1
+      end
+      if j == n
+        return pos
+      end
+    end
+  end
+  return 0
+end
+
+# In pure def files U1..U32 are types. U followed by any decimal
+# sequence is reserved, including invalid widths. Keep U-prefixed names.
+kernel def pure_token(src: Array(U32), start: U32, n: U32, fallback: U32): U32
+  if src[start] != 85 || n < 2
+    return fallback
+  end
+  size = 0
+  for i in 1...n
+    if !digit(src[start + i])
+      return fallback
+    end
+    size = size * 10 + src[start + i] - 48
+  end
+  if n > 3 || src[start + 1] == 48 || size > 32
+    return 319
+  end
+  return 400 + size
+end
+
+# Modes: integer kernels 0, pure definitions 1, binary64 trees 2.
+kernel def scan(src: Array(U32), t: Mut(U32), mode: U32): Bool
+  table = buffer(32768, 0)
+  entry = intern(src, table, 1, src[0])
+  i = 1 + src[0]
+  k = 0
+  while i < len(src)
+    x = src[i]
+    start = i
+    i = i + 1
+    y = select(i < len(src), src[i], 0)
+    v = 0
+    if x == 35
+      while i < len(src) && src[i] != 10
+        i = i + 1
+      end
+      x = 32
+    end
+    if x == 13 && y == 10
+      x = 32
+    end
+    if x != 32 && x != 9
+      if letter(x)
+        while i < len(src) && (letter(src[i]) || digit(src[i]))
+          i = i + 1
+        end
+        if i - start > 128
+          return false
+        end
+        x = keyword(src, start, i - start)
+        if mode == 1
+          x = pure_token(src, start, i - start, x)
+        end
+        v = intern(src, table, start, i - start)
+        if v == 0
+          return false
+        end
+      else
+        if digit(x)
+          if mode == 2
+            while i < len(src) && digit(src[i])
+              i = i + 1
+            end
+            if i < len(src) && src[i] == 46
+              i = i + 1
+              first = i
+              while i < len(src) && digit(src[i])
+                i = i + 1
+              end
+              if first == i || i + 2 >= len(src) || src[i] != 102 || src[i + 1] != 54 || src[i + 2] != 52
+                return false
+              end
+              i = i + 3
+              x = 258
+              v = start
+            end
+          end
+          if x != 258
+            base = 10
+            i = start
+            if mode != 1 && x == 48 && (y == 120 || y == 88)
+              base = 16
+              i = i + 2
+            end
+            first = i
+            while i < len(src) && (digit(src[i]) || letter(src[i]))
+              d = src[i] - 48
+              lower = src[i] | 32
+              if lower >= 97 && lower <= 102
+                d = lower - 87
+              end
+              if d >= base || v > (0xffffffff - d) / base
+                return false
+              end
+              v = v * base + d
+              i = i + 1
+            end
+            if first == i
+              return false
+            end
+            x = 257
+          end
+        else
+          if x == 0 || x > 127
+            return false
+          end
+          if x == 46 && y == 46 && i + 1 < len(src) && src[i + 1] == 46
+            x = 0x2e2e2e
+            i = i + 2
+          end
+          pair = y == 61 && (x == 61 || x == 33 || x == 60 || x == 62)
+          if pair || (x == y && (x == 38 || x == 124 || x == 60 || x == 62))
+            x = x * 256 + y
+            i = i + 1
+          end
+        end
+      end
+      t[k] = x
+      t[k + 1] = v
+      k = k + 2
+    end
+  end
+  t[k] = 10
+  return entry == 1
+end
+
+# Parser state p: cursor, error, function count, live bindings, next local,
+# expected result, active borrows. Signatures at 16, bindings at 35000.
+# Types: U32 0, Bool 1, Array 2, Mut 3, owned buffer 4, Unit 5, F64 6 in binary64 mode [9].
+kernel def expect(t: Array(U32), p: Mut(U32), x: U32): Unit
+  if t[p[0]] != x
+    p[1] = 1
+  else
+    p[0] = p[0] + 2
+  end
+end
+
+kernel def lines(t: Array(U32), p: Mut(U32)): Unit
+  while t[p[0]] == 10
+    p[0] = p[0] + 2
+  end
+end
+
+kernel def newline(t: Array(U32), p: Mut(U32)): Unit
+  expect(t, p, 10)
+  lines(t, p)
+end
+
+kernel def annotation(t: Array(U32), p: Mut(U32)): U32
+  expect(t, p, 58)
+  x = t[p[0]]
+  if p[9] == 1
+    if x == 320
+      p[0] = p[0] + 2
+      return 6
+    end
+    if x != 302 && x != 303
+      p[1] = 1
+      return 5
+    end
+  end
+  if x < 302 || x > 306
+    p[1] = 1
+    return 5
+  end
+  p[0] = p[0] + 2
+  if x == 304 || x == 305
+    expect(t, p, 40)
+    expect(t, p, 302)
+    expect(t, p, 41)
+  end
+  return select(x == 306, 5, x - 302)
+end
+
+kernel def signature(id: U32): U32
+  return 16 + id * 132
+end
+
+kernel def find_fn(p: Array(U32), sym: U32): U32
+  for id in 0...p[2]
+    if p[signature(id)] == sym
+      return id
+    end
+  end
+  return 256
+end
+
+# First pass supports calls in either order and recursion.
+kernel def declarations(t: Array(U32), p: Mut(U32)): Bool
+  lines(t, p)
+  while t[p[0]] != 0 && p[1] == 0
+    if p[2] >= 256
+      return false
+    end
+    expect(t, p, 300)
+    expect(t, p, 301)
+    f = signature(p[2])
+    sym = t[p[0] + 1]
+    if find_fn(p, sym) != 256
+      return false
+    end
+    p[f] = sym
+    expect(t, p, 256)
+    expect(t, p, 40)
+    n = 0
+    while t[p[0]] != 41 && p[1] == 0
+      if n >= 64
+        return false
+      end
+      if n != 0
+        expect(t, p, 44)
+      end
+      p[f + 4 + 2 * n] = t[p[0] + 1]
+      expect(t, p, 256)
+      ty = annotation(t, p)
+      if ty == 5
+        return false
+      end
+      p[f + 5 + 2 * n] = ty
+      n = n + 1
+    end
+    expect(t, p, 41)
+    ret = annotation(t, p)
+    if ret == 3
+      return false
+    end
+    newline(t, p)
+    p[f + 1] = n
+    p[f + 2] = select(ret == 2, 4, ret)
+    p[f + 3] = p[0]
+    p[2] = p[2] + 1
+    while t[p[0]] != 0 && t[p[0]] != 300
+      p[0] = p[0] + 2
+    end
+  end
+  return p[1] == 0
+end
+
+# Byte vectors have their used length at index zero. Reject oversize
+# modules without writing beyond capacity, including nested sections.
+kernel def put(out: Mut(U32), x: U32): Unit
+  i = out[0] + 1
+  if i < len(out)
+    out[i] = x
+    out[0] = i
+  else
+    out[0] = len(out)
+  end
+end
+
+kernel def leb(out: Mut(U32), n: U32): Unit
+  while n >= 128
+    put(out, 128 | (n & 127))
+    n = n >> 7
+  end
+  put(out, n)
+end
+
+kernel def op_arg(out: Mut(U32), code: U32, n: U32): Unit
+  put(out, code)
+  leb(out, n)
+end
+
+kernel def constant(out: Mut(U32), n: U32): Unit
+  put(out, 0x41)
+  while n >= 64 && n < 0xffffffc0
+    put(out, 128 | (n & 127))
+    fill = select(n >= 0x80000000, 0xfe000000, 0)
+    n = (n >> 7) | fill
+  end
+  put(out, n & 127)
+end
+
+kernel def append_bytes(out: Mut(U32), src: Array(U32)): Unit
+  if src[0] >= len(src)
+    out[0] = len(out)
+    return
+  end
+  for i in 1...src[0] + 1
+    put(out, src[i])
+  end
+end
+
+kernel def section(out: Mut(U32), tag: U32, part: Mut(U32)): Unit
+  op_arg(out, tag, part[0])
+  append_bytes(out, part)
+  part[0] = 0
+end
+
+kernel def memop(out: Mut(U32), code: U32): Unit
+  put(out, code)
+  put(out, 2)
+  put(out, 0)
+end
+
+kernel def trap_if(out: Mut(U32)): Unit
+  op_arg(out, 4, 0x40)
+  put(out, 0)
+  put(out, 11)
+end
+
+kernel def body_bytes(code: Mut(U32), body: Mut(U32), locals: U32): Unit
+  put(body, 11)
+  extra = select(locals < 128, 3, 4)
+  leb(code, body[0] + extra)
+  op_arg(code, 1, locals)
+  put(code, 0x7f)
+  append_bytes(code, body)
+  body[0] = 0
+end
+
+# Runtime function 0 computes a checked element address. Word zero holds
+# the vector length. Indices are unsigned. Function 1 allocates and fills
+# a vector. The first 2 MiB are reserved for the input, the heap ends at
+# 32 MiB. Check available space before multiplying or bumping global 0.
+kernel def runtime(code: Mut(U32), b: Mut(U32)): Unit
+  op_arg(b, 0x20, 1)
+  op_arg(b, 0x20, 0)
+  memop(b, 0x28)
+  put(b, 0x4f)
+  trap_if(b)
+  op_arg(b, 0x20, 0)
+  op_arg(b, 0x20, 1)
+  constant(b, 1)
+  put(b, 0x6a)
+  constant(b, 4)
+  put(b, 0x6c)
+  put(b, 0x6a)
+  body_bytes(code, b, 0)
+
+  # Reject n >= (heap_end - ptr) / 4 so the length word always fits.
+  op_arg(b, 0x20, 0)
+  constant(b, 33554432)
+  op_arg(b, 0x23, 0)
+  op_arg(b, 0x22, 2)
+  put(b, 0x6b)
+  constant(b, 2)
+  put(b, 0x76)
+  put(b, 0x4f)
+  trap_if(b)
+  op_arg(b, 0x20, 2)
+  op_arg(b, 0x20, 0)
+  memop(b, 0x36)
+  op_arg(b, 0x20, 2)
+  op_arg(b, 0x20, 0)
+  constant(b, 1)
+  put(b, 0x6a)
+  constant(b, 4)
+  put(b, 0x6c)
+  put(b, 0x6a)
+  op_arg(b, 0x24, 0)
+  # Fresh linear memory starts zeroed.
+  op_arg(b, 0x20, 1)
+  op_arg(b, 4, 0x40)
+  op_arg(b, 2, 0x40)
+  op_arg(b, 3, 0x40)
+  op_arg(b, 0x20, 0)
+  put(b, 0x45)
+  op_arg(b, 0x0d, 1)
+  op_arg(b, 0x20, 2)
+  op_arg(b, 0x20, 0)
+  constant(b, 1)
+  put(b, 0x6b)
+  op_arg(b, 0x22, 0)
+  op_arg(b, 0x10, 0)
+  op_arg(b, 0x20, 1)
+  memop(b, 0x36)
+  op_arg(b, 0x0c, 0)
+  put(b, 11)
+  put(b, 11)
+  put(b, 11)
+  op_arg(b, 0x20, 2)
+  body_bytes(code, b, 1)
+end
+
+# Binding records hold symbol, Wasm local, type and loop-counter flag.
+kernel def binding(p: Array(U32), sym: U32): U32
+  for i in 0...p[3]
+    j = 35000 + 4 * i
+    if p[j] == sym
+      return j
+    end
+  end
+  return 0
+end
+
+kernel def declare(p: Mut(U32), sym: U32, ty: U32, counter: U32): U32
+  if p[3] >= 1024 || p[4] >= 8192 || binding(p, sym) != 0
+    p[1] = 1
+    return 0
+  end
+  j = 35000 + 4 * p[3]
+  p[j] = sym
+  p[j + 1] = p[4]
+  p[j + 2] = ty
+  p[j + 3] = counter
+  p[3] = p[3] + 1
+  p[4] = p[4] + 1
+  return j
+end
+
+kernel def borrow(p: Mut(U32), j: U32, exclusive: U32): Unit
+  ty = p[j + 2]
+  if j == 0 || ty < 2 || ty > 4 || (exclusive == 1 && ty == 2) || p[6] >= 4096
+    p[1] = 1
+    return
+  end
+  for i in 0...p[6]
+    k = 40000 + 2 * i
+    if p[k] == j && (p[k + 1] | exclusive) != 0
+      p[1] = 1
+      return
+    end
+  end
+  slot = 40000 + 2 * p[6]
+  p[slot] = j
+  p[slot + 1] = exclusive
+  p[6] = p[6] + 1
+end
+
+# Pack precedence and opcode. Short-circuit operators emit control flow.
+kernel def operator(x: U32): U32
+  if x == 0x7c7c # ||
+    return 1 * 256 + 0x0
+  end
+  if x == 0x2626 # &&
+    return 2 * 256 + 0x0
+  end
+  if x == 0x7c # |
+    return 3 * 256 + 0x72
+  end
+  if x == 0x5e # ^
+    return 4 * 256 + 0x73
+  end
+  if x == 0x26 # &
+    return 5 * 256 + 0x71
+  end
+  if x == 0x3d3d # ==
+    return 6 * 256 + 0x46
+  end
+  if x == 0x213d # !=
+    return 6 * 256 + 0x47
+  end
+  if x == 0x3c # <
+    return 7 * 256 + 0x49
+  end
+  if x == 0x3e # >
+    return 7 * 256 + 0x4b
+  end
+  if x == 0x3c3d # <=
+    return 7 * 256 + 0x4d
+  end
+  if x == 0x3e3d # >=
+    return 7 * 256 + 0x4f
+  end
+  if x == 0x3c3c # <<
+    return 8 * 256 + 0x74
+  end
+  if x == 0x3e3e # >>
+    return 8 * 256 + 0x76
+  end
+  if x == 0x2b # +
+    return 9 * 256 + 0x6a
+  end
+  if x == 0x2d # -
+    return 9 * 256 + 0x6b
+  end
+  if x == 0x2a # *
+    return 10 * 256 + 0x6c
+  end
+  if x == 0x2f # /
+    return 10 * 256 + 0x6e
+  end
+  if x == 0x25 # %
+    return 10 * 256 + 0x70
+  end
+  return 0
+end
+
+kernel def require_type(t: Array(U32), p: Mut(U32), out: Mut(U32), depth: U32, ty: U32): Unit
+  actual = expression(t, p, out, depth, 1)
+  if actual != ty
+    p[1] = 1
+  end
+end
+
+kernel def call_fn(t: Array(U32), p: Mut(U32), out: Mut(U32), depth: U32, sym: U32): U32
+  id = find_fn(p, sym)
+  if id == 256
+    p[1] = 1
+    return 5
+  end
+  f = signature(id)
+  mark = p[6]
+  expect(t, p, 40)
+  for i in 0...p[f + 1]
+    if p[1] != 0
+      return 5
+    end
+    if i > 0
+      expect(t, p, 44)
+    end
+    ty = p[f + 5 + 2 * i]
+    if ty >= 2
+      j = binding(p, t[p[0] + 1])
+      expect(t, p, 256)
+      borrow(p, j, ty - 2)
+      op_arg(out, 0x20, p[j + 1])
+    else
+      require_type(t, p, out, depth, ty)
+    end
+  end
+  expect(t, p, 41)
+  p[6] = mark
+  op_arg(out, 0x10, id + 2)
+  return p[f + 2]
+end
+
+kernel def atom(t: Array(U32), p: Mut(U32), out: Mut(U32), depth: U32): U32
+  x = t[p[0]]
+  v = t[p[0] + 1]
+  if x == 0
+    p[1] = 1
+    return 5
+  end
+  p[0] = p[0] + 2
+  if x == 257
+    constant(out, v)
+    return 0
+  end
+  if x == 314 || x == 315
+    constant(out, 315 - x)
+    return 1
+  end
+  if x == 40
+    ty = expression(t, p, out, depth, 1)
+    expect(t, p, 41)
+    return ty
+  end
+  if x == 33 || x == 126 || x == 45
+    if x == 45
+      constant(out, 0)
+    end
+    ty = expression(t, p, out, depth, 11)
+    if ty != select(x == 33, 1, 0)
+      p[1] = 1
+    end
+    if x == 126
+      constant(out, 0xffffffff)
+      put(out, 0x73)
+    else
+      put(out, select(x == 45, 0x6b, 0x45))
+    end
+    return ty
+  end
+  if x == 316 # buffer
+    expect(t, p, 40)
+    require_type(t, p, out, depth, 0)
+    expect(t, p, 44)
+    require_type(t, p, out, depth, 0)
+    expect(t, p, 41)
+    op_arg(out, 0x10, 1)
+    return 4
+  end
+  if x == 317 # select
+    expect(t, p, 40)
+    require_type(t, p, out, depth, 1)
+    expect(t, p, 44)
+    op_arg(out, 4, 0x7f)
+    ty = expression(t, p, out, depth, 1)
+    if ty > 1
+      p[1] = 1
+    end
+    expect(t, p, 44)
+    put(out, 5)
+    require_type(t, p, out, depth, ty)
+    expect(t, p, 41)
+    put(out, 11)
+    return ty
+  end
+  if x == 318 # len
+    expect(t, p, 40)
+    j = binding(p, t[p[0] + 1])
+    expect(t, p, 256)
+    expect(t, p, 41)
+    mark = p[6]
+    borrow(p, j, 0)
+    p[6] = mark
+    op_arg(out, 0x20, p[j + 1])
+    memop(out, 0x28)
+    return 0
+  end
+  if x == 256
+    if t[p[0]] == 40
+      return call_fn(t, p, out, depth, v)
+    end
+    j = binding(p, v)
+    if j != 0
+      op_arg(out, 0x20, p[j + 1])
+      if p[j + 2] <= 1
+        return p[j + 2]
+      end
+      mark = p[6]
+      borrow(p, j, 0)
+      expect(t, p, 91)
+      require_type(t, p, out, depth, 0)
+      expect(t, p, 93)
+      p[6] = mark
+      op_arg(out, 0x10, 0)
+      memop(out, 0x28)
+      return 0
+    end
+  end
+  p[1] = 1
+  return 5
+end
+
+kernel def expression(t: Array(U32), p: Mut(U32), out: Mut(U32), depth: U32, floor: U32): U32
+  if depth >= 48 || p[1] != 0
+    p[1] = 1
+    return 5
+  end
+  lhs = atom(t, p, out, depth + 1)
+  while p[1] == 0
+    op = operator(t[p[0]])
+    prec = op >> 8
+    if prec < floor
+      return lhs
+    end
+    p[0] = p[0] + 2
+    if lhs > 1 || (prec < 3 && lhs != 1) || (prec > 6 && lhs != 0)
+      p[1] = 1
+      return 5
+    end
+    if prec < 3
+      op_arg(out, 4, 0x7f)
+      if prec == 1
+        constant(out, 1)
+        put(out, 5)
+      end
+    end
+    rhs = expression(t, p, out, depth + 1, prec + 1)
+    if lhs != rhs
+      p[1] = 1
+      return 5
+    end
+    if prec < 3
+      if prec == 2
+        put(out, 5)
+        constant(out, 0)
+      end
+      put(out, 11)
+    else
+      put(out, op & 255)
+      if prec == 6 || prec == 7
+        lhs = 1
+      end
+    end
+  end
+  return lhs
+end
+
+kernel def assign(t: Array(U32), p: Mut(U32), out: Mut(U32), sym: U32): Unit
+  j = binding(p, sym)
+  if t[p[0]] == 40
+    ty = call_fn(t, p, out, 1, sym)
+    if ty != 5
+      put(out, 0x1a)
+    end
+    return
+  end
+  if t[p[0]] == 91
+    if j == 0 || p[j + 2] < 3
+      p[1] = 1
+      return
+    end
+    op_arg(out, 0x20, p[j + 1])
+    p[0] = p[0] + 2
+    borrow(p, j, 0)
+    require_type(t, p, out, 0, 0)
+    p[6] = 0
+    expect(t, p, 93)
+    expect(t, p, 61)
+    op_arg(out, 0x10, 0)
+    require_type(t, p, out, 0, 0)
+    memop(out, 0x36)
+    return
+  end
+  expect(t, p, 61)
+  ty = expression(t, p, out, 0, 1)
+  if ty == 5
+    p[1] = 1
+    return
+  end
+  if j == 0
+    j = declare(p, sym, ty, 0)
+  else
+    if p[j + 2] != ty || p[j + 3] != 0
+      p[1] = 1
+    end
+  end
+  op_arg(out, 0x21, p[j + 1])
+end
+
+kernel def loop_body(t: Array(U32), p: Mut(U32), out: Mut(U32), depth: U32, counted: Bool): Unit
+  mark = p[3]
+  id = p[4]
+  if counted
+    sym = t[p[0] + 1]
+    expect(t, p, 256)
+    expect(t, p, 313)
+    require_type(t, p, out, 0, 0)
+    op_arg(out, 0x21, id)
+    expect(t, p, 0x2e2e2e)
+    require_type(t, p, out, 0, 0)
+    op_arg(out, 0x21, id + 1)
+    declare(p, sym, 0, 1)
+    p[4] = p[4] + 1
+  end
+  op_arg(out, 2, 0x40)
+  op_arg(out, 3, 0x40)
+  if counted
+    op_arg(out, 0x20, id)
+    op_arg(out, 0x20, id + 1)
+    put(out, 0x4f)
+  else
+    require_type(t, p, out, 0, 1)
+    put(out, 0x45)
+  end
+  op_arg(out, 0x0d, 1)
+  newline(t, p)
+  statements(t, p, out, depth + 1)
+  expect(t, p, 309)
+  if counted
+    op_arg(out, 0x20, id)
+    constant(out, 1)
+    put(out, 0x6a)
+    op_arg(out, 0x21, id)
+  end
+  op_arg(out, 0x0c, 0)
+  put(out, 11)
+  put(out, 11)
+  p[3] = mark
+end
+
+kernel def statement(t: Array(U32), p: Mut(U32), out: Mut(U32), depth: U32): Bool
+  x = t[p[0]]
+  sym = t[p[0] + 1]
+  p[0] = p[0] + 2
+  if x == 310 # return
+    ret = p[5]
+    if ret != 5
+      j = binding(p, t[p[0] + 1])
+      if ret == 4 && j != 0 && p[j + 2] == 4 && t[p[0]] == 256 && t[p[0] + 2] == 10
+        op_arg(out, 0x20, p[j + 1])
+        p[0] = p[0] + 2
+      else
+        require_type(t, p, out, 0, ret)
+      end
+    end
+    put(out, 15)
+    return true
+  end
+  if x == 307 # if
+    require_type(t, p, out, 0, 1)
+    newline(t, p)
+    op_arg(out, 4, 0x40)
+    first = statements(t, p, out, depth + 1)
+    other = false
+    if t[p[0]] == 308
+      p[0] = p[0] + 2
+      newline(t, p)
+      put(out, 5)
+      other = statements(t, p, out, depth + 1)
+    end
+    expect(t, p, 309)
+    put(out, 11)
+    return first && other
+  end
+  if x == 311 || x == 312
+    loop_body(t, p, out, depth, x == 312)
+    return false
+  end
+  if x == 256
+    assign(t, p, out, sym)
+    return false
+  end
+  p[1] = 1
+  return false
+end
+
+kernel def statements(t: Array(U32), p: Mut(U32), out: Mut(U32), depth: U32): Bool
+  mark = p[3]
+  exits = false
+  while p[1] == 0 && t[p[0]] != 308 && t[p[0]] != 309
+    if t[p[0]] == 0 || depth >= 48 || exits
+      p[1] = 1
+      return false
+    end
+    exits = statement(t, p, out, depth)
+    newline(t, p)
+  end
+  p[3] = mark
+  return exits
+end
+
+kernel def method(t: Array(U32), p: Mut(U32), b: Mut(U32), f: U32): Bool
+  p[0] = p[f + 3]
+  p[3] = 0
+  p[4] = 0
+  p[5] = p[f + 2]
+  for i in 0...p[f + 1]
+    sym = p[f + 4 + i * 2]
+    ty = p[f + 5 + i * 2]
+    declare(p, sym, ty, 0)
+    if ty == 1
+      op_arg(b, 0x20, i)
+      constant(b, 1)
+      put(b, 0x4b)
+      trap_if(b)
+    end
+  end
+  exits = statements(t, p, b, 0)
+  expect(t, p, 309)
+  newline(t, p)
+  if p[5] != 5
+    if !exits
+      return false
+    end
+    put(b, 0)
+  end
+  return p[1] == 0 && (t[p[0]] == 300 || t[p[0]] == 0)
+end
+
+kernel def header(out: Mut(U32), part: Mut(U32), p: Array(U32), src: Array(U32), entry: U32): Unit
+  put(out, 0)
+  put(out, 0x61)
+  put(out, 0x73)
+  put(out, 0x6d)
+  put(out, 1)
+  put(out, 0)
+  put(out, 0)
+  put(out, 0)
+  count = p[2] + 2
+  leb(part, count)
+  for i in 0...count
+    n = 2
+    result = true
+    if i >= 2
+      f = signature(i - 2)
+      n = p[f + 1]
+      result = p[f + 2] != 5
+    end
+    op_arg(part, 0x60, n)
+    for j in 0...n
+      put(part, 0x7f)
+    end
+    put(part, select(result, 1, 0))
+    if result
+      put(part, 0x7f)
+    end
+  end
+  section(out, 1, part)
+  leb(part, count)
+  for i in 0...count
+    leb(part, i)
+  end
+  section(out, 3, part)
+  put(part, 1)
+  put(part, 1)
+  leb(part, 512)
+  leb(part, 512)
+  section(out, 5, part)
+  put(part, 1)
+  put(part, 0x7f)
+  put(part, 1)
+  constant(part, 2097152)
+  put(part, 11)
+  section(out, 6, part)
+  # Export linear memory and the requested function only.
+  put(part, 2)
+  put(part, 6)
+  put(part, 109)
+  put(part, 101)
+  put(part, 109)
+  put(part, 111)
+  put(part, 114)
+  put(part, 121)
+  put(part, 2)
+  put(part, 0)
+  leb(part, src[0])
+  for i in 1...src[0] + 1
+    put(part, src[i])
+  end
+  op_arg(part, 0, entry + 2)
+  section(out, 7, part)
+end
+
+kernel def compile(input: Array(U32)): Array(U32)
+  if len(input) < 3 || len(input) > 131072 || input[0] == 0 || input[0] > 128 || input[0] + 1 >= len(input)
+    return buffer(0, 0)
+  end
+  if input[0] == 6 && input[1] == 109 && input[2] == 101 && input[3] == 109 && input[4] == 111 && input[5] == 114 && input[6] == 121
+    return buffer(0, 0)
+  end
+  t = buffer(len(input) * 2 + 8, 0)
+  p = buffer(48192, 0)
+  if !scan(input, t, 0) || !declarations(t, p)
+    return buffer(0, 0)
+  end
+  entry = find_fn(p, 1)
+  if entry == 256
+    return buffer(0, 0)
+  end
+  out = buffer(1048576, 0)
+  part = buffer(1048576, 0)
+  b = buffer(1048576, 0)
+  header(out, part, p, input, entry)
+  leb(part, p[2] + 2)
+  runtime(part, b)
+  for i in 0...p[2]
+    f = signature(i)
+    if !method(t, p, b, f)
+      return buffer(0, 0)
+    end
+    body_bytes(part, b, p[4] - p[f + 1])
+  end
+  section(out, 10, part)
+  if out[0] >= len(out)
+    return buffer(0, 0)
+  end
+  result = buffer(out[0], 0)
+  for i in 0...out[0]
+    result[i] = out[i + 1]
+  end
+  return result
+end

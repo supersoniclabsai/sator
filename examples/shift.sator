@@ -1,0 +1,22 @@
+struct Pair
+  x : U64
+  y : U64
+end
+struct Batch
+  point : Pair
+  flags : U32
+end
+checked def shift(n : U32, a : Vec(U64, n), b : MutVec(Batch, n), delta : U64) : Unit
+  writes b[*].point.x, b[*].point.y
+  ensures forall i in 0...n, b[i].point.x == old(b[i].point.y)
+  ensures forall i in 0...n, b[i].point.y == old(b[i].point.x) + a[i] + delta
+  ensures forall i in 0...n, b[i].flags == old(b[i].flags)
+  for i in 0...n
+    t = b[i].point.x
+    b[i].point.x = b[i].point.y
+    b[i].point.y = t + a[i]
+  end
+  for j in 0...n
+    b[j].point.y = b[j].point.y + delta
+  end
+end

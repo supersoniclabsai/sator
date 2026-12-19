@@ -43,8 +43,7 @@ def verifier(*, bootstrap=False, binary64=False):
             modules.append(re.sub(r"^(import |#print ).*$", "", source, flags=re.M))
 
         if binary64:
-            visit("FloatWasm")
-            Path(tmp, "rotas.rs").write_bytes((ROOT / "src/kernel/rotas.rs").read_bytes())
+            visit("FloatMachine")
             driver = ROOT / "verifier/FloatMain.lean"
         else:
             visit("Bootstrap")
@@ -61,14 +60,22 @@ def verifier(*, bootstrap=False, binary64=False):
         def verify(bundle, entry, sources, contracts, observation=None, *, wasm=None):
             paths = [str(Path(p).absolute()) for p in [*sources, *contracts]]
             if wasm is not None:
-                if not binary64 or observation is None:
+                if binary64 and observation is None:
                     raise ValueError("Wasm requires a binary64 observation")
                 paths[:0] = ["wasm", str(Path(wasm).absolute())]
             if observation is not None:
                 result, args = observation
                 paths.extend(["observe", str(result), *map(str, args)])
+            if bundle is None:
+                if wasm is None or binary64 != (observation is not None):
+                    raise ValueError("expected scalar Wasm or binary64 Wasm with an observation")
+                directory = "--direct-wasm"
+            else:
+                directory = Path(bundle).absolute()
+                if binary64:
+                    Path(tmp, "rotas.rs").write_bytes((ROOT / "src/kernel/rotas.rs").read_bytes())
             return run(*flags, "--run", driver, lean,
-                       Path(bundle).absolute(), entry, str(len(sources)), *paths)
+                       directory, entry, str(len(sources)), *paths)
 
         def check_module(src, contract, order, masks, module):
             paths = [str(Path(p).absolute()) for p in (src, contract, order, masks, module)]
@@ -83,14 +90,14 @@ def main():
     parser.add_argument("sources", nargs="+")
     parser.add_argument("--entry", default="main")
     parser.add_argument("--contract", action="append", default=[])
-    parser.add_argument("--evidence", required=True)
+    parser.add_argument("--evidence")
     parser.add_argument("--binary64", action="store_true")
     parser.add_argument("--wasm")
     parser.add_argument("--result")
     parser.add_argument("--arg", action="append", default=[])
     args = parser.parse_args()
-    if args.wasm is not None and not args.binary64:
-        parser.error("--wasm requires --binary64")
+    if args.evidence is None and (args.wasm is None or (not args.binary64 and args.result is not None)):
+        parser.error("expected --evidence DIR or a standalone --wasm FILE")
     if args.binary64 and args.result is None:
         parser.error("--binary64 requires --result")
     if args.arg and args.result is None:
@@ -99,6 +106,12 @@ def main():
     kind = "scalar" if obs is None else "observation"
     if args.binary64:
         kind = "binary64-wasm" if args.wasm is not None else "binary64"
+        if args.evidence is None:
+            kind = "direct-binary64-wasm"
+    elif args.evidence is None:
+        kind = "direct-wasm"
+    elif args.wasm is not None:
+        kind += "-wasm"
     with verifier(binary64=args.binary64) as verify:
         result = verify(args.evidence, args.entry, args.sources, args.contract, obs, wasm=args.wasm)
     if result.returncode or not re.fullmatch(rf"TENET_ACCEPT {kind} [0-9]+\n", result.stdout):

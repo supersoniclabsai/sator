@@ -4,6 +4,8 @@ use super::{Definition, Id, Module, PortKind, Result, Rule, Stats};
 
 #[cfg(test)]
 pub(crate) mod cases;
+mod certificate;
+use certificate::Phase;
 
 const MAX_DEFS: usize = 64;
 const MAX_ACTIONS: usize = 4096;
@@ -38,12 +40,15 @@ pub(super) struct Frame {
     pub result: Id,
     pub nodes: usize,
     pub cost: Stats,
+    // Phase assigned to each action, in the original order.
+    phases: Vec<Phase>,
 }
 
 #[derive(Debug)]
 pub(super) struct Plan {
     pub defs: Vec<Frame>,
     pub entry: Id,
+    originals: Vec<Id>,
 }
 
 fn reachable(ids: &mut Vec<Id>, target: Id) -> Result<Id> {
@@ -71,6 +76,7 @@ fn classify(def: &Definition, ids: &mut Vec<Id>) -> Result<Frame> {
         finish: Vec::new(),
         result: def.result,
         nodes: def.nodes,
+        phases: Vec::with_capacity(def.body.len()),
         cost: Stats {
             calls: 1,
             ..Stats::default()
@@ -101,6 +107,7 @@ fn classify(def: &Definition, ids: &mut Vec<Id>) -> Result<Frame> {
                 } else {
                     (None, inputs.as_slice())
                 };
+                frame.phases.push(Phase::Spawn);
                 frame.calls.push(Call {
                     target,
                     branch,
@@ -126,8 +133,10 @@ fn classify(def: &Definition, ids: &mut Vec<Id>) -> Result<Frame> {
             }
         }
         let steps = if wait {
+            frame.phases.push(Phase::Join);
             &mut frame.finish
         } else {
+            frame.phases.push(Phase::Setup);
             &mut frame.init
         };
         steps.push(Step {
@@ -155,5 +164,13 @@ pub(super) fn plan(module: &Module, entry: Id) -> Result<Plan> {
             .ok_or("parallel net exceeds 4096 actions")?;
         defs.push(classify(def, &mut ids)?);
     }
-    Ok(Plan { defs, entry: 0 })
+    let plan = Plan {
+        defs,
+        entry: 0,
+        originals: ids,
+    };
+    // Both schedulers must account for every source action, argument and
+    // guard before a worker can be initialized.
+    plan.check_partition(module)?;
+    Ok(plan)
 }

@@ -6,7 +6,7 @@ namespace Sator.Build
 
 inductive Product where
   | binary | object | library | wasm | verilog | ptx | cubin | sass | cuda | assembly | x86
-  | c | header | rust | proof | certificate
+  | c | header | rust | proof | antt | certificate
   deriving DecidableEq
 
 inductive Kind where | ordinary | tensor | physics

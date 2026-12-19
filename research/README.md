@@ -7,10 +7,16 @@ These documents describe design decisions and the evidence required to support t
 | [Language and verification](language.md) | [Project builds](build.md) · [Compiler interfaces](interfaces.md) · [Source checking](hir.md) · [Word widths](widths.md) |
 | [Interaction nets](nets.md) | [Scheduling](mir.md) · [Ownership](ownership.md) · [Arena initialization](lazy-arena.md) · [Bit inference](inference.md) |
 | [Recursive functions](net-hir.md) | [Dynamic reduction](dynamic.md) · [Storage reuse](net-reuse.md) · [Standalone binaries](dynamic-aot.md) |
+| [Parallel recursion](recursive-parallel.md) | [Recognition](../proof/Fork.lean) · [CPU execution](../proof/ForkExecution.lean) · [GPU traversal](recursive-gpu.md) · [Ordered kernel trees](recursive-trees.md) |
+| [Schedule certificates](fork-certificate.md) | [Independence and ordered joins](../proof/ForkCertificate.lean) · [Plan validation](../src/dynamic/fork/certificate.rs) |
 | [Assembly](assembly.md) | [Linking](link.md) · [Register allocation](registers.md) · [Native objects](objects.md) |
 | [Backend equivalence](byte-equivalence.md) | [Finite laws](truth-tables.md) · [WebAssembly bytes](wasm-bytes.md) · [Verilog and PTX text](text-bytes.md) · [C source](c-abi.md) |
+| [Independent verification](independent-verification.md) | [Source replay](../proof/VerifySource.lean) · [Verdict](../proof/Verdict.lean) · [Standalone checker](../tools/verify.py) |
+| [Indexed memory](indexed-memory.md) | [Dependent addresses and frame conditions](../proof/IndexedMemory.lean) · [Point updates](../examples/transfer.sator) · [Nested records](../examples/shift.sator) |
 | [Physical laws](physics.md) | [Physical proof model](../proof/Physics.lean) · [Capacitor](../examples/capacitor.sator) |
 | [Native kernels](kernels.md) | [Type checking](kernel-hir.md) · [CPU work distribution](threading.md) · [Storage reuse](kernel-reuse.md) · [Tiling](kernel-tiles.md) |
+| [Wide values](kernel-wide.md) | [Binary64](binary64.md) · [64-bit words](../proof/KernelWide.lean) |
+| [GPU word widths](gpu-word-width.md) | [Arithmetic and memory layouts](../benchmarks/word_width/README.md) · [SATOR workers](../benchmarks/word_width/workers.md) · [Carry and packing proofs](../proof/GpuWordWidth.lean) |
 | [GPU execution](compute.md) | [Assembly and driver](gpu-assembly.md) · [Launch order](gpu-launch.md) · [Buffer ownership](gpu-flow.md) · [Scalar batches](scalar-gpu.md) |
 | [CUDA workers](kernel-cuda.md) | [Worker PTX](worker-ptx.md) · [Native host](worker-host.md) · [Private memory](private-ptx.md) · [Independent updates](private-updates.md) |
 | [CUDA storage](compact-buffers.md) | [Packed worker buffers](../proof/CompactBuffers.lean) · [Direct host downloads](host-download.md) · [Host loop bounds](host-ranges.md) |

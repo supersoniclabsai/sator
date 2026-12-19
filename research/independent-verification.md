@@ -46,6 +46,35 @@ Use `--no-opt` on the producer for the unfused schedule and stack emitter.
 Verification derives the plan from the evidence and checks it. A separate build, a copied file after modification or a different
 entry needs its own check.
 
+## Checking a standalone scalar Wasm file
+
+For the [SATOR compiler](../opera/README.md), the unoptimized Wasm file
+itself can serve as the entire compiler evidence. Select the entry, original
+source and contract independently. The following commands use the same
+trusted Lean driver. The Python command has no Rust dependency.
+
+```sh
+python3 tools/verify.py examples/adder/ripple.sator --entry ripple --contract examples/adder/spec.sator --wasm ripple-direct.wasm
+target/debug/tenet verify examples/adder/ripple.sator --entry ripple --contract examples/adder/spec.sator --wasm ripple-direct.wasm
+```
+
+Without `--evidence`, Lean reconstructs the linked source schedule, requires
+byte equality with its canonical Wasm encoding and replays the contracts.
+It accepts at most 1000 parameters, 50000 slots and a 1 MiB image. The
+[direct_sound theorem](../proof/Verdict.lean) states that the checked laws
+hold and that the modeled module returns the source result on typed inputs.
+The standalone mode accepts no proof scripts, optimization plans or observed
+results. This verdict covers only Wasm. The trusted boundary includes source
+selection, file reads, the independent parser and semantics, the Lean driver
+and kernel. Actual Wasm engine behavior remains outside this theorem.
+
+With both `--evidence DIR` and `--wasm FILE`, Lean verifies the full bundle
+and requires the external file to match the checked module. This supports
+optimized translations and observations. `external_wasm_sound` relates the
+supplied bytes to the source result. A different but semantically equivalent
+binary still fails the exact byte check. In either mode the caller must
+ensure that the bytes subsequently executed are the reviewed bytes.
+
 ## Publication from OPERA
 
 A closed scalar `.sator` build with `--verified`, an external contract or an
@@ -248,10 +277,23 @@ or hardware execution guarantee. This mode is separate from `--verified`.
 
 ### Checking a binary64 Wasm file
 
-Use the same source, contract and evidence directory as above. Keep the
-Wasm file outside the directory. Pass `--wasm FILE` to either reviewer to
-require byte identity. Without that argument the verdict covers Rust text
-and the observation only.
+With `--binary64 --wasm FILE`, the [standalone reviewer](../tools/verify.py)
+can check the output of [OPERA in SATOR](../opera/README.md) without a
+Rust executable, runtime source, or evidence directory. Supply the original
+source, contract, arguments and observed result. The reviewer reads the
+file as bounded data. `Web.direct_sound` ties the reconstructed program,
+entry, inputs and exact bytes to the independently evaluated value and
+the truth of every supplied clause on those inputs.
+
+```sh
+python3 tools/verify.py "$src" --binary64 --wasm tree.wasm --contract "$law" --result 33153 --arg 257 --arg 1.0000000000000002
+target/debug/tenet verify "$src" --binary64 --wasm tree.wasm --contract "$law" --result 33153 -- 257 1.0000000000000002
+```
+
+With an evidence directory, Lean additionally checks the original source
+snapshot, contract snapshot, serialized tree and Rust text. A supplied
+bundle must pass all these checks. Keep the Wasm file outside that
+directory. Omitting `--wasm` selects the existing Rust observation path.
 
 ```sh
 target/debug/sator build "$src" --target wasm -o "$dir.wasm"
@@ -266,15 +308,36 @@ accepts a regular file up to 1 MiB. The module uses i32 for U32 and Bool
 and f64 for F64. A Bool other than 0 or 1 traps. It has no imports.
 Floating-point remainder is rejected before writing the file.
 
+After exact byte matching, [FloatMachine.lean](../proof/FloatMachine.lean)
+decodes the supplied file and executes it on the requested inputs. It
+reads the export, signatures, local types, branch structure, instructions
+and constants from the bytes. It shares the integer arithmetic library
+with the source evaluator. A trap, unsupported instruction, missing result
+or disagreement rejects the invocation. The decoder accepts only the
+closed OPERA subset, with at most 8192 functions, 1000 arguments and 50000
+slots per function. It bounds block decoding at 256 levels. Execution
+has 512 levels for calls and branches and two million instructions.
+Exhaustion rejects the check.
+
+`Machine.run_sound` proves that successful standalone review gives the
+same result in the decoded machine, the source evaluator and the supplied
+observation, with every law true on this input. `Machine.bundle_direct`
+connects the full evidence verdict to the same proof. These statements
+depend on the trusted driver enforcing all premises, including execution.
+[Opcode proofs](../proof/FloatMachineOps.lean) cover floating arithmetic,
+comparisons, sqrt, abs and conversions for arbitrary operands.
 [FloatSelect.lean](../proof/FloatSelect.lean) proves the encoded scratch
 local and select sequences for NaN publication and min/max against the
-integer model for every pair of bit patterns. This includes ties between
-oppositely signed zeros. Other instruction sequences and complete Wasm
-execution remain outside that semantic proof. Byte agreement does not
-establish that a particular engine ran the module. The [execution
-suite](../tools/check_float_wasm.py) runs trusted examples and synthetic
-programs in Node and on the CPU, then checks both against Lean. It also
-substitutes a different valid binary with the same output on one input.
+integer model, including ties between oppositely signed zeros.
+
+The execution theorem is invocation-specific. A general proof for all
+inputs of an arbitrary recursive module and correctness of real engines
+remain open. The [execution suite](../tools/check_float_wasm.py) runs
+trusted examples and synthetic programs in Node and on the CPU, then
+checks both against Lean. It also substitutes a different valid binary
+with the same output on one input. The [isolated test](../tools/check_direct64.py)
+rebuilds the compiler and checks its output with an empty PATH after
+creating the initial compiler.
 
 ## Regression checks
 
@@ -282,6 +345,7 @@ substitutes a different valid binary with the same output on one input.
 python3 tools/check_verdict.py target/debug/tenet
 python3 tools/check_float_verdict.py target/debug/tenet
 python3 tools/check_float_wasm.py target/debug/tenet
+python3 tools/check_direct64.py target/debug/tenet
 python3 tools/check_observation.py target/debug/tenet
 python3 tools/check_execution.py target/debug/tenet
 python3 tools/proofs.py --core

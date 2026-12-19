@@ -8,9 +8,11 @@ use crate::ir::{Id, Op, Ty};
 use std::collections::HashMap;
 
 mod aot;
+mod cpu;
 mod fork;
 mod gpu;
 mod machine;
+mod parallel;
 mod parse;
 mod runtime;
 mod source;
@@ -88,12 +90,23 @@ impl Module {
     }
 
     /// Evaluate one scalar-facing request without collecting graph statistics.
+    /// Eligible forks reserve active frame sizes and charge logical interactions.
+    /// Use `run` to request the exact worklist order and graph occupancy.
     pub fn run_auto(&self, entry: &str, args: &[u32], limits: Limits) -> Result<u32> {
-        self.run(entry, args, limits).map(|r| r.0)
+        let id = self.entry(entry, limits)?;
+        match cpu::candidate(self, id) {
+            Some(plan) => parallel::run(&plan, args, limits),
+            None => machine::run(self, id, args, limits).map(|r| r.0),
+        }
     }
 
     /// Emit the native implementation selected for one scalar-facing entry.
     pub fn rust_auto(&self, entry: &str, limits: Limits) -> Result<String> {
-        self.rust(entry, limits)
+        let id = self.entry(entry, limits)?;
+        self.check_native_size()?;
+        match cpu::candidate(self, id) {
+            Some(plan) => aot::parallel::emit(&plan, limits),
+            None => self.rust(entry, limits),
+        }
     }
 }

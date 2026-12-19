@@ -51,8 +51,40 @@ fn mir(f: &Function) -> Result<Vec<u8>> {
 }
 
 fn emit(input: &[u8]) -> Result<Vec<u8>> {
+    run_stage("opera/wasm.sator", BACKEND, input)
+}
+
+/// Rust compiles the bundled compiler once. The compiler then consumes
+/// its own original source as data and emits the first standalone Wasm.
+pub(in crate::cli) fn seed(o: &Options) -> Result<String> {
+    const COMPILER: &str = include_str!("../../../opera/compiler.sator");
+    let usage = "usage: opera bootstrap -o compiler.wasm";
+    if o.verified
+        || o.explicit_entry
+        || o.no_opt
+        || o.limit_set
+        || !o.inputs.is_empty()
+        || !o.contracts.is_empty()
+        || o.gpu.is_some()
+    {
+        return Err(usage.into());
+    }
+    let path = o.output.as_deref().ok_or(usage)?;
+    let entry = b"compile";
+    let input: Vec<_> = std::iter::once(entry.len() as u32)
+        .chain(entry.iter().copied().chain(COMPILER.bytes()).map(u32::from))
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    let bytes = run_stage("opera/compiler.sator", COMPILER, &input)?;
+    if !bytes.starts_with(b"\0asm\x01\0\0\0") {
+        return Err("invalid bootstrap module header".into());
+    }
+    super::super::write_file(path, &bytes, false)
+}
+
+fn run_stage(name: &str, implementation: &str, input: &[u8]) -> Result<Vec<u8>> {
     let stage = Stage::new()?;
-    let src = stage.0.join("input.mir");
+    let src = stage.0.join("input.words");
     let dst = stage.0.join("output.wasm");
     fs::write(&src, input).map_err(|e| e.to_string())?;
     let host = Options {
@@ -67,7 +99,7 @@ fn emit(input: &[u8]) -> Result<Vec<u8>> {
             .collect::<Result<_>>()?,
         ..Options::default()
     };
-    let backend = kernel::parse(&[("opera/wasm.sator", BACKEND)])?;
+    let backend = kernel::parse(&[(name, implementation)])?;
     let count = standalone(&host, &backend.compiler_stage()?, false)?;
     let bytes = fs::read(dst).map_err(|e| e.to_string())?;
     if bytes.is_empty() || count != bytes.len().to_string() {

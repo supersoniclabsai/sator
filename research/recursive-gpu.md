@@ -26,4 +26,43 @@ The corresponding [Lean development](../proof/RecursiveGpu.lean) models a query 
 
 Use the [PTX instruction reference](https://docs.nvidia.com/cuda/parallel-thread-execution/) for unsigned arithmetic, set predicates, global loads, stores, atomics and active masks. The driver loads one trusted native image using the [CUDA Driver API](https://docs.nvidia.com/cuda/cuda-driver-api/). The executable owns the allocations and stream, balances the primary context retain and release, and checks cleanup before printing a value. Do not run untrusted binary images as compiler inputs.
 
-Validation compares independent scalar recurrences, the checked graph reducer and native GPU outputs. Include unequal sibling arguments, noncommutative joins, Boolean selection, nested calls, repeated runs, maximum words, an unselected divergent arm, insufficient steps and insufficient space. Reject dependent calls and function values before assembly. Distinguish the number of completed frontier roots from the number of active lanes observed in a hardware warp. Device memory checking and timing measure the actual compiled artifact.
+## Limits and observability
+
+The [shared planner](../src/dynamic/fork.rs) admits at most 64 reachable definitions with 4,096 actions in total. Each definition can use up to 16 scalar parameters, 16 independent call sites and 1,024 wires. A recursive GPU build accepts up to 65,536 nodes and 67,108,864 interactions. The device record store occupies `4 × nodes × (3 + arity + fanout)` bytes. Both arity and fanout are maxima over the reachable definitions. At the largest limits the store uses 8.75 MiB. The counters occupy another 32 bytes. CUDA allocates additional memory for the module, context and stream.
+
+The [driver](../src/dynamic/gpu/host.cuh) stops widening at 24 layers or once the current layer has at least 512 roots. It also stops if opening that layer could leave less than 24 maximum-size stack frames for each new root at the maximum fanout. A small tree can finish during opening, with no separate subtree launch.
+
+Set `ROTAS_NET_GPU_STATS=1` when running the executable to print the following measurements on standard error.
+
+| Field | Meaning |
+| --- | --- |
+| `layers` | Number of parent layers joined after expansion |
+| `frontier` | Number of independently completed subtree roots |
+| `warp_active` | Largest population of a PTX `activemask` observed at subtree entry, after excluding padding threads |
+| `sms_at_least` | Count of distinct streaming multiprocessor IDs modulo 32 observed at those entries |
+| `calls` | Activated definitions, including the entry and lifted branches |
+| `steps` | Logical interaction charge, including the final output |
+
+Different multiprocessors can report the same residue. The field gives a lower bound on how many participated. It cannot establish simultaneous execution across multiprocessors.
+
+## Reproduce the device checks
+
+Use the [GPU build prerequisites](../README.md#direct-gpu-assembly) and a compatible device. For another supported architecture, pass its name with `--arch`. Omit `--sanitize` if NVIDIA Compute Sanitizer is unavailable.
+
+```sh
+cargo build --locked --bin sator
+python3 tools/check_recursive_gpu.py target/debug/sator --arch sm_75 --sanitize
+```
+
+The [test](../tools/check_recursive_gpu.py) checks that the executable contains the assembled image. It compares 13 small calls against the FIFO graph reducer for results, call counts and interaction charges. Four larger inputs each run three times against independent Python implementations. The test also exercises exact and insufficient budgets, invalid arguments, a divergent branch behind a guard and compile-time rejection of dependent calls and function values.
+
+One run on a Tesla T4 with 65,536 nodes produced these measurements. The mixed binary tree uses distinct seeds for its left and right children. The ternary tree joins three unequal subtrees with subtraction, multiplication and XOR.
+
+| Single input | Result | Frontier roots | Largest active warp | Calls | Steps |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fibonacci, 22 | 17711 | 256 | 32 | 114626 | 544470 |
+| Mixed binary tree, depth 13, seed 4294967295 | 2177876647 | 64 | 32 | 32766 | 384992 |
+| Ternary tree, depth 8, seed 42 | 2366820682 | 81 | 32 | 19682 | 177128 |
+| Fibonacci parity, 18 | 0 | 256 | 32 | 16722 | 87788 |
+
+Compute Sanitizer reported zero errors with both `memcheck` and `initcheck` for Fibonacci and the mixed binary tree. These checks cover the measured inputs and the assembled programs used for this run.
