@@ -1,0 +1,401 @@
+# Graphs and RGB images use one byte per U32 for native --bytes output.
+# See research/layout-dataset.md for fields, units and raster coordinates.
+
+kernel def dsCrcTable(): Array(U32)
+  table = buffer(256, 0)
+  for i in 0...256
+    x = i
+    for bit in 0...8
+      x = (x >> 1) ^ select((x & 1) != 0, 0xedb88320, 0)
+    end
+    table[i] = x
+  end
+  return table
+end
+
+kernel def dsChecksum(bytes: Array(U32), lo: U32, hi: U32, table: Array(U32)): U32
+  c = 4294967295
+  for i in lo...hi
+    c = (c >> 8) ^ table[(c ^ bytes[i]) & 255]
+  end
+  return ~c
+end
+
+# Reflected CRC-32 over a complete byte stream, shared by PNG and ZIP.
+kernel def dsCrc(bytes: Array(U32)): U32
+  table = dsCrcTable()
+  return dsChecksum(bytes, 0, len(bytes), table)
+end
+
+# Accept physically faulty layouts as long as the six-word shapes can
+# still be serialized. Retain the original shape coordinates in the graph.
+kernel def dsExtent(rects: Array(U32)): Tuple(U32, U32)
+  if len(rects) == 0 || len(rects) % 6 != 0 || len(rects) > 196608
+    return pack(0, 0)
+  end
+  right = 0
+  top = 0
+  for r in 0...len(rects) / 6
+    p = 6 * r
+    x = rects[p + 4]
+    y = rects[p + 5]
+    if rects[p] > 255 || rects[p + 1] > 255 || x > 2147483647 || y > 2147483647
+      return pack(0, 0)
+    end
+    if rects[p + 2] >= x || rects[p + 3] >= y
+      return pack(0, 0)
+    end
+    right = max(right, x)
+    top = max(top, y)
+  end
+  return pack(right, top)
+end
+
+# JSON punctuation and field names are packed ASCII literals. A numeric
+# field uses at most ten digits and is always written without leading zeros.
+kernel def dsText(out: Mut(U32), at: U32, text: U32): U32
+  p = at
+  for j in 0...4
+    ch = (text >> (24 - 8 * j)) & 255
+    if ch != 0
+      out[p] = ch
+      p = p + 1
+    end
+  end
+  return p
+end
+
+kernel def dsKey(out: Mut(U32), at: U32, first: U32, next: U32, last: U32): U32
+  p = at
+  if p > 1
+    out[p] = ","
+    p = p + 1
+  end
+  out[p] = 34
+  p = dsText(out, p + 1, first)
+  p = dsText(out, p, next)
+  p = dsText(out, p, last)
+  out[p] = 34
+  out[p + 1] = ":"
+  return p + 2
+end
+
+kernel def dsNumber(out: Mut(U32), at: U32, x: U32, sep: U32): U32
+  n = x
+  endPos = at + 1
+  while n >= 10
+    n = n / 10
+    endPos = endPos + 1
+  end
+  n = x
+  p = endPos
+  while p > at
+    p = p - 1
+    out[p] = "0" + n % 10
+    n = n / 10
+  end
+  if sep != 0
+    out[endPos] = sep
+    return endPos + 1
+  end
+  return endPos
+end
+
+kernel def dsGraphInputs(net: Array(U32), pos: Array(U32), arrivals: Array(U32), pred: Array(U32)): Bool
+  n = len(pos)
+  if n == 0 || n > 4096 || len(net) != 3 * n || len(arrivals) != n || len(pred) != n
+    return false
+  end
+  taken = buffer(n, 0)
+  for i in 0...n
+    slot = pos[i]
+    if slot >= n || taken[slot] != 0
+      return false
+    end
+    taken[slot] = 1
+    k = net[3 * i]
+    a = net[3 * i + 1]
+    b = net[3 * i + 2]
+    if k > 7 || (k < 2 && a != 0) || (k < 4 && b != 0)
+      return false
+    end
+    two = k >= 4 && k <= 6
+    if k >= 3 && (a >= i || net[3 * a] == 7)
+      return false
+    end
+    if two && (b >= i || net[3 * b] == 7)
+      return false
+    end
+    if pred[i] != 4294967295 && (k < 3 || (pred[i] != a && (!two || pred[i] != b)))
+      return false
+    end
+  end
+  return true
+end
+
+kernel def dsNodes(out: Mut(U32), at: U32, net: Array(U32), pos: Array(U32), arrivals: Array(U32), pred: Array(U32)): U32
+  p = dsKey(out, at, "node", "s", 0)
+  out[p] = "["
+  p = p + 1
+  for i in 0...len(pos)
+    k = net[3 * i]
+    p = dsText(out, p, select(i == 0, "[", ",["))
+    p = dsNumber(out, p, k, ",")
+    if k == 2 || k == 7
+      pin = select(k == 2, net[3 * i + 1], net[3 * i + 2])
+      p = dsNumber(out, p, pin, ",")
+    else
+      p = dsText(out, p, "null")
+      out[p] = ","
+      p = p + 1
+    end
+    p = dsNumber(out, p, pos[i], ",")
+    p = dsNumber(out, p, 800 + 1200 * pos[i], ",")
+    p = dsNumber(out, p, 400, ",")
+    p = dsNumber(out, p, arrivals[i], ",")
+    p = dsNumber(out, p, pred[i], "]")
+  end
+  out[p] = "]"
+  return p + 1
+end
+
+kernel def dsEdges(out: Mut(U32), at: U32, net: Array(U32)): U32
+  start = dsKey(out, at, "edge", "s", 0)
+  out[start] = "["
+  p = start + 1
+  for i in 0...len(net) / 3
+    k = net[3 * i]
+    if k >= 3
+      for pin in 0...select(k >= 4 && k <= 6, 2, 1)
+        p = dsText(out, p, select(p == start + 1, "[", ",["))
+        p = dsNumber(out, p, net[3 * i + 1 + pin], ",")
+        p = dsNumber(out, p, i, ",")
+        p = dsNumber(out, p, pin, "]")
+      end
+    end
+  end
+  out[p] = "]"
+  return p + 1
+end
+
+kernel def layoutGraph(net: Array(U32), pos: Array(U32), rects: Array(U32), arrivals: Array(U32), pred: Array(U32), seed: U32, valid: U32, rule: U32, circuit: U32): Array(U32)
+  extent = dsExtent(rects)
+  if extent.0 == 0 || valid > 1 || (valid == 1) != (rule == 0) || (rule > 6 && rule < 10)
+    return buffer(0, 0)
+  end
+  if !dsGraphInputs(net, pos, arrivals, pred)
+    return buffer(0, 0)
+  end
+  count = len(rects) / 6
+  out = buffer(1024 + 78 * len(pos) + 54 * count, 0)
+  out[0] = "{"
+  p = dsKey(out, 1, "sche", "ma", 0)
+  p = dsNumber(out, p, 1, 0)
+  p = dsKey(out, p, "circ", "uit", 0)
+  p = dsNumber(out, p, circuit, 0)
+  p = dsKey(out, p, "seed", 0, 0)
+  p = dsNumber(out, p, seed, 0)
+  p = dsKey(out, p, "vali", "d", 0)
+  p = dsNumber(out, p, valid, 0)
+  p = dsKey(out, p, "rule", 0, 0)
+  p = dsNumber(out, p, rule, 0)
+  p = dsKey(out, p, "exte", "nt_n", "m")
+  out[p] = "["
+  p = dsNumber(out, p + 1, extent.0, ",")
+  p = dsNumber(out, p, extent.1, "]")
+  p = dsNodes(out, p, net, pos, arrivals, pred)
+  p = dsEdges(out, p, net)
+  p = dsKey(out, p, "rect", "s", 0)
+  out[p] = "["
+  p = p + 1
+  for r in 0...count
+    p = dsText(out, p, select(r == 0, "[", ",["))
+    for j in 0...6
+      p = dsNumber(out, p, rects[6 * r + j], select(j == 5, "]", ","))
+    end
+  end
+  p = dsText(out, p, "]}")
+  out[p] = 10
+  result = buffer(p + 1, 0)
+  for i in 0...p + 1
+    result[i] = out[i]
+  end
+  return result
+end
+
+# Project positive-area rectangles into [16,1008) by [16,560).
+# The top scanline is at the largest physical y coordinate.
+kernel def dsFloor(x: U32, size: U32, span: U32): U32
+  return U32((U64(x) * U64(size)) / U64(span))
+end
+
+kernel def dsCeil(x: U32, size: U32, span: U32): U32
+  return U32((U64(x) * U64(size) + U64(span) - 1u64) / U64(span))
+end
+
+# A rectangle adds four signed corners. Integrate first across each row,
+# then up the column. U32 wraps during differences. The restored overlap
+# count is at most 32768. Work is bounded even for full-canvas overlaps.
+kernel def dsLayer(rects: Array(U32), layer: U32, flag: U32, extent: Tuple(U32, U32), raster: Mut(U32)): Unit
+  changes = buffer(1024 * 576, 0)
+  for r in 0...len(rects) / 6
+    p = 6 * r
+    if rects[p] != layer
+      continue
+    end
+    left = 16 + dsFloor(rects[p + 2], 992, extent.0)
+    right = 16 + dsCeil(rects[p + 4], 992, extent.0)
+    top = 560 - dsCeil(rects[p + 5], 544, extent.1)
+    bottom = 560 - dsFloor(rects[p + 3], 544, extent.1)
+    a = top * 1024 + left
+    b = top * 1024 + right
+    c = bottom * 1024 + left
+    d = bottom * 1024 + right
+    changes[a] = changes[a] + 1
+    changes[b] = changes[b] - 1
+    changes[c] = changes[c] - 1
+    changes[d] = changes[d] + 1
+  end
+  for y in 16...560
+    total = 0
+    for x in 16...1008
+      i = y * 1024 + x
+      total = total + changes[i]
+      changes[i] = total + changes[i - 1024]
+      if changes[i] != 0
+        raster[i] = raster[i] | flag
+      end
+    end
+  end
+end
+
+kernel def dsMask(flags: U32): U32
+  red = select((flags & 1) != 0, 0xff0000, 0)
+  green = select((flags & 2) != 0, 0x00ff00, 0)
+  blue = select((flags & 4) != 0, 0x0000ff, 0)
+  return red | green | blue
+end
+
+# The preview gives tiny contacts a visible center with a dark surround.
+# The categorical mask always uses the original projected footprint.
+kernel def dsPreview(raster: Array(U32), x: U32, y: U32): U32
+  i = y * 1024 + x
+  flags = raster[i]
+  if (flags & 4) != 0
+    return 0xe18a46
+  end
+  if x >= 14 && x < 1010 && y >= 14 && y < 562
+    direct = raster[i - 1] | raster[i + 1] | raster[i - 1024] | raster[i + 1024]
+    if (direct & 4) != 0
+      return 0xe18a46
+    end
+    diagonal = raster[i - 1025] | raster[i - 1023] | raster[i + 1023] | raster[i + 1025]
+    outer = raster[i - 2] | raster[i + 2] | raster[i - 2048] | raster[i + 2048]
+    if ((diagonal | outer) & 4) != 0
+      return 0x152741
+    end
+  end
+  if (flags & 2) != 0
+    return 0xf3f1e8
+  end
+  if (flags & 1) != 0
+    return 0x3a51a9
+  end
+  if (flags & 8) != 0
+    return 0xaeb7ce
+  end
+  if x >= 16 && x < 1008 && y >= 16 && y < 560
+    if (x - 16) % 32 == 0 && (y - 16) % 32 == 0
+      return 0x657590
+    end
+    if (x - 16) % 32 == 0 || (y - 16) % 32 == 0
+      return 0x1e3351
+    end
+  end
+  return 0x152741
+end
+
+kernel def dsBigEndian(out: Mut(U32), p: U32, x: U32): Unit
+  out[p] = x >> 24
+  out[p + 1] = (x >> 16) & 255
+  out[p + 2] = (x >> 8) & 255
+  out[p + 3] = x & 255
+end
+
+kernel def dsChunk(out: Mut(U32), p: U32, kind: U32, size: U32, table: Array(U32)): Unit
+  dsBigEndian(out, p, size)
+  dsBigEndian(out, p + 4, kind)
+  crc = dsChecksum(out, p + 4, p + 8 + size, table)
+  dsBigEndian(out, p + 8 + size, crc)
+end
+
+kernel def dsPng(raster: Array(U32), mode: U32): Array(U32)
+  block = 16 * (1 + 3 * 1024)
+  stream = 2 + 36 * (5 + block) + 4
+  out = buffer(57 + stream, 0)
+  dsBigEndian(out, 0, 0x89504e47)
+  dsBigEndian(out, 4, 0x0d0a1a0a)
+  dsBigEndian(out, 16, 1024)
+  dsBigEndian(out, 20, 576)
+  out[24] = 8
+  out[25] = 2
+  table = dsCrcTable()
+  dsChunk(out, 8, "IHDR", 13, table)
+
+  # RFC 1950 zlib stream, no dictionary. Every block holds 16 scanlines.
+  out[41] = 0x78
+  out[42] = 0x01
+  p = 43
+  a = 1
+  b = 0
+  for group in 0...36
+    out[p] = select(group == 35, 1, 0)
+    out[p + 1] = block & 255
+    out[p + 2] = block >> 8
+    out[p + 3] = 255 - out[p + 1]
+    out[p + 4] = 255 - out[p + 2]
+    p = p + 5
+    base = p
+    for row in 0...16
+      y = 16 * group + row
+      out[p] = 0
+      p = p + 1
+      for x in 0...1024
+        rgb = select(mode == 0, dsMask(raster[1024 * y + x]), dsPreview(raster, x, y))
+        out[p] = rgb >> 16
+        out[p + 1] = (rgb >> 8) & 255
+        out[p + 2] = rgb & 255
+        p = p + 3
+      end
+    end
+    for i in base...p
+      a = (a + out[i]) % 65521
+      b = (b + a) % 65521
+    end
+  end
+  dsBigEndian(out, p, (b << 16) | a)
+  dsChunk(out, 33, "IDAT", stream, table)
+  dsChunk(out, 45 + stream, "IEND", 0, table)
+  return out
+end
+
+kernel def layoutImage(rects: Array(U32), mode: U32): Array(U32)
+  extent = dsExtent(rects)
+  if extent.0 == 0 || mode > 1
+    return buffer(0, 0)
+  end
+  for r in 0...len(rects) / 6
+    layer = rects[6 * r]
+    if layer != 1 && layer != 2 && layer != 3 && layer != 10
+      return buffer(0, 0)
+    end
+  end
+  raster = buffer(1024 * 576, 0)
+  dsLayer(rects, 1, 1, extent, raster)
+  dsLayer(rects, 2, 2, extent, raster)
+  dsLayer(rects, 3, 4, extent, raster)
+  if mode == 1
+    dsLayer(rects, 10, 8, extent, raster)
+  end
+  return dsPng(raster, mode)
+end
