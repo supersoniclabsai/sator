@@ -71,7 +71,12 @@ Review the compiler itself separately before running it.
 
 ## Portable compiler with device writers
 
-Build a self-hosting compiler that includes the linked scalar and F64
+Run `python3 tools/package_opera.py -o OPERA.zip` with Python and Lean
+4.36.0 to package the source, replayed compiler, Node host, fixed RTL
+library and examples. The independent verifier stays in a separate
+trusted checkout. Extract the archive and follow its README.
+
+To build just the compiler, use the steps below. It includes the linked scalar and F64
 readers, bootstrap kernel compiler, Wasm writers and all six device
 writers. The following commands require Python and Lean 4.36.0.
 
