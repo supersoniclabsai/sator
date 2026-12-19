@@ -1,0 +1,9 @@
+def clamp_delta(sample: I64, reference: I64, limit: I32): I64
+  delta = sample - reference
+  bound = I64(limit)
+  min(max(delta, -bound), bound)
+end
+
+def main(sample: I64, reference: I64): I64
+  clamp_delta(sample, reference, 2048)
+end
