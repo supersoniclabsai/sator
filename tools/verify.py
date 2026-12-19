@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @contextmanager
-def verifier(*, bootstrap=False, binary64=False, kernel=False):
+def verifier(*, bootstrap=False, binary64=False, kernel=False, seed=False):
     lean = os.environ.get("SATOR_LEAN", "lean")
     if os.path.dirname(lean):
         lean = str(Path(lean).resolve(strict=True))
@@ -42,7 +42,10 @@ def verifier(*, bootstrap=False, binary64=False, kernel=False):
                 visit(dep)
             modules.append(re.sub(r"^(import |#print ).*$", "", source, flags=re.M))
 
-        if kernel:
+        if seed:
+            visit("KernelSeed")
+            driver = ROOT / "verifier/SeedMain.lean"
+        elif kernel:
             visit("KernelReplay")
             driver = ROOT / "verifier/KernelMain.lean"
         elif binary64:
@@ -91,7 +94,23 @@ def verifier(*, bootstrap=False, binary64=False, kernel=False):
             return run(*flags, "--run", ROOT / "verifier/Main.lean",
                        lean, "--bootstrap", *paths)
 
-        yield check_module if bootstrap else verify
+        def make_seed(source):
+            artifact = Path(tmp, "seed.wasm")
+            if artifact.exists():
+                raise ValueError("expected a fresh seed directory")
+            result = run(*flags, "--run", driver, str(Path(source).absolute()))
+            accepted = re.fullmatch(r"TENET_ACCEPT self-host ([1-9][0-9]*) ([1-9][0-9]*)\n", result.stdout)
+            if result.returncode or not accepted:
+                raise SystemExit(result.stdout or "missing seed verdict")
+            data = artifact.read_bytes()
+            if len(data) != int(accepted[2]):
+                raise SystemExit("seed output size mismatch")
+            return int(accepted[1]), data
+
+        if seed:
+            yield make_seed
+        else:
+            yield check_module if bootstrap else verify
 
 
 def main():
