@@ -131,8 +131,10 @@ python3 tools/verify.py examples/checked64/tree.sator --binary64 --contract exam
 For the six [direct F64 operations](../research/independent-verification.md#universal-binary64-arithmetic-translations),
 pass `--all-inputs` without a contract, result or arguments. This checks
 the selected device artifact and the Wasm for every pair of input bits.
-The [joint theorem](../proof/OperaAllInputs.lean) requires separate
-reviews using identical inputs and the same compiler bytes.
+Use `--all-targets ELF PTX VERILOG` with `--wasm` and `--unified-wasm`
+to [check the whole set](../proof/OperaReview.lean) in one invocation.
+This requires the portable profile. Lean reads the original source and
+each artifact once and shares the bytes across all four checks.
 
 The [portable proof](../proof/OperaPortable.lean) checks the device call
 as well as the Wasm call. The [compact profile](#one-compiler-module-for-three-wasm-targets)

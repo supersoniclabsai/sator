@@ -495,15 +495,19 @@ For checked compilation, OPERA produces the intermediate in a private
 directory and writes the requested artifact only after acceptance.
 To include the portable compiler in the review, build
 [portable.wasm](../opera/README.md#portable-compiler-with-device-writers)
-and keep the same files for all three invocations.
+and pass all three device outputs in ELF, PTX, Verilog order.
 
 ```sh
 for target in elf ptx verilog; do
   python3 tools/compile_sator.py "$src" --entry product --binary64 --all-inputs \
     "--$target" -o "product.$target"
-  target/debug/tenet verify "$src" --entry product --binary64 --all-inputs \
-    --unified-wasm portable.wasm --wasm product.wasm "--$target" "product.$target"
 done
+target/debug/tenet verify "$src" --entry product --binary64 --all-inputs \
+  --unified-wasm portable.wasm --wasm product.wasm \
+  --all-targets product.elf product.ptx product.verilog
+python3 tools/verify.py "$src" --entry product --binary64 --all-inputs \
+  --unified-wasm portable.wasm --wasm product.wasm \
+  --all-targets product.elf product.ptx product.verilog
 ```
 
 [Primitive.sound](../proof/FloatPrimitive.lean) checks the source entry,
@@ -534,8 +538,14 @@ and Wasm check. The following results apply to the selected entry.
 [Portable.all_inputs](../proof/OperaAllInputs.lean) combines these
 three accepted reviews with the four executions of a single portable
 OPERA module. Its hypotheses share the source, entry, seed, intermediate
-and target bytes. The CLI checks one device per invocation. Independent
-runs on changed files do not establish the joint result.
+and target bytes. With `--all-targets`, [Portable.review_sound](../proof/OperaReview.lean)
+establishes these hypotheses in one verdict. Lean reads each file into
+memory once, checks the supplied Verilog suffix against its own RTL
+library and replays the portable compiler on the wrapper alone. The
+compact compiler cannot supply these traces. The guarantee is about
+the bytes read, and does not protect paths from later replacement.
+The [joint test](../tools/check_joint_all_inputs.py) mixes outputs and
+substitutes a complete valid compilation of a different synthetic program.
 
 All four models use [Soft64](../proof/Soft64.lean). IEEE conformance of
 Soft64, external Wasm engines, the OS loader and argument parsing, PTX
