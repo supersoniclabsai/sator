@@ -80,6 +80,8 @@ jobs:
         run: python3 tools/check_compiler_wasm.py target/debug/tenet
       - name: Bootstrap from SATOR source in Lean with an empty PATH and no compiler binary
         run: python3 tools/check_lean_seed.py target/debug/opera
+      - name: Compile scalar and binary64 programs in Lean and reject a changed MIR with identical Wasm
+        run: python3 tools/check_pipeline.py target/debug/opera
       - name: Require original compiler source before verified seed publication
         run: python3 tools/check_seed.py target/debug/opera
       - name: Replay the standalone compiler in Lean and reject incorrect compiler behavior

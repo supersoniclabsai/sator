@@ -1,0 +1,61 @@
+"""Run OPERA in Lean and publish only a TENET-checked Wasm module."""
+import argparse
+from pathlib import Path
+import re
+import tempfile
+
+from verify import verifier
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("--entry", default="main")
+    parser.add_argument("--contract", type=Path, action="append", default=[])
+    parser.add_argument("--binary64", action="store_true")
+    parser.add_argument("--result")
+    parser.add_argument("--arg", action="append", default=[])
+    parser.add_argument("-o", required=True, type=Path, dest="output")
+    args = parser.parse_args()
+    if args.output.exists() or args.output.is_symlink():
+        parser.error("output already exists")
+    if args.binary64 != (args.result is not None) or (args.arg and not args.binary64):
+        parser.error("provide --result and any --arg values only with --binary64, which requires --result")
+    if len(args.contract) >= 64:
+        parser.error("expected at most 63 contracts")
+    mode = "binary64" if args.binary64 else "linked"
+    observation = (args.result, args.arg) if args.binary64 else None
+    with tempfile.TemporaryDirectory(prefix="opera-") as tmp:
+        # Both readers see identical bytes even if the original path changes.
+        paths = []
+        for i, source in enumerate([args.source, *args.contract]):
+            if source.suffix != ".sator" or source.is_symlink() or not source.is_file():
+                parser.error(f"expected a regular .sator file at {source}")
+            snapshot = Path(tmp, f"input-{i}.sator")
+            with source.open("rb") as f:
+                text = f.read(131073)
+            if len(text) > 131072:
+                parser.error(f"{source} exceeds 131072 bytes")
+            snapshot.write_bytes(text)
+            paths.append(snapshot)
+        program, *contracts = paths
+        with verifier(pipeline=True) as compile_source:
+            data = compile_source(program, args.entry, mode, contracts)
+        candidate = Path(tmp, "program.wasm")
+        candidate.write_bytes(data)
+        with verifier(binary64=args.binary64) as check:
+            result = check(None, args.entry, [program], contracts, observation, wasm=candidate)
+        kind = "direct-binary64-wasm" if args.binary64 else "direct-wasm"
+        if result.returncode or not re.fullmatch(rf"TENET_ACCEPT {kind} [0-9]+\n", result.stdout):
+            raise SystemExit(result.stdout or "missing TENET verdict")
+    try:
+        with args.output.open("xb") as output:
+            output.write(data)
+    except OSError as error:
+        raise SystemExit(str(error)) from error
+    print(result.stdout, end="")
+    print(f"OPERA wrote {args.output} ({len(data)} bytes)")
+
+
+if __name__ == "__main__":
+    main()
