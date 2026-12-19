@@ -126,6 +126,10 @@ impl Module {
     /// including its reduction entry. Header validation cannot establish
     /// that a binary implements the selected source.
     pub fn gpu_host(&self, entry: &str, cubin: &[u8]) -> Result<String> {
+        self.device_trees().gpu_host_lowered(entry, cubin)
+    }
+
+    fn gpu_host_lowered(&self, entry: &str, cubin: &[u8]) -> Result<String> {
         validate_image(cubin)?;
         let id = self.entry(entry)?;
         let f = &self.functions[id];

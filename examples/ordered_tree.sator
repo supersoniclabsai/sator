@@ -1,0 +1,12 @@
+# Branches terminate at different depths. The two subtractions are ordered.
+kernel def tree(n: U32, x: F64, y: F64): F64
+  if n <= 1
+    return x - y
+  end
+  t = double(n)
+  return tree(n - 1, y + t, x) - tree(n - 2, y, x + t)
+end
+
+kernel def main(): U32
+  return word(abs(tree(15, 2.0f64, 9.0f64)))
+end

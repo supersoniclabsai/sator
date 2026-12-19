@@ -118,6 +118,10 @@ impl Module {
     /// described in research/worker-ptx.md. Includes the modular reducer.
     /// No CUDA C++ source compiler is invoked.
     pub fn ptx(&self, entry: &str) -> Result<String> {
+        self.device_trees().ptx_lowered(entry)
+    }
+
+    fn ptx_lowered(&self, entry: &str) -> Result<String> {
         let id = self.entry(entry)?;
         let f = &self.functions[id];
         if !f.params.is_empty() || f.ret != Ty::U32 {

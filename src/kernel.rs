@@ -73,7 +73,7 @@ struct Function {
     body: Vec<Stmt>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Module {
     functions: Vec<Function>,
     laws: Vec<induction::Law>,

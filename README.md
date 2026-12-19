@@ -314,7 +314,20 @@ opera ptx examples/f64.sator -o f64.ptx
 sator run examples/recursive_sum.sator
 ```
 
-The [precision example](examples/f64.sator) returns 65537. The [recursive example](examples/recursive_sum.sator) returns 2147778563. OPERA recognizes a balanced sum over a wrapping `U32` interval, preserves the original base case and dispatches independent leaves with ROTAS. The [Lean proof](proof/RecursiveSum.lean) covers the split and reordered modular sum for total leaf functions. The [compiler pass](src/kernel/recursive.rs) only matches the exact split, addition and unchanged read-only captures. Other recursive calls stay sequential on the CPU.
+The [precision example](examples/f64.sator) returns 65537. The [recursive example](examples/recursive_sum.sator) returns 2147778563. OPERA recognizes a balanced sum over a wrapping `U32` interval, preserves the original base case and dispatches independent leaves with ROTAS. The [Lean proof](proof/RecursiveSum.lean) covers the split and reordered modular sum for total leaf functions. The [compiler pass](src/kernel/recursive.rs) only matches the exact split, addition and unchanged read-only captures.
+
+### Ordered recursive trees
+
+In [ordered_tree.sator](examples/ordered_tree.sator), the left and right calls change their arguments and terminate at different depths. ROTAS can run both calls concurrently and still subtract the right result from the left. With one or more workers this example prints **2058**.
+
+```sh
+ROTAS_THREADS=4 sator run examples/ordered_tree.sator
+opera ptx examples/ordered_tree.sator
+```
+
+On the CPU, OPERA can split two direct recursive calls under an eager binary operator, `min` or `max`. It requires read-only arguments without further calls. Each branch gets a share of the worker count. Short-circuit operators and mutable captures retain sequential evaluation.
+
+The [GPU pass](src/kernel/recursive/tree.rs) accepts scalar results and a decreasing first `U32` argument, with a base case of `n == 0`, `n <= k` or `n < k`. Each branch divides by a constant greater than one or subtracts a positive constant that cannot underflow. A map computes paths in parallel and subsequent maps combine neighbours in the original order. The host splits deeper trees into subtrees of at most 16 levels. [The proof](proof/OrderedTree.lean) covers the worker bound, termination measure and ordered result for a finite tree under the same scalar semantics. See [limits and assumptions](research/recursive-trees.md).
 
 ### Direct GPU assembly
 

@@ -103,6 +103,7 @@ fn reusable_map(body: &[Stmt]) -> Option<&str> {
 }
 
 struct Emitter<'a> {
+    owner: Option<usize>,
     module: &'a Module,
     modes: &'a [OnceCell<lanes::Mode>],
     readers: &'a [bool],
@@ -131,6 +132,19 @@ impl Emitter<'_> {
     }
 
     fn initializer(&self, e: &Expr, reuse: bool) -> String {
+        if let Some(id) = self.owner {
+            if let Some((a, b)) = super::recursive::siblings(e, id, &self.module.functions[id]) {
+                let left = self.expr(a);
+                let right = self.expr(b);
+                let op = match &e.kind {
+                    Node::Binary(op, _, _) => binary(op, a, "st_l".into(), "st_r".into()),
+                    Node::Builtin(op, _) => builtin(op, &e.ty, &["st_l".into(), "st_r".into()]),
+                    _ => unreachable!(),
+                };
+                // Direct calls at the cutoff keep the serial stack small.
+                return format!("({{ let (st_l,st_r) = if branch_budget() > 1 {{ fork_join(|| {left}, || {right}) }} else {{ ({left},{right}) }}; {op} }})");
+            }
+        }
         match &e.kind {
             Node::Word(w) => format!("{w}u32"),
             Node::Double(f) => format!("f64::from_bits({}u64)", f.to_bits()),
@@ -315,6 +329,7 @@ impl Module {
         let modes: Vec<_> = (0..self.functions.len()).map(|_| OnceCell::new()).collect();
         let readers: Vec<_> = self.functions.iter().map(tiles::reader).collect();
         let emitter = Emitter {
+            owner: None,
             module: self,
             modes: &modes,
             readers: &readers,
@@ -333,7 +348,11 @@ impl Module {
                 .join(",");
             let _ = writeln!(out, "\nfn f{i}({params}) -> {} {{", ty(&f.ret));
             let start = out.len();
-            emitter.block(&mut out, &f.body, None)?;
+            Emitter {
+                owner: Some(i),
+                ..emitter
+            }
+            .block(&mut out, &f.body, None)?;
             bodies.push(start..out.len());
             out.push_str("}\n");
         }

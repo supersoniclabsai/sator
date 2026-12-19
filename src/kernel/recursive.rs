@@ -2,6 +2,8 @@
 //! reduction. Matching the entire recurrence is important: a changed
 //! capture, split point or base condition changes the set of leaves.
 //! See proof/RecursiveSum.lean.
+mod tree;
+
 use super::{Expr, Function, Module, Node, Stmt, Ty};
 
 fn var(e: &Expr, name: &str) -> bool {
@@ -22,6 +24,23 @@ fn leaf(e: &Expr) -> bool {
         _ => true,
     }
 }
+/// A direct pair of calls can run independently when argument evaluation
+/// is read-only and the method cannot borrow caller-owned mutable storage.
+/// Boolean short-circuiting must never enter this path.
+pub(super) fn siblings<'a>(e: &'a Expr, id: usize, f: &Function) -> Option<(&'a Expr, &'a Expr)> {
+    let (l, r) = match &e.kind {
+        Node::Binary(op, a, b) if !matches!(op.as_str(), "&&" | "||") => (a.as_ref(), b.as_ref()),
+        Node::Builtin(op, args) if matches!(op.as_str(), "min" | "max") => (&args[0], &args[1]),
+        _ => return None,
+    };
+    let child = |x: &Expr| matches!(&x.kind, Node::Call(c,args) if *c==id && args.iter().all(leaf));
+    if child(l) && child(r) && f.params.iter().all(|(_, t)| !matches!(t, Ty::Mut(_))) {
+        Some((l, r))
+    } else {
+        None
+    }
+}
+
 fn matches_sum(f: &Function, id: usize) -> Option<()> {
     let [(lo, Ty::U32), (hi, Ty::U32), captures @ ..] = f.params.as_slice() else {
         return None;
@@ -132,3 +151,6 @@ pub(super) fn lower(module: &mut Module) {
         });
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -151,6 +151,10 @@ impl Module {
     /// entry. Parallel workers use 128 threads per block. Rejected device
     /// features are diagnosed instead of silently falling back to CPU work.
     pub fn cuda(&self, entry: &str) -> Result<String> {
+        self.device_trees().cuda_lowered(entry)
+    }
+
+    fn cuda_lowered(&self, entry: &str) -> Result<String> {
         let id = self.entry(entry)?;
         let f = &self.functions[id];
         if !f.params.is_empty() || f.ret != Ty::U32 {

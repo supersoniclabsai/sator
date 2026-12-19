@@ -6,7 +6,38 @@ use std::sync::{Mutex, OnceLock};
 use std::thread;
 
 static WORKERS: OnceLock<usize> = OnceLock::new();
-thread_local! { static LOCAL: Cell<bool> = const { Cell::new(false) }; }
+thread_local! {
+    static LOCAL: Cell<bool> = const { Cell::new(false) };
+    static BRANCHES: Cell<usize> = const { Cell::new(1) };
+}
+
+// A map lane has one slot. Each recursive subtree receives a disjoint
+// share of its parent's budget, including the thread executing that child.
+fn branch_budget() -> usize {
+    if LOCAL.get() { BRANCHES.get() } else { *WORKERS.get().unwrap_or(&1) }
+}
+
+fn subtree<T>(slots: usize, task: impl FnOnce() -> T) -> T {
+    struct Reset(usize);
+    impl Drop for Reset {
+        fn drop(&mut self) { BRANCHES.set(self.0); }
+    }
+    let _reset = Reset(BRANCHES.replace(slots));
+    local(task)
+}
+
+fn fork_join<T: Send>(left: impl FnOnce() -> T, right: impl FnOnce() -> T + Send) -> (T, T) {
+    let slots = branch_budget();
+    if slots <= 1 {
+        return (left(), right());
+    }
+    thread::scope(|scope| {
+        let child = scope.spawn(|| subtree(slots / 2, right));
+        let a = subtree(slots - slots / 2, left);
+        let b = child.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        (a, b)
+    })
+}
 
 fn workers() -> Result<usize, &'static str> {
     match std::env::var_os("ROTAS_THREADS") {

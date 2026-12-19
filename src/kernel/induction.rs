@@ -3,7 +3,7 @@
 use super::{Expr, Function, Module, Node, Result, Stmt, Ty};
 use crate::tenet::Obligations;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Law {
     pub label: String,
     method: usize,
