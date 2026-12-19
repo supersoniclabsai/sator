@@ -268,7 +268,7 @@ kernel def lower(input: Array(U32)): Array(U32)
   end
   t = buffer(len(input) * 2 + 8, 0)
   p = buffer(48192, 0)
-  if !scan(input, t, true)
+  if !scan(input, t, 1)
     return buffer(0, 0)
   end
   code = buffer(200000, 0)

@@ -80,6 +80,8 @@ jobs:
         run: python3 tools/check_self_host.py target/debug/tenet
       - name: Translate scalar sources with the standalone compiler and check MIR and Wasm in Lean
         run: python3 tools/check_scalar_host.py target/debug/tenet
+      - name: Compile binary64 trees in SATOR and review exact Wasm and observed values
+        run: python3 tools/check_float_host.py target/debug/tenet
       - name: Check observed scalar results and argument boundaries
         run: python3 tools/check_observation.py target/debug/tenet
       - name: Execute accepted register and stack bundles across backends

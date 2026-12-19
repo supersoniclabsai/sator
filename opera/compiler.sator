@@ -105,7 +105,7 @@ kernel def keyword(src: Array(U32), start: U32, n: U32): U32
     return 319 # F32
   end
   if a == 0x463634 && b == 0x0 && c == 0
-    return 319 # F64
+    return 320 # F64
   end
   if a == 0x62697473 && b == 0x3634 && c == 0
     return 319 # bits64
@@ -117,19 +117,19 @@ kernel def keyword(src: Array(U32), start: U32, n: U32): U32
     return 319 # float
   end
   if a == 0x646f7562 && b == 0x6c65 && c == 0
-    return 319 # double
+    return 321 # double
   end
   if a == 0x62697473 && b == 0x5f6c6f && c == 0
-    return 319 # bits_lo
+    return 325 # bits_lo
   end
   if a == 0x62697473 && b == 0x5f6869 && c == 0
-    return 319 # bits_hi
+    return 326 # bits_hi
   end
   if a == 0x61735f64 && b == 0x6f75626c && c == 101
-    return 319 # as_double
+    return 327 # as_double
   end
   if a == 0x776f7264 && b == 0x0 && c == 0
-    return 319 # word
+    return 322 # word
   end
   if a == 0x62697473 && b == 0x0 && c == 0
     return 319 # bits
@@ -138,16 +138,16 @@ kernel def keyword(src: Array(U32), start: U32, n: U32): U32
     return 319 # as_float
   end
   if a == 0x616273 && b == 0x0 && c == 0
-    return 319 # abs
+    return 324 # abs
   end
   if a == 0x73717274 && b == 0x0 && c == 0
-    return 319 # sqrt
+    return 323 # sqrt
   end
   if a == 0x6d696e && b == 0x0 && c == 0
-    return 319 # min
+    return 328 # min
   end
   if a == 0x6d6178 && b == 0x0 && c == 0
-    return 319 # max
+    return 329 # max
   end
   if a == 0x7061725f && b == 0x6d6170 && c == 0
     return 319 # par_map
@@ -209,7 +209,8 @@ kernel def pure_token(src: Array(U32), start: U32, n: U32, fallback: U32): U32
   return 400 + size
 end
 
-kernel def scan(src: Array(U32), t: Mut(U32), pure: Bool): Bool
+# Modes: integer kernels 0, pure definitions 1, binary64 trees 2.
+kernel def scan(src: Array(U32), t: Mut(U32), mode: U32): Bool
   table = buffer(32768, 0)
   entry = intern(src, table, 1, src[0])
   i = 1 + src[0]
@@ -238,7 +239,7 @@ kernel def scan(src: Array(U32), t: Mut(U32), pure: Bool): Bool
           return false
         end
         x = keyword(src, start, i - start)
-        if pure
+        if mode == 1
           x = pure_token(src, start, i - start, x)
         end
         v = intern(src, table, start, i - start)
@@ -247,29 +248,49 @@ kernel def scan(src: Array(U32), t: Mut(U32), pure: Bool): Bool
         end
       else
         if digit(x)
-          base = 10
-          i = start
-          if !pure && x == 48 && (y == 120 || y == 88)
-            base = 16
-            i = i + 2
-          end
-          first = i
-          while i < len(src) && (digit(src[i]) || letter(src[i]))
-            d = src[i] - 48
-            lower = src[i] | 32
-            if lower >= 97 && lower <= 102
-              d = lower - 87
+          if mode == 2
+            while i < len(src) && digit(src[i])
+              i = i + 1
             end
-            if d >= base || v > (0xffffffff - d) / base
+            if i < len(src) && src[i] == 46
+              i = i + 1
+              first = i
+              while i < len(src) && digit(src[i])
+                i = i + 1
+              end
+              if first == i || i + 2 >= len(src) || src[i] != 102 || src[i + 1] != 54 || src[i + 2] != 52
+                return false
+              end
+              i = i + 3
+              x = 258
+              v = start
+            end
+          end
+          if x != 258
+            base = 10
+            i = start
+            if mode != 1 && x == 48 && (y == 120 || y == 88)
+              base = 16
+              i = i + 2
+            end
+            first = i
+            while i < len(src) && (digit(src[i]) || letter(src[i]))
+              d = src[i] - 48
+              lower = src[i] | 32
+              if lower >= 97 && lower <= 102
+                d = lower - 87
+              end
+              if d >= base || v > (0xffffffff - d) / base
+                return false
+              end
+              v = v * base + d
+              i = i + 1
+            end
+            if first == i
               return false
             end
-            v = v * base + d
-            i = i + 1
+            x = 257
           end
-          if first == i
-            return false
-          end
-          x = 257
         else
           if x == 0 || x > 127
             return false
@@ -296,7 +317,7 @@ end
 
 # Parser state p: cursor, error, function count, live bindings, next local,
 # expected result, active borrows. Signatures at 16, bindings at 35000.
-# Types: U32 0, Bool 1, Array 2, Mut 3, owned buffer 4, Unit 5.
+# Types: U32 0, Bool 1, Array 2, Mut 3, owned buffer 4, Unit 5, F64 6 in binary64 mode [9].
 kernel def expect(t: Array(U32), p: Mut(U32), x: U32): Unit
   if t[p[0]] != x
     p[1] = 1
@@ -319,6 +340,16 @@ end
 kernel def annotation(t: Array(U32), p: Mut(U32)): U32
   expect(t, p, 58)
   x = t[p[0]]
+  if p[9] == 1
+    if x == 320
+      p[0] = p[0] + 2
+      return 6
+    end
+    if x != 302 && x != 303
+      p[1] = 1
+      return 5
+    end
+  end
   if x < 302 || x > 306
     p[1] = 1
     return 5
@@ -1065,7 +1096,7 @@ kernel def compile(input: Array(U32)): Array(U32)
   end
   t = buffer(len(input) * 2 + 8, 0)
   p = buffer(48192, 0)
-  if !scan(input, t, false) || !declarations(t, p)
+  if !scan(input, t, 0) || !declarations(t, p)
     return buffer(0, 0)
   end
   entry = find_fn(p, 1)

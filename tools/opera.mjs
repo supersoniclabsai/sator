@@ -24,8 +24,8 @@ function invoke(module, entry, words) {
   return result;
 }
 
-export function runWords(module, words) {
-  const result = invoke(module, 'compile', words);
+export function runWords(module, words, entry = 'compile') {
+  const result = invoke(module, entry, words);
   const n = result.length;
   const bytes = Buffer.alloc(n);
   for (let i = 0; i < n; ++i) {
@@ -49,10 +49,16 @@ export function compileSource(module, source, entry = 'compile') {
   return runWords(module, request(source, entry));
 }
 
-// Both compiler stages are built by SATOR. Pass the complete MIR vector
-// unchanged from the source reader to the binary writer.
+const read = file => readFileSync(new URL('../opera/' + file, import.meta.url));
+
+export function binary64Compiler(module) {
+  const source = Buffer.concat([read('compiler.sator'), Buffer.from('\n'), read('float.sator')]);
+  const reader = new WebAssembly.Module(compileSource(module, source, 'lower64'));
+  return (text, entry) => runWords(reader, request(text, entry), 'lower64');
+}
+
+// The scalar reader passes its complete MIR vector to the writer unchanged.
 export function scalarCompiler(module) {
-  const read = file => readFileSync(new URL('../opera/' + file, import.meta.url));
   const source = Buffer.concat([read('compiler.sator'), Buffer.from('\n'), read('scalar.sator')]);
   const reader = new WebAssembly.Module(compileSource(module, source, 'lower'));
   const writer = new WebAssembly.Module(compileSource(module, read('wasm.sator')));
@@ -66,15 +72,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const [compiler, file, ...args] = process.argv.slice(2);
     const scalar = args[0] === '--scalar';
-    if (scalar) args.shift();
-    const entry = args[0] === '--entry' ? args.splice(0, 2)[1] : scalar ? 'main' : 'compile';
+    const binary64 = args[0] === '--binary64';
+    if (scalar || binary64) args.shift();
+    const entry = args[0] === '--entry' ? args.splice(0, 2)[1] : scalar || binary64 ? 'main' : 'compile';
     if (!compiler || !file?.endsWith('.sator') || !entry || args.length !== 2 || args[0] !== '-o') {
-      throw new Error('usage: node tools/opera.mjs compiler.wasm file.sator [--scalar] [--entry name] -o output.wasm');
+      throw new Error('usage: node tools/opera.mjs compiler.wasm file.sator [--scalar|--binary64] [--entry name] -o output.wasm');
     }
     const module = new WebAssembly.Module(readFileSync(compiler));
     const source = readFileSync(file);
     const bytes = scalar ? scalarCompiler(module)(source, entry).bytes
-                         : compileSource(module, source, entry);
+                         : binary64 ? binary64Compiler(module)(source, entry)
+                                    : compileSource(module, source, entry);
     writeFileSync(args[1], bytes, {flag: 'wx'});
     console.log(`wrote ${args[1]} (${bytes.length} bytes)`);
   } catch (e) {
