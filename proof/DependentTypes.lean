@@ -205,6 +205,33 @@ theorem last_write (xs : Vector α n) (edits : List (Fin n × α)) (atIndex : Fi
     (populate xs (edits ++ [(atIndex, v)]))[atIndex.val] = v := by
   simp [populate, List.foldl_append]
 
+-- At a fixed input state a phase may require a bound before it can
+-- run, and its success can justify further bounds in a later phase.
+structure Phase where
+  needs : Prop
+  completes : Prop
+
+def inOrder (first second : Phase) : Prop :=
+  first.needs ∧ (first.completes → second.needs)
+
+theorem either_order (a b : Phase) :
+    (inOrder a b ∧ inOrder b a) ↔ a.needs ∧ b.needs := by
+  exact ⟨fun h => ⟨h.1.1, h.2.1⟩, fun h =>
+    ⟨⟨h.1, fun _ => h.2⟩, ⟨h.2, fun _ => h.1⟩⟩⟩
+
+theorem value_before_index (h : i < m) (ok : Prop) :
+    inOrder ⟨True, ∃ v, fits (m + n) = some v⟩ ⟨SafeAt i (add m n), ok⟩ := by
+  refine ⟨trivial, ?_⟩
+  rintro ⟨v, entry⟩
+  exact read (prefix_index h (checked_add entry).1)
+
+theorem late_check :
+    let check : Phase := ⟨True, 4294967295 + 2 < cap⟩
+    let useIndex : Phase := ⟨1 < add 4294967295 2, True⟩
+    inOrder check useIndex ∧ ¬inOrder useIndex check := by
+  simp only [inOrder]
+  decide
+
 theorem guard_read (a : Vector α n) (h : decide (i < n) = true) :
     a.get ⟨i, less h⟩ = a.toArray[i]'(by simpa using less h) := rfl
 theorem less_both {a b : Bool} (h : (a && b) = true) : a = true ∧ b = true := by
