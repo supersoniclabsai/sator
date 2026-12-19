@@ -1,6 +1,6 @@
 // Host for the standalone SATOR compiler. No source parser, code generator
 // or subprocess. Use a fresh instance for each request (bump allocator).
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 function invoke(module, entry, words) {
@@ -115,7 +115,11 @@ export function scalarCompiler(module, linked = false, target = false) {
   };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Older Node versions lack import.meta.main. Resolve symlinked parent
+// directories such as /var on macOS before comparing file URLs.
+const isMain = import.meta.main ?? (process.argv[1] && existsSync(process.argv[1]) &&
+  import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href);
+if (isMain) {
   try {
     const [compiler, file, ...args] = process.argv.slice(2);
     const portable = args[0] === '--portable';
