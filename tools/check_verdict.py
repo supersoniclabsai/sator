@@ -83,6 +83,10 @@ def main(tmp):
             (d / name).write_bytes(content)
             check("flip " + name, d, error="binding mismatch" if name in
                   ("source.ir", "target.ir", "proof") else "artifact mismatch")
+        d = copy("hint")
+        header, rest = (d / "proof").read_bytes().split(b"\n", 1)
+        (d / "proof").write_bytes(header + b"0\n" + rest)
+        check("unconsumed register hint", d, error="artifact mismatch")
         d = copy("code")
         (d / "proof").write_text("import Lean\naxiom accept : False\n")
         check("Lean as evidence", d, error="invalid proof plan")

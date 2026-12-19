@@ -183,7 +183,7 @@ def readData (dir : System.FilePath) : IO Data := do
   unless files.size == names.length && files.all (fun f => names.contains f.fileName) do
     throw (IO.userError "unexpected or missing evidence files")
   let readRaw := fun (name : String) => do
-    let b ← readBytes (dir / name) 1048576
+    let b ← readBytes (dir / name) (if name == "body.x86" then 65536 else 1048576)
     pure (b.data.toList.map UInt8.toNat)
   return ⟨← readText (dir / "sources"), ← readText (dir / "contracts"), ← readText (dir / "source.ir"),
     ← readText (dir / "target.ir"), ← readText (dir / "proof"), ← readRaw "body.x86",
