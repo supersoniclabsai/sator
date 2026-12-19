@@ -30,6 +30,7 @@ fn value_type(ty: &Ty) -> Result<String> {
     Ok(match ty {
         // A Boolean is stored in a word to avoid the host packed-bit vector.
         Ty::U32 | Ty::Bool => "StWord".into(),
+        Ty::U64 => "uint64_t".into(),
         Ty::F32 => "float".into(),
         Ty::F64 => "double".into(),
         Ty::Tuple(fields) => {
@@ -50,10 +51,31 @@ fn array(ty: &Ty) -> Option<&Ty> {
 fn fields(ty: &Ty) -> Result<usize> {
     match ty {
         Ty::U32 | Ty::Bool | Ty::F32 => Ok(1),
-        Ty::F64 => Ok(2),
+        Ty::U64 | Ty::F64 => Ok(2),
         Ty::Tuple(ts) => ts.iter().map(fields).sum(),
         _ => Err("CUDA workers return a scalar or tuple of scalar fields".into()),
     }
+}
+
+// Natural CUDA C++ tuple layout can add padding between fields and at
+// the end. Charge that stride before choosing private or external storage.
+// The PTX ABI remains densely packed and may consume fewer words.
+fn storage_words(ty: &Ty) -> Result<usize> {
+    fn layout(t: &Ty) -> Result<(usize, usize)> {
+        if let Ty::Tuple(parts) = t {
+            let (mut end, mut align) = (0usize, 1usize);
+            for part in parts {
+                let (size, a) = layout(part)?;
+                end = end.next_multiple_of(a) + size;
+                align = align.max(a);
+            }
+            Ok((end.next_multiple_of(align), align))
+        } else {
+            let n = fields(t)?;
+            Ok((n, n))
+        }
+    }
+    Ok(layout(ty)?.0)
 }
 
 fn ty(t: &Ty, device: bool) -> Result<String> {
@@ -147,7 +169,7 @@ fn tuples(out: &mut String) {
 }
 
 impl Module {
-    /// Emit a closed CUDA C++17 translation unit for a zero-argument U32
+    /// Emit a closed CUDA C++17 translation unit for a zero-argument unsigned
     /// entry. Parallel workers use 128 threads per block. Rejected device
     /// features are diagnosed instead of silently falling back to CPU work.
     pub fn cuda(&self, entry: &str) -> Result<String> {
@@ -157,11 +179,15 @@ impl Module {
     fn cuda_lowered(&self, entry: &str) -> Result<String> {
         let id = self.entry(entry)?;
         let f = &self.functions[id];
-        if !f.params.is_empty() || f.ret != Ty::U32 {
-            return Err("CUDA entry must take no arguments and return U32".into());
+        if !f.params.is_empty() || !matches!(f.ret, Ty::U32 | Ty::U64) {
+            return Err("CUDA entry must take no arguments and return U32 or U64".into());
         }
         let plan = plan::build(self, id)?;
         let mut out = String::from(include_str!("cuda/runtime.cuh"));
+        if self.has_u64 {
+            out.push_str(include_str!("cuda/wide.cuh"));
+            out.push_str(include_str!("cuda/reduce64.cuh"));
+        }
         out.push('\n');
         tuples(&mut out);
         for (order, device) in [(&plan.device, true), (&plan.host, false)] {
@@ -184,10 +210,24 @@ impl Module {
         for &i in &plan.host {
             body::emit(&mut out, self, i, false, &plan.storage[i])?;
         }
-        let _ = writeln!(out, "static StWord st_entry() {{ return st_h{id}(); }}");
-        out.push_str(DRIVER);
+        let ret = value_type(&f.ret)?;
+        let _ = writeln!(out, "static {ret} st_entry() {{ return st_h{id}(); }}");
+        driver(&mut out, &f.ret);
         bounded(&out)?;
         Ok(out)
+    }
+}
+
+fn driver(out: &mut String, ty: &Ty) {
+    if ty == &Ty::U64 {
+        out.push_str(
+            &DRIVER
+                .replace("StWord answer", "uint64_t answer")
+                .replace("%u", "%llu")
+                .replace("<unsigned>", "<unsigned long long>"),
+        );
+    } else {
+        out.push_str(DRIVER);
     }
 }
 

@@ -3,6 +3,7 @@
 //! See proof/KernelHir.lean for the loan and assignment rules.
 
 mod expr;
+mod literals;
 #[cfg(test)]
 mod tests;
 mod types;
@@ -39,6 +40,7 @@ pub fn parse(sources: &[(&str, &str)]) -> Result<Module> {
     let mut budget = Budget {
         nodes: MAX_NODES,
         types: MAX_TYPES,
+        has_u64: false,
     };
     for (source, tokens) in &files {
         let mut input = Cursor {
@@ -85,6 +87,7 @@ pub fn parse(sources: &[(&str, &str)]) -> Result<Module> {
             })?;
         }
     }
+    module.has_u64 = budget.has_u64;
     super::recursive::lower(&mut module);
     Ok(module)
 }
@@ -141,10 +144,12 @@ fn signature(input: &mut Cursor<'_>, module: &mut Module) -> Result<Function> {
 struct Budget {
     nodes: usize,
     types: usize,
+    has_u64: bool,
 }
 
 impl Budget {
     fn charge(&mut self, ty: &Ty) -> Result<()> {
+        self.has_u64 |= types::uses_u64(ty);
         self.nodes = self
             .nodes
             .checked_sub(1)
@@ -302,7 +307,7 @@ impl<'a, 'm> Parser<'a, 'm> {
                 if self.ret == &Ty::Unit && self.input.peek().text == "\n" {
                     return Ok(Stmt::Return(None));
                 }
-                let value = self.expression()?;
+                let value = self.typed_expression(Some(self.ret))?;
                 if &value.ty != self.ret {
                     return Err(self.input.source.error(
                         token.pos,
@@ -444,12 +449,22 @@ impl<'a, 'm> Parser<'a, 'm> {
     }
 
     fn expression(&mut self) -> Result<Expr> {
-        self.expr(1, 0)
+        self.typed_expression(None)
+    }
+
+    fn typed_expression(&mut self, target: Option<&Ty>) -> Result<Expr> {
+        let pos = self.input.peek().pos;
+        let mut e = self.expr(1, 0)?;
+        if let Some(ty) = target {
+            literals::at_type(&mut e, ty);
+        }
+        literals::check(&e).map_err(|err| self.input.source.error(pos, err))?;
+        Ok(e)
     }
 
     fn required(&mut self, expected: Ty) -> Result<Expr> {
         let pos = self.input.peek().pos;
-        let e = self.expression()?;
+        let e = self.typed_expression(Some(&expected))?;
         if e.ty != expected {
             return Err(self
                 .input

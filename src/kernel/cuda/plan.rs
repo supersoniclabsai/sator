@@ -3,7 +3,8 @@
 //! bounded by a conservative sum over the longest call chain.
 
 use super::{
-    array, fields, BTreeSet, Expr, Function, Module, Node, Result, Stmt, Ty, PRIVATE_WORDS,
+    array, fields, storage_words, BTreeSet, Expr, Function, Module, Node, Result, Stmt, Ty,
+    PRIVATE_WORDS,
 };
 use std::collections::HashMap;
 
@@ -61,7 +62,7 @@ impl Use {
                     if let Node::Word(n) = args[0].kind {
                         // A zero-length logical view still needs one
                         // backing element for a valid C++ declaration.
-                        let words = (n.max(1) as usize).saturating_mul(fields(&args[1].ty)?);
+                        let words = (n.max(1) as usize).saturating_mul(storage_words(&args[1].ty)?);
                         self.scratch = self.scratch.saturating_add(words);
                     } else {
                         self.dynamic = true;
@@ -156,7 +157,7 @@ impl Use {
         for s in &f.body {
             if let Stmt::Let(_, e) = s {
                 if let Some((ty, length)) = buffer(e) {
-                    let words = fields(ty)?.saturating_mul(length);
+                    let words = storage_words(ty)?.saturating_mul(length);
                     if words > PRIVATE_WORDS {
                         storage.words = storage.words.saturating_add(words);
                         if storage.words > 65536 {

@@ -46,7 +46,11 @@ impl<'a> Uses<'a> {
                     }
                 }
             }
-            Node::Bool(_) | Node::Word(_) | Node::Float(_) | Node::Double(_) => {}
+            Node::Bool(_)
+            | Node::Word(_)
+            | Node::WideWord(_)
+            | Node::Float(_)
+            | Node::Double(_) => {}
         }
     }
 
@@ -59,7 +63,9 @@ impl<'a> Uses<'a> {
                         let view = match array(&value.ty) {
                             Some(Ty::U32) => Some("flat"),
                             Some(Ty::Array(t)) if **t == Ty::U32 => Some("rows"),
-                            Some(Ty::Tuple(_) | Ty::F32 | Ty::F64 | Ty::Bool) if self.packed => {
+                            Some(Ty::Tuple(_) | Ty::U64 | Ty::F32 | Ty::F64 | Ty::Bool)
+                                if self.packed =>
+                            {
                                 Some("packed")
                             }
                             _ => None,

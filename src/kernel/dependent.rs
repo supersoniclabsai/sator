@@ -166,7 +166,7 @@ impl Context<'_> {
         match &e.kind {
             Node::Var(k) => out = self.locals.get(k).cloned().unwrap_or_default(),
             Node::Word(x) => out.number = Some(Size::Literal(*x)),
-            Node::Float(_) | Node::Double(_) | Node::Bool(_) => {}
+            Node::WideWord(_) | Node::Float(_) | Node::Double(_) | Node::Bool(_) => {}
             Node::Field(x, _) | Node::Unary(_, x) => {
                 self.expr(x)?;
             }

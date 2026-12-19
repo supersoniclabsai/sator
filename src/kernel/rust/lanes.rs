@@ -28,7 +28,7 @@ fn values(f: &Function) -> bool {
     !matches!(f.ret, Ty::Array(_) | Ty::Unit)
         && f.params
             .iter()
-            .all(|(_, t)| matches!(t, Ty::U32 | Ty::F32 | Ty::F64 | Ty::Bool))
+            .all(|(_, t)| matches!(t, Ty::U32 | Ty::U64 | Ty::F32 | Ty::F64 | Ty::Bool))
 }
 
 impl<'a> Budget<'a> {
@@ -52,10 +52,16 @@ impl<'a> Budget<'a> {
         self.remaining -= 1;
         let d = depth + 1;
         match &e.kind {
-            Node::Word(_) | Node::Bool(_) | Node::Float(_) | Node::Double(_) | Node::Var(_) => true,
+            Node::Word(_)
+            | Node::WideWord(_)
+            | Node::Bool(_)
+            | Node::Float(_)
+            | Node::Double(_)
+            | Node::Var(_) => true,
             Node::Unary(_, a) | Node::Field(a, _) => self.expr(a, d),
             Node::Binary(op, a, b) => {
-                (self.checked || !(a.ty == Ty::U32 && matches!(op.as_str(), "/" | "%")))
+                (self.checked
+                    || !(matches!(a.ty, Ty::U32 | Ty::U64) && matches!(op.as_str(), "/" | "%")))
                     && self.expr(a, d)
                     && self.expr(b, d)
             }

@@ -2,8 +2,8 @@
 //! The host statements and result layout are shared with legacy CUDA.
 //! See proof/WorkerHost.lean.
 use super::{
-    array, body, bounded, dispatch, fields, parameter, plan, residence, signature, tuples, ty,
-    Module, Result, Ty, DRIVER,
+    array, body, bounded, dispatch, driver, fields, parameter, plan, residence, signature, tuples,
+    ty, value_type, Module, Result, Ty,
 };
 use std::fmt::Write;
 
@@ -38,7 +38,7 @@ fn capture(args: &mut Vec<String>, path: &str, t: &Ty) -> Result<()> {
                 capture(args, &format!("{path}.f{i}"), item)?;
             }
         }
-        Ty::U32 | Ty::Bool | Ty::F32 | Ty::F64 => args.push(format!("&{path}")),
+        Ty::U32 | Ty::U64 | Ty::Bool | Ty::F32 | Ty::F64 => args.push(format!("&{path}")),
         _ => return Err("CUDA argument requires scalar fields".into()),
     }
     Ok(())
@@ -133,8 +133,8 @@ impl Module {
         validate_image(cubin)?;
         let id = self.entry(entry)?;
         let f = &self.functions[id];
-        if !f.params.is_empty() || f.ret != Ty::U32 {
-            return Err("CUDA entry must take no arguments and return U32".into());
+        if !f.params.is_empty() || !matches!(f.ret, Ty::U32 | Ty::U64) {
+            return Err("CUDA entry must take no arguments and return U32 or U64".into());
         }
         let mut plan = plan::build(self, id)?;
         for &i in &plan.host {
@@ -146,6 +146,10 @@ impl Module {
             .ok_or("missing CUDA binary32 host operations")?;
         out.push_str("\n#define ST_INLINE inline\n");
         out.push_str(arithmetic);
+        if self.has_u64 {
+            out.push_str(include_str!("wide.cuh"));
+            out.push_str(include_str!("host64.cuh"));
+        }
         out.push('\n');
         // Uploaded tuples use the same consecutive 32-bit words as PTX,
         // including when a double follows a single word.
@@ -170,8 +174,9 @@ impl Module {
             for &i in &plan.host {
                 body::emit_direct(&mut out, self, i, &plan.storage[i], ranges)?;
             }
-            let _ = writeln!(out, "static StWord st_entry() {{\n    StSession session;\n    const StWord result = st_h{id}();\n    session.finish();\n    return result;\n}}");
-            out.push_str(DRIVER);
+            let ret = value_type(&f.ret)?;
+            let _ = writeln!(out, "static {ret} st_entry() {{\n    StSession session;\n    const {ret} result = st_h{id}();\n    session.finish();\n    return result;\n}}");
+            driver(&mut out, &f.ret);
             bounded(&out)
         };
         // A guard duplicates a small loop. Preserve the original path

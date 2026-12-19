@@ -11,7 +11,7 @@ const SOURCE_LIMIT: usize = 16 * 1024 * 1024;
 const EXTRA_LIMIT: usize = 1024 * 1024;
 
 fn scalar(t: &Ty) -> bool {
-    matches!(t, Ty::U32 | Ty::Bool | Ty::F32 | Ty::F64)
+    matches!(t, Ty::U32 | Ty::U64 | Ty::Bool | Ty::F32 | Ty::F64)
 }
 
 // The only writes that can survive an outer iteration are to these
@@ -27,7 +27,9 @@ fn depends(e: &Expr, accumulators: &[Stmt]) -> bool {
             args.iter().any(|arg| depends(arg, accumulators))
         }
         Node::Index(..) | Node::Parallel { .. } => true,
-        Node::Word(_) | Node::Bool(_) | Node::Float(_) | Node::Double(_) => false,
+        Node::Word(_) | Node::WideWord(_) | Node::Bool(_) | Node::Float(_) | Node::Double(_) => {
+            false
+        }
     }
 }
 

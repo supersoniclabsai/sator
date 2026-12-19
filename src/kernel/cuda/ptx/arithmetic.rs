@@ -15,6 +15,9 @@ impl Emitter<'_> {
                 &Ty::Bool,
             );
         }
+        if a.ty == Ty::U64 {
+            return self.binary_u64(op, a, b);
+        }
         if a.ty == Ty::F64 {
             return self.binary_double(op, a, b);
         }
@@ -84,6 +87,16 @@ impl Emitter<'_> {
             "buffer" => return self.buffer(args),
             _ => {}
         }
+        if *ty == Ty::U64 || args[0].ty == Ty::U64 {
+            return self.u64_builtin(name, args);
+        }
+        let name = match name {
+            "U32" | "F32" | "F64" if *ty == args[0].ty => return self.expr(&args[0]),
+            "U32" => "word",
+            "F32" => "float",
+            "F64" => "double",
+            _ => name,
+        };
         if *ty == Ty::F64 || args[0].ty == Ty::F64 {
             return self.double_builtin(name, args);
         }
@@ -133,6 +146,12 @@ impl Emitter<'_> {
     fn expression(&mut self, e: &Expr) -> Result<Value> {
         let x = match &e.kind {
             Node::Word(v) => self.word("mov.b32", v)?,
+            Node::WideWord(v) => {
+                return Ok(Value::Data(vec![
+                    self.word("mov.b32", *v as u32)?,
+                    self.word("mov.b32", *v >> 32)?,
+                ]))
+            }
             Node::Double(v) => {
                 return Ok(Value::Data(vec![
                     self.word("mov.b32", v.to_bits() as u32)?,
@@ -142,6 +161,9 @@ impl Emitter<'_> {
             Node::Float(v) => self.word("mov.b32", format_args!("0x{:08x}", v.to_bits()))?,
             Node::Bool(v) => self.word("mov.b32", u8::from(*v))?,
             Node::Var(name) => return self.lookup(name),
+            Node::Unary(op, a) if a.ty == Ty::U64 => {
+                return self.u64_builtin(op, std::slice::from_ref(a));
+            }
             Node::Unary(_, a) if a.ty == Ty::F64 => {
                 return self.double_builtin("neg", std::slice::from_ref(a))
             }

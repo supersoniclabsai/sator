@@ -10,7 +10,12 @@ const MAX_TYPE_SIZE: usize = 128;
 pub(super) fn builtin(s: &str) -> bool {
     matches!(
         s,
-        "buffer"
+        "U32"
+            | "U64"
+            | "F32"
+            | "F64"
+            | "bits64"
+            | "buffer"
             | "len"
             | "pack"
             | "float"
@@ -37,9 +42,7 @@ pub(super) fn name<'a>(input: &mut Cursor<'a>) -> Result<Token<'a>> {
     if builtin(text)
         || matches!(
             text,
-            "F32"
-                | "F64"
-                | "Unit"
+            "Unit"
                 | "Tuple"
                 | "Array"
                 | "Mut"
@@ -61,18 +64,30 @@ pub(super) fn name<'a>(input: &mut Cursor<'a>) -> Result<Token<'a>> {
 }
 
 pub(super) fn numeric(t: &Ty) -> bool {
-    matches!(t, Ty::U32 | Ty::F32 | Ty::F64)
+    matches!(t, Ty::U32 | Ty::U64 | Ty::F32 | Ty::F64)
 }
 
 // A tuple contains only scalar or tuple elements. No hidden borrows.
 pub(super) fn copyable(t: &Ty) -> bool {
-    matches!(t, Ty::U32 | Ty::F32 | Ty::F64 | Ty::Bool | Ty::Tuple(_))
+    matches!(
+        t,
+        Ty::U32 | Ty::U64 | Ty::F32 | Ty::F64 | Ty::Bool | Ty::Tuple(_)
+    )
 }
 
 pub(super) fn array(t: &Ty) -> Option<&Ty> {
     match t {
         Ty::Mut(element) | Ty::Array(element) => Some(element),
         _ => None,
+    }
+}
+
+pub(super) fn uses_u64(t: &Ty) -> bool {
+    match t {
+        Ty::U64 => true,
+        Ty::Tuple(ts) => ts.iter().any(uses_u64),
+        Ty::Mut(t) | Ty::Array(t) => uses_u64(t),
+        _ => false,
     }
 }
 
@@ -105,6 +120,7 @@ fn read(input: &mut Cursor<'_>, depth: usize) -> Result<Ty> {
     let token = input.next();
     match token.text {
         "U32" => Ok(Ty::U32),
+        "U64" => Ok(Ty::U64),
         "F32" => Ok(Ty::F32),
         "F64" => Ok(Ty::F64),
         "Bool" => Ok(Ty::Bool),
@@ -209,12 +225,15 @@ pub(super) fn precedence(op: &str) -> Option<u8> {
 }
 
 pub(super) fn binary(op: &str, l: &Ty, r: &Ty) -> Option<Ty> {
+    if matches!(op, "<<" | ">>") && *l == Ty::U64 && matches!(r, Ty::U32 | Ty::U64) {
+        return Some(Ty::U64);
+    }
     if l != r {
         return None;
     }
     match op {
         "||" | "&&" if *l == Ty::Bool => Some(Ty::Bool),
-        "|" | "^" | "&" if matches!(l, Ty::Bool | Ty::U32) => Some(l.clone()),
+        "|" | "^" | "&" if matches!(l, Ty::Bool | Ty::U32 | Ty::U64) => Some(l.clone()),
         "==" | "!=" if numeric(l) || *l == Ty::Bool => Some(Ty::Bool),
         "<" | ">" | "<=" | ">=" if numeric(l) => Some(Ty::Bool),
         "<<" | ">>" if *l == Ty::U32 => Some(Ty::U32),

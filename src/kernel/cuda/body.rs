@@ -2,8 +2,8 @@
 //! immediately. Lazy branches materialize only the chosen operand.
 
 use super::{
-    array, bounded, fields, plan::Storage, signature, ty, value_type, Expr, Module, Node, Result,
-    Stmt, Ty, PRIVATE_WORDS,
+    array, bounded, plan::Storage, signature, storage_words, ty, value_type, Expr, Module, Node,
+    Result, Stmt, Ty, PRIVATE_WORDS,
 };
 use std::collections::HashMap;
 use std::fmt::{Display, Write};
@@ -205,6 +205,9 @@ impl Writer<'_> {
             }
         }
         match op {
+            "<<" | ">>" if a.ty == Ty::U64 => {
+                self.temporary(t, format_args!("{x} {op} ({y} & 63u)"))
+            }
             "<<" | ">>" => self.temporary(t, format_args!("{x} {op} ({y} & 31u)")),
             "/" | "%" => {
                 self.fail(format_args!("{y} == 0u"), 2)?;
@@ -228,7 +231,7 @@ impl Writer<'_> {
             let Node::Word(n) = args[0].kind else {
                 return Err("device buffers require a constant size".into());
             };
-            if (n as usize).saturating_mul(fields(&args[1].ty)?) > PRIVATE_WORDS {
+            if (n as usize).saturating_mul(storage_words(&args[1].ty)?) > PRIVATE_WORDS {
                 let pool = self.pool;
                 let Some((element, length)) = self.storage.external.get(pool) else {
                     return Err("CUDA external buffers must be top-level worker bindings".into());
@@ -269,13 +272,25 @@ impl Writer<'_> {
         }
         let params = self.args(args)?.join(", ");
         match name {
+            "U32" | "U64" | "F32" | "F64" if args[0].ty == *t => self.temporary(t, params),
+            "U32" if matches!(args[0].ty, Ty::F32 | Ty::F64) => {
+                self.temporary(t, format_args!("st_word({params})"))
+            }
+            "U64" if matches!(args[0].ty, Ty::F32 | Ty::F64) => {
+                self.temporary(t, format_args!("st_word64({params})"))
+            }
+            "U32" | "U64" => {
+                self.temporary(t, format_args!("static_cast<{}>({params})", value_type(t)?))
+            }
+            "F32" => self.temporary(t, format_args!("st_float({params})")),
+            "F64" => self.temporary(t, format_args!("st_double({params})")),
             "pack" => self.temporary(t, format_args!("{}{{{params}}}", value_type(t)?)),
             "len" if self.device => self.temporary(t, format_args!("{params}.n")),
             "len" => self.temporary(t, format_args!("static_cast<StWord>({params}.size())")),
             "abs" if *t == Ty::F64 => self.temporary(t, format_args!("fabs({params})")),
             "abs" => self.temporary(t, format_args!("fabsf({params})")),
-            "bits_lo" | "bits_hi" | "double" | "as_double" | "bits" | "as_float" | "word"
-            | "float" | "sqrt" | "min" | "max" => {
+            "bits64" | "bits_lo" | "bits_hi" | "double" | "as_double" | "bits" | "as_float"
+            | "word" | "float" | "sqrt" | "min" | "max" => {
                 self.temporary(t, format_args!("st_{name}({params})"))
             }
             _ => Err("invalid CUDA intrinsic".into()),
@@ -286,6 +301,7 @@ impl Writer<'_> {
         let t = &e.ty;
         match &e.kind {
             Node::Word(v) => Ok(format!("{v}u")),
+            Node::WideWord(v) => Ok(format!("uint64_t{{{v}ull}}")),
             Node::Double(v) => Ok(format!(
                 "st_as_double({}u, {}u)",
                 v.to_bits() as u32,
@@ -370,6 +386,8 @@ impl Writer<'_> {
             let name = format!("t{}", self.fresh());
             self.line(format_args!("auto {name} = {launch};"))?;
             name
+        } else if *sum && e.ty == Ty::U64 {
+            self.temporary(&e.ty, format_args!("st_sum64({launch})"))?
         } else if *sum {
             self.temporary(&e.ty, format_args!("st_sum({launch})"))?
         } else {

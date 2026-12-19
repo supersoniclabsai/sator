@@ -1,7 +1,7 @@
-//! Lower a balanced, read-only U32 range sum into the existing CPU/GPU
+//! Lower a balanced, read-only U32 or U64 range sum into the existing CPU/GPU
 //! reduction. Matching the entire recurrence is important: a changed
 //! capture, split point or base condition changes the set of leaves.
-//! See proof/RecursiveSum.lean.
+//! See proof/RecursiveSum.lean and proof/KernelWideSum.lean.
 mod tree;
 
 use super::{Expr, Function, Module, Node, Stmt, Ty};
@@ -45,7 +45,8 @@ fn matches_sum(f: &Function, id: usize) -> Option<()> {
     let [(lo, Ty::U32), (hi, Ty::U32), captures @ ..] = f.params.as_slice() else {
         return None;
     };
-    if f.ret != Ty::U32 || captures.iter().any(|(_, t)| matches!(t, Ty::Mut(_))) {
+    if !matches!(f.ret, Ty::U32 | Ty::U64) || captures.iter().any(|(_, t)| matches!(t, Ty::Mut(_)))
+    {
         return None;
     }
     let [Stmt::If(guard, yes, no), Stmt::Let(mid, split), Stmt::Return(Some(join))] =
@@ -135,18 +136,22 @@ pub(super) fn lower(module: &mut Module) {
         ];
         // Preserve the original empty-range result, which need not be 0.
         f.body.truncate(1);
-        f.body.push(Stmt::Return(Some(word(Node::Parallel {
-            sum: true,
-            worker,
-            args,
-            count: Box::new(binary("-", read(&hi), read(&lo))),
-        }))));
+        let ret = f.ret.clone();
+        f.body.push(Stmt::Return(Some(Expr {
+            ty: ret.clone(),
+            kind: Node::Parallel {
+                sum: true,
+                worker,
+                args,
+                count: Box::new(binary("-", read(&hi), read(&lo))),
+            },
+        })));
         let name = format!("range_leaf_{id}");
         module.functions.push(Function {
             signature: Default::default(),
             name,
             params,
-            ret: Ty::U32,
+            ret,
             body,
         });
     }

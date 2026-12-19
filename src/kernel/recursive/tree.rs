@@ -51,7 +51,7 @@ fn recognize(f: &Function, id: usize) -> Option<Tree<'_>> {
     let (index, Ty::U32) = f.params.first()? else {
         return None;
     };
-    if !matches!(f.ret, Ty::Bool | Ty::U32 | Ty::F32 | Ty::F64) {
+    if !matches!(f.ret, Ty::Bool | Ty::U32 | Ty::U64 | Ty::F32 | Ty::F64) {
         return None;
     }
     let [Stmt::If(guard, yes, no), rest @ ..] = f.body.as_slice() else {
