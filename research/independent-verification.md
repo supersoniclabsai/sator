@@ -790,8 +790,8 @@ ROTAS_THREADS=4 target/debug/sator run "$src" --check-f64 --contract "$law" -- 2
 
 The [reader](../proof/FloatSource.lean) accepts immutable `kernel def`
 functions over F64, U32 and Bool, local bindings, terminal two-way branches,
-calls and bounded recursion. Use explicit decimal fractions with `f64` or
-`F64(1.25)`. The [interpreter](../proof/FloatEval.lean) includes arithmetic,
+calls and bounded recursion. Use `1.25f64`, `1.25_f64` or `F64(1.25)`.
+The [interpreter](../proof/FloatEval.lean) includes arithmetic,
 comparisons, short-circuit logic, select, min, max, abs, sqrt, conversions
 and word splitting and joining. The [integer model](binary64.md) preserves
 signed zero and normalizes observed NaNs. F32, buffers, dependent types,
@@ -799,6 +799,53 @@ loops, assignments to existing bindings, explicit parallel operators and
 tensors are outside this protocol. A run exceeding 128 nested calls, 128
 expression levels during evaluation or 100,000 evaluation steps per entry
 or law fails. Reader limits can reject programs sooner.
+
+### Binary64 decimal literals
+
+The [source reader](../proof/FloatSource.lean) parses contiguous digits
+on both sides of the point. It requires the suffix unless the literal
+is the direct argument of `F64`, optionally preceded by a minus. The
+unsigned decimal including the point is limited to 1200 bytes. A leading
+minus is a separate operation, preserving negative zero. Source literals
+cannot use the exponent, infinity or NaN syntax allowed for CLI observations.
+
+For significand `n` and `k` fractional digits the exact value in least
+subnormal units is `n * 2^1074 / 10^k`. Lean uses natural numbers until
+the final rounding. The following proofs relate the source reader to
+the arithmetic used in [OPERA](../opera/float.sator).
+
+* [literal](../proof/FloatDecimal.lean) relates rounding to nearest with
+  ties to even to the guard bit, sticky bit, low-word increment, carry
+  and rejection when the rounded value would be infinite.
+* [literal_digits](../proof/FloatDigits.lean) derives these bits by
+  doubling the fractional remainder and dropping low bits one at a time.
+* [literal_passes](../proof/FloatDigitPass.lean) proves agreement for
+  decimal digit lists representing the parsed fraction. Each doubling
+  preserves the number of decimal places. `half_step` separately proves
+  the quotient and remainder of the whole-number digit pass.
+
+The model expands all 1074 fractional positions before discarding bits.
+The SATOR code stops early once it has enough information. The proof
+does not establish that optimization, the scanner or the mutable scratch
+array implements the model for every possible file. Universal review
+checks the actual compiled constants against the independently parsed
+expression for each supported entry. Physical devices remain outside
+the execution model.
+
+The [example](../examples/decimal64/main.sator) uses both direct and
+suffixed literals. Its [law](../examples/decimal64/spec.sator) spells
+the constants separately. With both inputs equal to one the result is
+`2^-52`. Passing through F32 first would give zero.
+
+```sh
+python3 tools/compile_sator.py examples/decimal64/main.sator --binary64 --all-inputs \
+  --contract examples/decimal64/spec.sator --from-source --all-targets -o decimal
+target/debug/tenet verify examples/decimal64/main.sator --binary64 --all-inputs \
+  --contract examples/decimal64/spec.sator --unified-wasm decimal/portable.wasm \
+  --wasm decimal/app.wasm --all-targets decimal/app.elf decimal/app.ptx decimal/app.v
+```
+
+### Invocation evidence
 
 Contracts are optional separate `law` files. Each law takes the entry's
 parameter types in order. Its final expression is a Bool in the same

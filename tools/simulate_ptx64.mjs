@@ -168,6 +168,8 @@ const choice = `kernel def main(x: F64, y: F64): F64
 end
 `;
 compare('signed zero and NaN', choice, rows.filter(r => r[4]).map(r => r.slice(0, 2)), 'dd', 'd');
+const decimal = readFileSync(new URL('../examples/decimal64/main.sator', import.meta.url));
+compare('direct decimal precision', decimal, rows.filter(r => r[4]).map(r => r.slice(0, 2)), 'dd', 'd');
 const guard = `kernel def main(n: U32, b: Bool): U32
   if !b
     return 0

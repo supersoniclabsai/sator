@@ -748,8 +748,12 @@ The standalone reviewer reconstructs the kernel tree directly from the
 source. It decodes the supplied Wasm and checks its modeled execution
 against the source result and the reported observation on the given inputs.
 Use `--evidence DIR` as well to check the Rust text and serialized tree.
-The verdict covers the specified invocation. Decimal conversion
-inside the compiler and real engine execution have no general proof here.
+The verdict above covers the specified invocation. The [decimal proof](../research/independent-verification.md#binary64-decimal-literals)
+covers digit arithmetic and rounding. The compiler's scratch arrays,
+early termination and real engine execution remain outside that proof.
+Run `python3 tools/check_decimal64.py target/debug/tenet` on Linux x86-64
+with Node and Icarus Verilog. Other hosts can supply
+`--linux-container python:3.12-slim` with a local image and x86-64 support.
 
 ### Binary64 Linux x86-64
 

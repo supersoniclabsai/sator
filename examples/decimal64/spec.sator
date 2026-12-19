@@ -1,0 +1,5 @@
+law rounded(a: F64, b: F64)
+  expected = (a * 1.0000000000000002f64 - b * 1.0f64) + -0.0f64
+  actual = main(a, b)
+  bits_lo(actual) == bits_lo(expected) && bits_hi(actual) == bits_hi(expected)
+end
