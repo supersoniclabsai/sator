@@ -267,6 +267,7 @@ fn arg(it: &mut impl Iterator<Item = std::ffi::OsString>) -> Result<String, &'st
 fn main() -> std::process::ExitCode {
     use std::io::Write;
     match run() {
+        Ok(answer) if answer.is_empty() => std::process::ExitCode::SUCCESS,
         Ok(answer) if writeln!(std::io::stdout().lock(), "{answer}").is_ok() => {
             std::process::ExitCode::SUCCESS
         }

@@ -170,6 +170,16 @@ pub(super) fn standalone_output(o: &Options, source: &str, cuda: bool) -> Result
         let bytes = fs::read(&dst).map_err(|e| e.to_string())?;
         return write_file(path, &bytes, true);
     }
+    if o.word_output {
+        let status = Command::new(&dst)
+            .args(&o.args)
+            .status()
+            .map_err(|e| e.to_string())?;
+        if !status.success() {
+            return Err(format!("kernel failed ({status})"));
+        }
+        return Ok(String::new());
+    }
     let result = Command::new(&dst)
         .args(&o.args)
         .output()
