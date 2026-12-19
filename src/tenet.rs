@@ -323,6 +323,8 @@ pub(crate) fn float_model() -> String {
         include_str!("../proof/FloatMachine.lean"),
         include_str!("../proof/FloatPtx.lean"),
         include_str!("../proof/FloatPtxFile.lean"),
+        include_str!("../proof/FloatCircuit.lean"),
+        include_str!("../proof/FloatCircuitFile.lean"),
     ] {
         append_module(&mut model, file);
     }

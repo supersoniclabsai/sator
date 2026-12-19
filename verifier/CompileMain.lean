@@ -32,9 +32,9 @@ def main (args : List String) : IO Unit := do
   unless !entry.isEmpty && entry.utf8ByteSize ≤ 128 && text.utf8ByteSize + entry.utf8ByteSize + 1 ≤ 131072 do
     throw (IO.userError "invalid OPERA request size")
   let base ← readSource (dir / "compiler.sator")
-  if mode == "ptx64" then
+  if mode == "ptx64" || mode == "rtl64" then
     let reader := base ++ "\n" ++ (← readSource (dir / "float.sator"))
-    let writer := (← readSource (dir / "text.sator")) ++ "\n" ++ (← readSource (dir / "ptx64.sator"))
+    let writer := (← readSource (dir / "text.sator")) ++ "\n" ++ (← readSource (dir / (mode ++ ".sator")))
     match gpu reader writer text entry contracts with
     | .error e => throw (IO.userError ("compilation rejected: " ++ e))
     | .ok (wasm,image) =>

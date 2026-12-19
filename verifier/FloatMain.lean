@@ -9,7 +9,8 @@ open Lean in
 run_cmd do
   for decl in [`Sator.FloatSource.accepted_sound, `Sator.FloatSource.Web.direct_sound,
                `Sator.FloatSource.Web.accepted_wasm_sound, `Sator.FloatSource.Machine.run_sound,
-               `Sator.FloatSource.Machine.bundle_direct, `Sator.FloatSource.Gpu.sound] do
+               `Sator.FloatSource.Machine.bundle_direct, `Sator.FloatSource.Gpu.sound,
+               `Sator.FloatSource.Circuit.sound] do
     unless (← getEnv).contains decl do throwError "missing binary64 theorem"
     for ax in ← Lean.collectAxioms decl do
       unless [`propext, `Classical.choice, `Quot.sound].contains ax do
@@ -51,6 +52,10 @@ def main (args : List String) : IO Unit := do
     | "ptx" :: file :: rest => (some file,rest)
     | _ => (none,paths)
   unless ptx.isSome == (dir == "--direct-ptx") do throw (IO.userError "unexpected PTX request")
+  let (rtl,paths) := match paths with
+    | "verilog" :: file :: rest => (some file,rest)
+    | _ => (none,paths)
+  unless rtl.isSome == (dir == "--direct-verilog") do throw (IO.userError "unexpected Verilog request")
   let (paths,rest) := paths.span (fun path => path != "observe" && path != "predict")
   unless 0 < n && n ≤ paths.length && paths.length ≤ 64 do throw (IO.userError "invalid file count")
   let (answer,inputs) ← match rest with
@@ -63,9 +68,9 @@ def main (args : List String) : IO Unit := do
   let c ← match derive r with
     | .ok c => pure c
     | .error e => throw (IO.userError ("binary64 source or evaluation rejected: " ++ e))
-  let direct := dir == "--direct-wasm" || dir == "--direct-ptx"
+  let direct := dir == "--direct-wasm" || dir == "--direct-ptx" || dir == "--direct-verilog"
   if direct then
-    unless answer.isSome && (wasm.isSome || ptx.isSome) do throw (IO.userError "expected a file and an observation")
+    unless answer.isSome && (wasm.isSome || ptx.isSome || rtl.isSome) do throw (IO.userError "expected a file and an observation")
     unless c.entry.decl.name == r.name do throw (IO.userError "binary64 entry mismatch")
     unless c.program.laws.all (holds c.program c.entry c.args) do
       throw (IO.userError "binary64 contract false or unsupported for these arguments")
@@ -84,7 +89,7 @@ def main (args : List String) : IO Unit := do
     IO.println s!"TENET_ACCEPT prediction {c.program.laws.length}"
   | some v =>
     unless matchesValue c v do throw (IO.userError "binary64 result mismatch")
-    if wasm.isSome || ptx.isSome then
+    if wasm.isSome || ptx.isSome || rtl.isSome then
       let raw ← match wasm with
         | some path => do
           let file ← readBytes path 1048576
@@ -97,6 +102,13 @@ def main (args : List String) : IO Unit := do
         throw (IO.userError "binary64 Wasm artifact mismatch or unsupported operation")
       unless Machine.agrees c raw do
         throw (IO.userError "binary64 Wasm execution failed or disagrees with the source")
+      if let some path := rtl then
+        let file ← readBytes path 1048576
+        -- Installed by the reviewer from its own trusted hardware sources.
+        let lib ← readBytes "hardware.v" 131072
+        unless Circuit.check (lib.data.toList.map UInt8.toNat) c raw (file.data.toList.map UInt8.toNat) do
+          throw (IO.userError "binary64 Verilog artifact, limits or ROM execution mismatch")
+        return ← IO.println s!"TENET_ACCEPT direct-binary64-verilog {c.program.laws.length}"
       if let some path := ptx then
         let file ← readBytes path 1048576
         unless Gpu.check c raw (file.data.toList.map UInt8.toNat) do

@@ -10,6 +10,10 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def hardware():
+    return (ROOT / "opera/fpu64.v").read_bytes() + (ROOT / "opera/rtl64.v").read_bytes()
+
+
 @contextmanager
 def verifier(
     *,
@@ -65,7 +69,7 @@ def verifier(
             visit("TensorPortable")
             driver = ROOT / "verifier/TensorMain.lean"
         elif binary64:
-            visit("FloatPtxFile")
+            visit("FloatCircuitFile")
             driver = ROOT / "verifier/FloatMain.lean"
         else:
             visit("Bootstrap")
@@ -82,10 +86,10 @@ def verifier(
         def verify(bundle, entry, sources, contracts, observation=None, *,
                    wasm=None, elf=None, verilog=None, ptx=None, self_host=False):
             files = [(k, f) for k, f in (("elf", elf), ("verilog", verilog), ("ptx", ptx)) if f is not None]
-            gpu64 = binary64 and ptx is not None
-            if gpu64:
+            device64 = binary64 and (ptx is not None or verilog is not None)
+            if device64:
                 if len(files) != 1 or bundle is not None or observation is None or self_host:
-                    raise ValueError("binary64 PTX requires a direct observation")
+                    raise ValueError("binary64 device review requires a direct observation")
             elif files and (len(files) != 1 or kernel or tensor or binary64 or wasm is not None or bundle is not None
                             or observation is not None or self_host):
                 raise ValueError("standalone artifact requires only scalar sources, contracts and an entry")
@@ -111,6 +115,8 @@ def verifier(
                 kind, path = files[0]
                 index = 2 if wasm is not None else 0
                 paths[index:index] = [kind, str(Path(path).absolute())]
+                if binary64 and kind == "verilog":
+                    Path(tmp, "hardware.v").write_bytes(hardware())
                 directory = "--direct-" + kind
             elif bundle is None:
                 if wasm is None or binary64 != (observation is not None):
@@ -151,10 +157,10 @@ def verifier(
             if result.returncode:
                 raise SystemExit(result.stdout or "compilation failed")
             data = artifact.read_bytes()
-            if mode == "ptx64":
+            if mode in ("ptx64", "rtl64"):
                 wasm = intermediate.read_bytes()
                 if not data or not wasm or result.stdout != f"OPERA_CANDIDATE {mode} {len(data)} {len(wasm)}\n":
-                    raise SystemExit("unexpected binary64 PTX compiler response")
+                    raise SystemExit("unexpected binary64 device compiler response")
                 return data, wasm
             if not data or result.stdout != f"OPERA_CANDIDATE {mode} {len(data)}\n":
                 raise SystemExit("unexpected compiler response")
@@ -182,7 +188,7 @@ def main():
     parser.add_argument("--wasm")
     standalone = parser.add_mutually_exclusive_group()
     standalone.add_argument("--elf", help="standalone Linux x86-64 stack executable")
-    standalone.add_argument("--verilog", help="combinational scalar Verilog")
+    standalone.add_argument("--verilog", help="combinational scalar or sequential binary64 Verilog")
     standalone.add_argument("--ptx", help="integer or binary64 PTX batch kernel")
     parser.add_argument("--result")
     parser.add_argument("--arg", action="append", default=[])
@@ -202,9 +208,9 @@ def main():
                         or args.contract or args.evidence is not None):
         parser.error("--tensor expects --wasm FILE, optional --entry and resolved sources only")
     target = next((k for k in ("elf", "ptx", "verilog") if getattr(args, k) is not None), None)
-    if args.binary64 and target == "ptx":
+    if args.binary64 and target in ("ptx", "verilog"):
         if args.evidence is not None:
-            parser.error("binary64 PTX expects a standalone artifact")
+            parser.error("binary64 device review expects a standalone artifact")
     elif target and (args.binary64 or args.kernel or args.tensor or args.evidence is not None or
                      args.result is not None or args.arg or args.wasm is not None):
         parser.error(f"--{target} requires only scalar sources, contracts and an entry")
@@ -223,7 +229,7 @@ def main():
     elif args.binary64:
         kind = "binary64-wasm" if args.wasm is not None else "binary64"
         if args.evidence is None:
-            kind = "direct-binary64-ptx" if target == "ptx" else "direct-binary64-wasm"
+            kind = "direct-binary64-" + (target or "wasm")
     elif args.evidence is None:
         kind = "direct-" + (target or "wasm")
     elif args.wasm is not None:

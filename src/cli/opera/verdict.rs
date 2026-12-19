@@ -23,10 +23,15 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
         );
     }
     if let Some((target, _)) = &o.standalone {
-        if o.binary64 && matches!(target, crate::cli::Standalone::Ptx) {
+        if o.binary64
+            && matches!(
+                target,
+                crate::cli::Standalone::Ptx | crate::cli::Standalone::Verilog
+            )
+        {
             if o.kernel_wasm || o.tensor_wasm || o.evidence.is_some() {
                 return Err(
-                    "binary64 PTX expects only sources, contracts, observation and optional Wasm"
+                    "binary64 device review expects only sources, contracts, observation and optional Wasm"
                         .into(),
                 );
             }
@@ -100,9 +105,14 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
     if let Some((target, _)) = &o.standalone {
         if o.binary64 {
             return Ok(format!(
-                "checked binary64 {} for this invocation ({n} {}, direct PTX{})",
+                "checked binary64 {} for this invocation ({n} {}, direct {}{})",
                 o.entry,
                 if n == 1 { "contract" } else { "contracts" },
+                if matches!(target, crate::cli::Standalone::Verilog) {
+                    "Verilog"
+                } else {
+                    "PTX"
+                },
                 if o.wasm_file.is_some() {
                     " and Wasm"
                 } else {
@@ -370,7 +380,16 @@ impl Reviewer {
     }
 
     fn verify(&self, dir: &str, o: &Options, inputs: usize, files: &[String]) -> Result<usize> {
-        if o.binary64 && !matches!(dir, "--direct-wasm" | "--direct-ptx") {
+        if o.binary64 && dir == "--direct-verilog" {
+            fs::write(
+                self.stage.0.join("hardware.v"),
+                concat!(
+                    include_str!("../../../opera/fpu64.v"),
+                    include_str!("../../../opera/rtl64.v")
+                ),
+            )
+            .map_err(|e| e.to_string())?;
+        } else if o.binary64 && !matches!(dir, "--direct-wasm" | "--direct-ptx") {
             fs::write(
                 self.stage.0.join("rotas.rs"),
                 include_str!("../../kernel/rotas.rs"),
@@ -407,6 +426,7 @@ impl Reviewer {
             args.extend(["observe", answer.as_str()]);
             args.extend(o.args.iter().map(String::as_str));
             match (o.binary64, wasm.is_some()) {
+                (true, _) if dir == "--direct-verilog" => "direct-binary64-verilog",
                 (true, _) if dir == "--direct-ptx" => "direct-binary64-ptx",
                 (true, true) if dir == "--direct-wasm" => "direct-binary64-wasm",
                 (true, true) => "binary64-wasm",
