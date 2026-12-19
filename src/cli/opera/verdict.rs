@@ -132,7 +132,6 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
     if o.all_inputs
         && (!o.binary64
             || o.wasm_file.is_none()
-            || matches!(o.standalone, Some((crate::cli::Standalone::Elf, _)))
             || o.evidence.is_some()
             || !o.contracts.is_empty()
             || o.observed.is_some()
@@ -141,7 +140,7 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
             || o.tensor_wasm)
     {
         return Err(
-            "--all-inputs requires --binary64 and direct Wasm with optional PTX or Verilog, without contracts or observations"
+            "--all-inputs requires --binary64 and direct Wasm with optional ELF, PTX or Verilog, without contracts or observations"
                 .into(),
         );
     }
@@ -259,9 +258,7 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
         let scope = match o.standalone {
             Some((crate::cli::Standalone::Ptx, _)) => "direct Wasm and modeled PTX batch lanes",
             Some((crate::cli::Standalone::Verilog, _)) => "direct Wasm and modeled Verilog ROM",
-            Some((crate::cli::Standalone::Elf, _)) => {
-                return Err("unsupported universal ELF review".into())
-            }
+            Some((crate::cli::Standalone::Elf, _)) => "direct Wasm and modeled Linux x86-64 ELF",
             None => "direct Wasm",
         };
         return Ok(format!(
@@ -604,6 +601,7 @@ impl Reviewer {
             match dir {
                 "--direct-wasm" => "binary64-all-inputs",
                 "--direct-ptx" => "binary64-all-inputs-ptx",
+                "--direct-elf" => "binary64-all-inputs-elf",
                 "--direct-verilog" => "binary64-all-inputs-verilog",
                 _ => return Err("unsupported universal binary64 target".into()),
             }

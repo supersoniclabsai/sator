@@ -350,6 +350,8 @@ pub(crate) fn float_model() -> String {
         include_str!("../proof/FloatCircuitPrimitive.lean"),
         include_str!("../proof/FloatX86.lean"),
         include_str!("../proof/FloatElf.lean"),
+        include_str!("../proof/FloatX86Ops.lean"),
+        include_str!("../proof/FloatX86Primitive.lean"),
     ] {
         append_module(&mut model, file);
     }

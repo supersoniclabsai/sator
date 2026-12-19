@@ -14,7 +14,7 @@ def main():
     parser.add_argument("--entry", default="main")
     parser.add_argument("--contract", type=Path, action="append", default=[])
     target = parser.add_mutually_exclusive_group()
-    parser.add_argument("--binary64", action="store_true", help="binary64 Wasm, ELF, PTX or Verilog with a checked observation")
+    parser.add_argument("--binary64", action="store_true", help="binary64 Wasm, ELF, PTX or Verilog with --result or --all-inputs")
     parser.add_argument("--all-inputs", action="store_true", help="require a universal F64 arithmetic translation")
     target.add_argument("--kernel", action="store_true", help="compile an OPERA bootstrap kernel to Wasm")
     seed = parser.add_mutually_exclusive_group()
@@ -34,9 +34,9 @@ def main():
         parser.error("--replay requires --kernel")
     if args.output.exists() or args.output.is_symlink():
         parser.error("output already exists")
-    if args.all_inputs and (not args.binary64 or args.elf or args.contract
+    if args.all_inputs and (not args.binary64 or args.contract
                             or args.arg or args.result is not None):
-        parser.error("--all-inputs requires --binary64 and Wasm, PTX or Verilog without contracts or observations")
+        parser.error("--all-inputs requires --binary64 and Wasm, ELF, PTX or Verilog without contracts or observations")
     if args.binary64 != (args.result is not None or args.all_inputs) or (args.arg and not args.binary64):
         parser.error("provide --result and any --arg values only with --binary64, which requires --result")
     if len(args.contract) >= 64:
