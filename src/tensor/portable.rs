@@ -3,7 +3,10 @@
 //! elements, including on 32-bit hosts. See proof/TensorMemory.lean.
 use super::{Binary, Function, Op, Result, Shape};
 
+mod review;
 mod wasm;
+
+pub(crate) use review::{tensor_model, Review};
 
 #[derive(Clone, Copy)]
 struct Block {

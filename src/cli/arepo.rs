@@ -240,6 +240,8 @@ pub(super) fn execute(mut o: Options) -> Result<String> {
         plan.products.push(defaults(&files, o.output.as_deref()));
     }
     session.certify_build = plan.products.contains(&Product::Certificate);
+    // A tensor proof covers its exact Wasm buffer even if :wasm comes first.
+    session.tensor_proof = plan.products.contains(&Product::Proof);
     if !o.links.is_empty()
         && !plan
             .products

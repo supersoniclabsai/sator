@@ -22,6 +22,9 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
             "expected tenet verify file.sator [--contract spec.sator] --evidence DIR".into(),
         );
     }
+    if o.tensor_wasm {
+        return review_tensor(o);
+    }
     if o.binary64 && o.observed.is_none() {
         return Err(
             "binary64 verification requires --result VALUE and the original arguments".into(),
@@ -81,6 +84,54 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
             .as_ref()
             .map(|v| format!(", result {v}"))
             .unwrap_or_default()
+    ))
+}
+
+/// Pass original files straight to the standalone Lean reviewer. The
+/// project resolver, Rust tensor parser and code generator are not used.
+fn review_tensor(o: &Options) -> Result<String> {
+    if o.binary64 || o.evidence.is_some() || o.observed.is_some() || !o.contracts.is_empty() {
+        return Err(
+            "tensor review expects only sources, --tensor, --wasm FILE and an optional --entry"
+                .into(),
+        );
+    }
+    let wasm = absolute(
+        o.wasm_file
+            .as_deref()
+            .ok_or("tensor review requires --wasm FILE")?,
+    )?;
+    let sources = o
+        .inputs
+        .iter()
+        .map(|s| absolute(s))
+        .collect::<Result<Vec<_>>>()?;
+    let mut args = vec![
+        "-M4096",
+        "-DwarningAsError=true",
+        "--run",
+        "Main.lean",
+        &o.entry,
+        &wasm,
+    ];
+    args.extend(sources.iter().map(String::as_str));
+    let review = Reviewer::with_model(
+        crate::tensor::tensor_model(),
+        include_str!("../../../verifier/TensorMain.lean"),
+    )?;
+    let log = review.invoke(&args)?;
+    let result = log.trim_end_matches(['\r', '\n']);
+    let size = result
+        .strip_prefix("TENET_ACCEPT tensor-wasm ")
+        .and_then(|n| n.parse::<usize>().ok())
+        .filter(|&n| n > 0 && n <= 8 * 1024 * 1024)
+        .ok_or("missing independent tensor verdict")?;
+    if result != format!("TENET_ACCEPT tensor-wasm {size}") {
+        return Err("invalid independent tensor verdict".into());
+    }
+    Ok(format!(
+        "verified tensor {} (direct Wasm, {size} bytes)",
+        o.entry
     ))
 }
 
@@ -188,6 +239,20 @@ impl Reviewer {
     }
 
     fn new(binary64: bool) -> Result<Self> {
+        if binary64 {
+            Self::with_model(
+                tenet::float_model(),
+                include_str!("../../../verifier/FloatMain.lean"),
+            )
+        } else {
+            Self::with_model(
+                tenet::verdict_model(),
+                include_str!("../../../verifier/Main.lean"),
+            )
+        }
+    }
+
+    fn with_model(model: String, driver: &str) -> Result<Self> {
         let lean = env::var("SATOR_LEAN").unwrap_or_else(|_| "lean".into());
         let lean = if Path::new(&lean).components().count() > 1 {
             absolute(&lean)?
@@ -202,17 +267,6 @@ impl Reviewer {
         {
             return Err("verification requires Lean 4.36.0".into());
         }
-        let (model, driver) = if binary64 {
-            (
-                tenet::float_model(),
-                include_str!("../../../verifier/FloatMain.lean"),
-            )
-        } else {
-            (
-                tenet::verdict_model(),
-                include_str!("../../../verifier/Main.lean"),
-            )
-        };
         fs::write(checker.stage.0.join("Verdict.lean"), model)
             .and_then(|()| fs::write(checker.stage.0.join("Main.lean"), driver))
             .map_err(|e| e.to_string())?;

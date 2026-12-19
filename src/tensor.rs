@@ -19,6 +19,7 @@ mod ptx;
 mod standalone;
 
 pub use parse::parse;
+pub(crate) use portable::{tensor_model, Review};
 pub use ptx::PtxLaunch;
 
 type Result<T> = std::result::Result<T, String>;
