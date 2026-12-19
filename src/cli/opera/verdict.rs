@@ -58,6 +58,18 @@ fn unified(o: &Options, compiler: &str, wasm: &str, files: &[String]) -> Result<
                 include_bytes!("../../../opera/text.sator").as_slice(),
             ),
             (
+                "linux.sator",
+                include_bytes!("../../../opera/linux.sator").as_slice(),
+            ),
+            (
+                "ptx.sator",
+                include_bytes!("../../../opera/ptx.sator").as_slice(),
+            ),
+            (
+                "verilog.sator",
+                include_bytes!("../../../opera/verilog.sator").as_slice(),
+            ),
+            (
                 "ptx64.sator",
                 include_bytes!("../../../opera/ptx64.sator").as_slice(),
             ),
@@ -81,6 +93,7 @@ fn unified(o: &Options, compiler: &str, wasm: &str, files: &[String]) -> Result<
             fs::write(root.join(name), bytes).map_err(|e| e.to_string())?;
         }
         match target {
+            _ if !o.binary64 => target.name(),
             Standalone::Elf => "elf64",
             Standalone::Verilog => "rtl64",
             Standalone::Ptx => "ptx64",
@@ -129,13 +142,25 @@ fn unified(o: &Options, compiler: &str, wasm: &str, files: &[String]) -> Result<
     let snapshots = (0..files.len())
         .map(|i| path(&format!("{i}.sator")))
         .collect::<Result<Vec<_>>>()?;
+    let application = Reviewer::new(o.binary64, o.kernel_wasm)?;
+    let mut web = None;
+    if direct.standalone.is_some() && !o.binary64 {
+        let target = direct.standalone.take();
+        web = Some(application.verify("--direct-wasm", &direct, 1, &snapshots)?);
+        direct.wasm_file = None;
+        direct.standalone = target;
+    }
     let dir = if let Some((target, file)) = &mut direct.standalone {
         *file = path("target.bin")?;
         format!("--direct-{}", target.name())
     } else {
         "--direct-wasm".to_owned()
     };
-    Reviewer::new(o.binary64, o.kernel_wasm)?.verify(&dir, &direct, 1, &snapshots)
+    let laws = application.verify(&dir, &direct, 1, &snapshots)?;
+    if web.is_some_and(|count| count != laws) {
+        return Err("Wasm and target law counts differ".into());
+    }
+    Ok(laws)
 }
 
 pub(in crate::cli) fn run(o: &Options) -> Result<String> {
@@ -151,7 +176,6 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
             || o.self_host
             || o.tensor_wasm
             || o.evidence.is_some()
-            || (o.standalone.is_some() && !o.binary64)
             || o.wasm_file.is_none()
             || (!o.binary64 && !o.args.is_empty()))
     {
@@ -171,7 +195,7 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
                         .into(),
                 );
             }
-        } else if o.wasm_file.is_some()
+        } else if (o.wasm_file.is_some() && o.unified_wasm.is_none())
             || o.binary64
             || o.kernel_wasm
             || o.tensor_wasm
@@ -274,7 +298,7 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
             ));
         }
         return Ok(format!(
-            "verified scalar {} ({n} {}, {})",
+            "verified scalar {} ({n} {}, {}){traced}",
             o.entry,
             if n == 1 { "law" } else { "laws" },
             target.description()

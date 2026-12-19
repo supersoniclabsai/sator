@@ -8,7 +8,7 @@ open Sator.OperaPipeline
 open Lean in
 run_cmd do
   for decl in [`Sator.OperaPipeline.Trace.sound, `Sator.OperaPipeline.Trace.scalar_sound,
-               `Sator.OperaPipeline.rebuilt_scalar,
+               `Sator.OperaPipeline.Trace.scalar_writer, `Sator.OperaPipeline.rebuilt_scalar,
                `Sator.OperaPipeline.rebuilt_binary64, `Sator.OperaPipeline.rebuilt_device64,
                `Sator.OperaPipeline.kernel_application,
                `Sator.OperaPipeline.linked_sound, `Sator.OperaPipeline.build_sound,
@@ -111,6 +111,19 @@ def finishWasm (mode src : String) (contracts : List String) (bytes : List UInt8
     IO.FS.writeBinFile "review/application.wasm" provided
     IO.println s!"OPERA_REVIEWED {mode} {contracts.length}"
 
+def finishTarget (mode src : String) (contracts : List String) (wasm image : List UInt8)
+    (artifact target : Option String) (library : ByteArray := ByteArray.empty) : IO Unit := do
+  if let some file := target then
+    let raw ← readArtifact file
+    unless raw == (ByteArray.mk image.toArray ++ library) do
+      throw (IO.userError "supplied device artifact differs from unified compilation")
+    IO.FS.createDirAll "review"
+    IO.FS.writeBinFile "review/target.bin" raw
+    return ← finishWasm mode src contracts wasm artifact
+  IO.FS.writeBinFile "intermediate.wasm" ⟨wasm.toArray⟩
+  IO.FS.writeBinFile "candidate.bin" ⟨image.toArray⟩
+  IO.println s!"OPERA_CANDIDATE {mode} {image.length} {wasm.length}"
+
 def main (args : List String) : IO Unit := do
   let root :: mode :: src :: entry :: paths := args | throw (IO.userError "expected OPERA directory, mode, source, entry")
   let (seed,unified,artifact,paths) := match paths with
@@ -119,13 +132,14 @@ def main (args : List String) : IO Unit := do
     | "--review-unified" :: file :: wasm :: rest => (none,some file,some wasm,rest)
     | _ => (none,none,none,paths)
   let device := ["ptx64","rtl64","elf64"].contains mode
+  let scalarTarget := unified.isSome && ["elf","ptx","verilog"].contains mode
   let (target,paths) := match paths with
     | "--device" :: file :: rest => (some file,rest)
     | _ => (none,paths)
-  if target.isSome != (artifact.isSome && device) then
+  if target.isSome != (artifact.isSome && (device || scalarTarget)) then
     throw (IO.userError "missing or unexpected unified target")
-  if unified.isSome && !device && !["linked","binary64","kernel"].contains mode then
-    throw (IO.userError "expected unified Wasm or binary64 output")
+  if unified.isSome && !device && !scalarTarget && !["linked","binary64","kernel"].contains mode then
+    throw (IO.userError "unsupported unified compilation mode")
   unless paths.length < 64 do throw (IO.userError "too many contracts")
   let contracts ← paths.mapM (fun p => readSource (System.FilePath.mk p))
   let dir := System.FilePath.mk root
@@ -154,21 +168,12 @@ def main (args : List String) : IO Unit := do
     | .error e => throw (IO.userError ("compilation rejected: " ++ e))
     | .ok (wasm,image) =>
       checkUnified dir unified "binary64" text entry contracts wasm (some (writer,method))
-      if let some file := target then
-        let raw ← readArtifact file
-        let expected : ByteArray := ⟨image.toArray⟩
-        let full ← if mode == "rtl64" then do
-          let top ← IO.FS.readBinFile (dir / "fpu64.v")
-          let rom ← IO.FS.readBinFile (dir / "rtl64.v")
-          pure (expected ++ top ++ rom)
-        else pure expected
-        unless raw == full do throw (IO.userError "supplied device artifact differs from unified compilation")
-        IO.FS.createDirAll "review"
-        IO.FS.writeBinFile "review/target.bin" raw
-        return ← finishWasm mode text contracts wasm artifact
-      IO.FS.writeBinFile "intermediate.wasm" ⟨wasm.toArray⟩
-      IO.FS.writeBinFile "candidate.bin" ⟨image.toArray⟩
-      return ← IO.println s!"OPERA_CANDIDATE {mode} {image.length} {wasm.length}"
+      let library ← if mode == "rtl64" && target.isSome then do
+        let top ← IO.FS.readBinFile (dir / "fpu64.v")
+        let rom ← IO.FS.readBinFile (dir / "rtl64.v")
+        pure (top ++ rom)
+      else pure ByteArray.empty
+      return ← finishTarget mode text contracts wasm image artifact target library
   let (reader,writer) ← match mode with
     | "linked" | "elf" =>
       let writer := if mode == "elf" then "linux.sator" else "wasm.sator"
@@ -186,5 +191,13 @@ def main (args : List String) : IO Unit := do
   match build reader writer text entry contracts with
   | .error e => throw (IO.userError ("compilation rejected: " ++ e))
   | .ok bytes =>
+    if scalarTarget then
+      let some w := writer | throw (IO.userError "missing scalar writer")
+      let wasmWriter ← readSource (dir / "wasm.sator")
+      match build reader (some wasmWriter) text entry contracts with
+      | .error e => throw (IO.userError ("Wasm compilation rejected: " ++ e))
+      | .ok wasm =>
+        checkUnified dir unified "linked" text entry contracts wasm (some (w,"compile"))
+        return ← finishTarget mode text contracts wasm bytes artifact target
     checkUnified dir unified mode text entry contracts bytes
     finishWasm mode text contracts bytes artifact

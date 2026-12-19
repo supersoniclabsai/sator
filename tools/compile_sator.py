@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import tempfile
 
-from verify import hardware, verifier
+from verify import hardware, require_scalar_wasm, verifier
 
 
 def main():
@@ -29,8 +29,6 @@ def main():
     args = parser.parse_args()
     if args.kernel and (args.binary64 or args.contract):
         parser.error("--kernel excludes --binary64 and contracts")
-    if args.unified_wasm is not None and not args.binary64 and (args.elf or args.verilog or args.ptx):
-        parser.error("--unified-wasm requires Wasm or binary64 output")
     if args.replay and not args.kernel:
         parser.error("--replay requires --kernel")
     if args.output.exists() or args.output.is_symlink():
@@ -63,7 +61,8 @@ def main():
             data = compile_source(program, args.entry, mode, contracts,
                                   compiler_wasm=None if args.kernel else args.compiler_wasm,
                                   unified_wasm=args.unified_wasm)
-        if device:
+        scalar_pair = args.unified_wasm is not None and mode in ("elf", "verilog", "ptx")
+        if device or scalar_pair:
             data, wasm = data
             if device == "verilog":
                 data += hardware()
@@ -83,6 +82,8 @@ def main():
                                wasm=intermediate, **{device: candidate})
                 kind = "direct-binary64-" + device
             elif mode in ("elf", "verilog", "ptx"):
+                if scalar_pair:
+                    require_scalar_wasm(check(None, args.entry, [program], contracts, wasm=intermediate))
                 result = check(None, args.entry, [program], contracts, **{mode: candidate})
                 kind = "direct-" + mode
             else:
@@ -104,6 +105,8 @@ def main():
         print("Lean replay reproduced the unified compiler and the application Wasm")
         if device:
             print("Lean replay reproduced the binary64 writer")
+        if scalar_pair:
+            print("Lean replay reproduced the scalar writer from the same MIR")
     print(result.stdout, end="")
     print(f"OPERA wrote {args.output} ({len(data)} bytes)")
 
