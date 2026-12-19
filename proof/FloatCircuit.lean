@@ -66,8 +66,7 @@ structure State where
 
 -- A step runs to the next fetch. Multi-cycle arithmetic uses the
 -- register ALU specification. The hardware timing is deliberately hidden.
-def step (code : Rom) (s : State) : Option (Bits ⊕ State) := do
-  let instr ← code[s.pc]?
+def issue (instr : Instruction) (s : State) : Option (Bits ⊕ State) := do
   let arg := instr.arg.toNat
   let sp := s.mem.size
   let next := {s with pc := s.pc + 1}
@@ -107,6 +106,9 @@ def step (code : Rom) (s : State) : Option (Bits ⊕ State) := do
     guard ((op != 0x86 && op != 0x88) || y == 32)
     let v ← alu.eval x y z
     return .inr {next with mem := (s.mem.extract 0 i).push v}
+
+def step (code : Rom) (s : State) : Option (Bits ⊕ State) := do
+  issue (← code[s.pc]?) s
 
 def execute (code : Rom) : Nat → State → Option Bits
   | 0, _ => none
