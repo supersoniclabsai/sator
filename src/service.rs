@@ -20,12 +20,24 @@ type Result<T> = std::result::Result<T, String>;
 
 const MAX_SOURCE: usize = 16 * 1024 * 1024;
 const MAX_ROUTES: usize = 64;
-const MAX_PARAMS: usize = 64;
 
 pub struct Service {
     program: Program,
     routes: HashMap<String, Routes>,
     handlers: Vec<Function>,
+}
+
+impl form::Signature for Function {
+    fn arity(&self) -> usize {
+        self.params.len()
+    }
+
+    fn slot(&self, key: &[u8]) -> Option<(usize, Ty)> {
+        self.params
+            .iter()
+            .enumerate()
+            .find_map(|(i, (name, ty))| (name.as_bytes() == key).then_some((i, *ty)))
+    }
 }
 
 pub struct Router<'a> {
@@ -187,7 +199,7 @@ fn prepare(sources: &[(&str, &str)], contracts: Option<&[(&str, &str)]>) -> Resu
             continue;
         }
         let method = program.function(spec.name).map_err(|e| spec.error(e))?;
-        if method.params.len() > MAX_PARAMS
+        if method.params.len() > form::MAX_PARAMS
             || method.params.iter().any(|(name, _)| name.len() > MAX_NAME)
         {
             return Err(spec.error("handler signature exceeds request limits"));

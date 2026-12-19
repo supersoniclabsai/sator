@@ -128,7 +128,7 @@ python3 tools/verify.py examples/checked64/tree.sator --binary64 --contract exam
   --unified-wasm portable.wasm --wasm tree.wasm --ptx tree.ptx --result 33153 --arg 257 --arg 1.0000000000000002
 ```
 
-For the six [direct F64 operations](../research/independent-verification.md#universal-binary64-arithmetic-translations),
+For [F64 arithmetic chains and direct min/max](../research/independent-verification.md#universal-binary64-arithmetic-translations),
 pass `--all-inputs` without a contract, result or arguments. This checks
 the selected device artifact and the Wasm for every pair of input bits.
 Use `--all-targets ELF PTX VERILOG` with `--wasm` and `--unified-wasm`
@@ -144,10 +144,23 @@ reviewer. See [what remains trusted](../research/independent-verification.md#uni
 
 ## Checked four-target builds
 
-Use the [portable compiler](#portable-compiler-with-device-writers)
-to build a fresh directory. The build needs Python, Lean and a reviewed
-checkout. OPERA runs inside the Lean machine. The command writes
-`app.wasm`, `app.elf`, `app.ptx` and `app.v` only after a joint verdict.
+Start with Python, Lean 4.36.0 and a reviewed checkout. This builds
+OPERA itself from SATOR and uses its translated methods to compile the
+application. It requires no bootstrap binary, Node or Rust toolchain.
+The output directory must be new.
+
+```sh
+export SATOR_LEAN="$(elan which lean)"
+python3 tools/compile_sator.py examples/linked/main.sator --contract examples/linked/spec.sator \
+  --from-source --all-targets -o build
+```
+
+After the joint verdict, `build/` contains `portable.wasm`, `app.wasm`,
+`app.elf`, `app.ptx` and `app.v`. The same option supports both binary64
+modes below. To reuse a [portable compiler](#portable-compiler-with-device-writers)
+instead, supply its path with `--unified-wasm`. This publishes only the
+four application files. The following example uses `portable.wasm` in
+the current directory.
 
 ```sh
 export SATOR_LEAN="$(elan which lean)"

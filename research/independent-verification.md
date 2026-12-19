@@ -476,8 +476,9 @@ physical routing and actual devices outside the theorem.
 
 [Checked four-target builds](../opera/README.md#checked-four-target-builds)
 and `tenet verify --all-targets ELF PTX VERILOG` use the same joint checks.
-The caller supplies one source, the complete portable compiler, an entry
-and optionally up to 63 contract files. Verification additionally requires
+The caller supplies one source, an entry and optionally up to 63 contract
+files. A build can construct the portable compiler with `--from-source`
+or reuse an existing one. Verification additionally requires
 the application Wasm and all three device files in the indicated order.
 Both launchers use a single read of each input and one compiler identity.
 
@@ -494,9 +495,26 @@ Both launchers use a single read of each input and one compiler identity.
   arguments and result to the same decoded Wasm, ELF, PTX schedule and
   circuit ROM. Every F64 contract holds **at this invocation**. The
   independent reader rejects unsupported methods. The separate
-  `--all-inputs` mode below is restricted to six direct operations.
+  `--all-inputs` mode below covers arithmetic chains and direct min/max.
 
-For a build, [candidate_sound](../proof/OperaCandidate.lean) checks
+With `--from-source`, [rebuildFiles](../proof/OperaSourceBuild.lean)
+translates the reviewed SATOR compiler once in Lean, runs its `compile`
+entry on its own source, then invokes the same methods four times on
+the client program. The generated compiler and application files are
+private candidates. The joint verifier independently decodes the new
+compiler and checks all five files before publication.
+
+[Reconstruction theorems](../proof/OperaReproducible.lean) cover both
+ways of building. For fixed compiler and client text, entry, family and
+RTL library, any accepted tuple of compiler, Wasm, ELF, PTX and Verilog
+bytes equals the result of `rebuildFiles`. Scalar acceptance includes
+the proof of the returned laws. Contracts and observations can prevent
+acceptance. They cannot select a different tuple. In particular, a
+successful F64 observation and a successful universal review for the
+same configuration must agree byte for byte. This says nothing about
+termination or success on arbitrary inputs.
+
+For builds using an existing compiler, [candidate_sound](../proof/OperaCandidate.lean) checks
 the portable module against the reviewed compiler before running its
 decoded instructions. It proves the private bytes preserve each compiler
 result plus the supplied suffix, which is empty except for the F64 RTL
@@ -519,10 +537,30 @@ compare outputs with Node and require rejection before publication.
 
 ## Universal binary64 arithmetic translations
 
-Use `--all-inputs` to check the direct Wasm translation of a kernel
-returning `x + y`, `x - y`, `x * y`, `x / y`, `min(x, y)` or `max(x, y)`.
-Both parameters and the result must be F64. The operands must be the
-distinct parameters in declaration order. Select one export per module from the
+Use `--all-inputs` for an entry with two distinct F64 parameters and an
+F64 result. Write the parameters as `x` and `y` in declaration order.
+The body must be a single return. The checker recognizes `min(x, y)`,
+`max(x, y)` and arithmetic chains starting with `x`. Each step can
+negate the previous result, take its absolute value or square root,
+or combine it with `x`, `y` or a binary64 literal on the right using
+`+`, `-`, `*` or `/`. Up to 120 steps are checked. The reader separately
+limits recursive parsing to depth 48 and the evaluation tree to depth 128.
+
+For example, [chain64](../examples/chain64/main.sator) computes
+`sqrt(abs((x - y) * 2.0f64))`. Its `scaled` function illustrates why
+the intermediate rounding of `x * 1.0000000000000002f64` must occur
+before subtracting `x`. The proof uses each operation in the source
+order. It gives no permission to fuse operations or reorder additions.
+
+```sh
+export SATOR_LEAN="$(elan which lean)"
+src=examples/chain64/main.sator
+python3 tools/compile_sator.py "$src" --binary64 --all-inputs --from-source --all-targets -o chain
+target/debug/tenet verify "$src" --binary64 --all-inputs --unified-wasm chain/portable.wasm \
+  --wasm chain/app.wasm --all-targets chain/app.elf chain/app.ptx chain/app.v
+```
+
+For a single output, select one export per module from the
 [arithmetic](../examples/arithmetic64/main.sator) or
 [extrema](../examples/extrema64/main.sator) examples.
 
@@ -561,7 +599,17 @@ arithmetic and normalization instructions. For every pair of 64-bit
 patterns it relates the ordinary source evaluator to the ordinary
 decoded Wasm machine with canonical NaN observation at return.
 
-Each device check uses the very same operator witness as the source
+[Chain.recognize_sound](../proof/FloatChain.lean) proves that reconstructing
+the accepted steps returns the exact parsed expression. The
+[source proof](../proof/FloatChainEval.lean) accounts for recursion
+depth and work budget. The [Wasm proof](../proof/FloatChainWasm.lean)
+runs the steps in the opposite order to the outermost-first tree walk.
+The device proofs carry the accumulator on the stack for x86 and ROM,
+and in register zero for PTX. The [chain tests](../tools/check_chain64.py)
+replace an internal literal, then substitute both the whole valid
+compilation and each different file individually.
+
+Each device check uses the same operation sequence as the source
 and Wasm check. The following results apply to the selected entry.
 
 * [PTX](../proof/FloatPtxPrimitive.lean) reconstructs the register
@@ -609,8 +657,8 @@ synthetic module, runs it to observe the changed sign and requires
 the independent verifier to reject it.
 
 This mode rejects contracts, result observations and
-unsupported shapes including reversed operands, calls and nested
-expressions. Use the invocation checker below for those source forms
+unsupported shapes including `y - x`, `x + (y * x)`, calls to other
+methods, nested min/max, local bindings, branches and recursion. Use the invocation checker below for those source forms
 within its accepted subset.
 
 ## Binary64 kernels

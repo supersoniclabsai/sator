@@ -64,6 +64,26 @@ def extrema (small : Bool) :=
   [rd 0,rd 1,wr 3,wr 2,rd 2,rd 3,rd 2,rd 3,.ucomisd small 0x93 0x89 0xf8,
     rd 3,rd 3,.ucomisd false 0x95 0x9a 8,.binary 9,.cmov] ++ publish
 
+def chainInput : Machine.Chain.Arg → Group
+  | .first => rd 0
+  | .second => rd 1
+  | .literal v => .imm v
+
+def chainOp : Machine.Chain.Binary → Group
+  | .add => .binary 0x58
+  | .sub => .binary 0x5c
+  | .mul => .binary 0x59
+  | .div => .binary 0x5e
+
+def chainSteps : Machine.Chain.Action → List Group
+  | .binary b r => [chainInput r,chainOp b]
+  | .neg => [.unary 0x7f]
+  | .abs => [.unary 0x77]
+  | .sqrt => [.unary 0x51]
+
+def chainCode (path : Machine.Chain.Path) :=
+  rd 0 :: (path.steps.reverse.flatMap chainSteps ++ publish)
+
 def body : Op → List Group
   | .add => arithmetic 0x58
   | .sub => arithmetic 0x5c
@@ -71,6 +91,7 @@ def body : Op → List Group
   | .div => arithmetic 0x5e
   | .minimum => extrema true
   | .maximum => extrema false
+  | .chain p => chainCode p
 
 theorem select_ok (small : Bool) (x y : Bits) :
     block (extrema small) #[x,y,0,0,0,0] 1999999
@@ -114,9 +135,36 @@ theorem select_ok (small : Bool) (x y : Bits) :
   refine more #[x,y,x,y,0,0,Gpu.Primitive.pick small x y] (cmov _ _ _ _ _ _ _) ?_
   exact publish_ok _ _ _ _ _ 1999977
 
+theorem chain_run (x y z : Bits) (xs : List Machine.Chain.Action)
+    (fuel : Nat) (enough : xs.length * 2 + 8 ≤ fuel) :
+    block (xs.flatMap chainSteps ++ publish) #[x,y,0,0,0,0,z] fuel
+      (observe (Machine.Chain.run x y z xs)) := by
+  induction xs generalizing z fuel with
+  | nil =>
+    obtain ⟨n,rfl⟩ : ∃ n, fuel = n+8 := ⟨fuel-8,by omega⟩
+    exact publish_ok x y 0 0 z n
+  | cons step xs ih =>
+    rw [List.length_cons] at enough
+    obtain ⟨n,rfl⟩ : ∃ n, fuel = n+2 := ⟨fuel-2,by omega⟩
+    rw [List.flatMap_cons,List.append_assoc]
+    cases step with
+    | binary b r =>
+      refine more #[x,y,0,0,0,0,z,r.value x y] (by intro; cases r <;> rfl) ?_
+      refine more _ ?_ (ih (b.apply z (r.value x y)) n (by omega))
+      intro; cases b <;> rfl
+    | neg => exact more _ (fun _ => rfl) (ih (Soft64.neg z) (n+1) (by omega))
+    | abs => exact more _ (fun _ => rfl) (ih (Soft64.abs z) (n+1) (by omega))
+    | sqrt => exact more _ (fun _ => rfl) (ih (Soft64.sqrt z) (n+1) (by omega))
+
 theorem body_ok (o : Op) (x y : Bits) :
     block (body o) #[x,y,0,0,0,0] 1999999 (observe (eval o x y)) := by
   cases o
+  case chain path =>
+    have bound := path.bound
+    refine more #[x,y,0,0,0,0,x] (fun _ => rfl) ?_
+    change block _ _ _ (observe (Machine.Chain.result x y path.steps))
+    rw [← Machine.Chain.run_reverse]
+    exact chain_run x y x _ _ (by rw [List.length_reverse]; omega)
   case minimum => exact select_ok true x y
   case maximum => exact select_ok false x y
   all_goals

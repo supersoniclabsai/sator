@@ -71,11 +71,12 @@ impl Worker<'_> {
         let (path, query) = target
             .split_once('?')
             .map_or((target, None), |(p, q)| (p, Some(q)));
-        if !valid_path(path) || target.contains('#') {
+        if target.contains('#') {
             return Response::error(400);
         }
+        // Every key passed valid_path when the checked table was built.
         let Some(routes) = self.router.service.routes.get(path) else {
-            return Response::error(404);
+            return Response::error(if valid_path(path) { 404 } else { 400 });
         };
         let index = match method {
             "GET" => routes.get,
@@ -102,21 +103,26 @@ impl Worker<'_> {
             return Response::error(500);
         };
         let ret = f.ret;
-        let Some(args) = form::bind(&f.params, fields) else {
+        let mut storage = [0; form::MAX_PARAMS];
+        let Some(args) = form::bind(f, fields, &mut storage) else {
             return Response::error(400);
         };
-        let Some(result) = self.execute(index, &args) else {
+        let Some(result) = self.execute(index, args) else {
             return Response::error(500);
         };
-        let value = match (ret, result) {
-            (Ty::U32, v) => v.to_string(),
-            (Ty::Bool, 0) => "false".into(),
-            (Ty::Bool, 1) => "true".into(),
+        let mut body = String::with_capacity(24);
+        match (ret, result) {
+            (Ty::U32, v) => {
+                use std::fmt::Write;
+                let _ = write!(body, "{{\"result\":{v}}}");
+            }
+            (Ty::Bool, 0) => body.push_str("{\"result\":false}"),
+            (Ty::Bool, 1) => body.push_str("{\"result\":true}"),
             (Ty::Bool, _) => return Response::error(500),
         };
         Response {
             status: 200,
-            body: format!("{{\"result\":{value}}}"),
+            body,
             allow: None,
         }
     }

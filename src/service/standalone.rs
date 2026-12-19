@@ -114,11 +114,24 @@ impl Service {
         }
         output.push_str("    let handlers=vec![\n");
         for (index, f) in self.handlers.iter().enumerate() {
-            output.push_str("        Handler { params: vec![");
-            for (name, t) in &f.params {
-                let _ = write!(output, "({},{}),", bytes(name), ty(*t));
+            let _ = writeln!(
+                output,
+                "        Handler {{ arity:{}, lookup: |key| match key {{",
+                f.params.len()
+            );
+            for (slot, (name, t)) in f.params.iter().enumerate() {
+                let _ = writeln!(
+                    output,
+                    "            {:?} => Some(({slot},{})),",
+                    name.as_bytes(),
+                    ty(*t)
+                );
             }
-            let _ = writeln!(output, "], ret:{}, run:st_{index} }},", ty(f.ret));
+            let _ = writeln!(
+                output,
+                "            _ => None,\n        }}, ret:{}, run:st_{index} }},",
+                ty(f.ret)
+            );
         }
         output.push_str("    ];\n    Ok(Service { routes, handlers })\n}\n");
         let _ = writeln!(

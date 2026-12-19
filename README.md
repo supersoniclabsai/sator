@@ -284,15 +284,19 @@ and [binary64](opera/README.md#unified-binary64-targets) examples check
 a Linux ELF, PTX or Verilog file alongside the application Wasm.
 Binary64 laws cover the supplied invocation.
 [Universal arithmetic review](research/independent-verification.md#universal-binary64-arithmetic-translations)
-checks direct F64 addition, subtraction, multiplication, division,
-minimum and maximum for every input pair. It checks Wasm alone or with
+checks [F64 chains](examples/chain64/main.sator) of up to 120 ordered
+operations for every input pair. It supports addition, subtraction,
+multiplication, division, negation, absolute value and square root,
+plus direct minimum and maximum. It checks Wasm alone or with
 a matching Linux x86-64 ELF, PTX or Verilog file. With the
 [portable compiler](opera/README.md#portable-compiler-with-device-writers),
 [`--all-targets ELF PTX VERILOG`](opera/README.md#checked-four-target-builds)
 checks all four outputs and the compiler traces together in Lean. The
 same option also supports linked scalar laws and a concrete binary64
 invocation with contracts. Use `compile_sator.py --all-targets` to build
-a checked directory with all four files.
+a checked directory with all four files. Add `--from-source` to build
+the portable compiler in the same command, starting with Python, Lean
+and the reviewed sources.
 
 ### What Lean checks
 

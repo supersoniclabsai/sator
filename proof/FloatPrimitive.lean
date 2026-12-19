@@ -1,6 +1,7 @@
-import FloatExtrema
+import FloatChainEval
+import FloatChainWasm
 
-/-! Universal agreement for a direct binary64 arithmetic entry.
+/-! Universal agreement for a binary64 arithmetic entry.
     Match both the independently read expression and the actual decoded
     machine instructions. The two executions include all bit patterns,
     with NaN normalization at the observable return boundary. -/
@@ -9,6 +10,7 @@ open Binary64
 
 inductive Op where
   | add | sub | mul | div | minimum | maximum
+  | chain (path : Chain.Path)
   deriving DecidableEq
 
 def symbol : Op → String
@@ -18,6 +20,7 @@ def symbol : Op → String
   | .div => "/"
   | .minimum => "min"
   | .maximum => "max"
+  | .chain _ => ""
 
 def eval : Op → Bits → Bits → Bits
   | .add => Soft64.add
@@ -26,14 +29,17 @@ def eval : Op → Bits → Bits → Bits
   | .div => Soft64.div
   | .minimum => Soft64.minimum
   | .maximum => Soft64.maximum
+  | .chain p => fun x y => Chain.result x y p.steps
 
 def selector : Op → Bool
   | .minimum | .maximum => true
   | _ => false
 
 def expression (op : Op) (a b : String) : Term :=
-  if selector op then .apply 64 (symbol op) [.var 64 a,.var 64 b]
-  else .binary 64 (symbol op) (.var 64 a) (.var 64 b)
+  match op with
+  | .chain p => Chain.expr a b p.steps
+  | _ => if selector op then .apply 64 (symbol op) [.var 64 a,.var 64 b]
+    else .binary 64 (symbol op) (.var 64 a) (.var 64 b)
 
 def pairResult (name : String) (args : Eval (List Nat)) : Eval Nat := do
   tick
@@ -57,6 +63,11 @@ theorem source_run (fs : List Function) (f : Function) (op : Op) (a b : String)
     (params : f.decl.args = [(a,64),(b,64)]) (body : f.body = .ret (expression op a b))
     (distinct : a ≠ b) (x y : Bits) :
     applyMethod fs f [x.toNat,y.toNat] = .ok (eval op x y).toNat := by
+  have nested (p : Chain.Path) (eq : op = .chain p) :
+      applyMethod fs f [x.toNat,y.toNat] = .ok (eval op (bits x.toNat) (bits y.toNat)).toNat := by
+    subst op
+    simp only [bits,BitVec.ofNat_toNat]
+    exact Chain.source_run fs f p a b params body distinct x y
   unfold applyMethod
   rw [params,body]
   have getA : ([(a,x.toNat),(b,y.toNat)] : Env).lookup a = some x.toNat := by simp
@@ -66,6 +77,10 @@ theorem source_run (fs : List Function) (f : Function) (op : Op) (a b : String)
   refine Eq.trans (b := Except.ok (eval op (bits x.toNat) (bits y.toNat)).toNat) ?_ ?_
   · cases op <;> simp only [List.map_cons,List.map_nil,List.zip_cons_cons,List.zip_nil_left,
       FloatSource.execute,expression,selector,symbol,Bool.false_eq_true,ite_true,ite_false]
+    case chain p =>
+      have h := nested p rfl
+      simpa only [applyMethod,params,body,expression,List.map_cons,List.map_nil,List.zip_cons_cons,
+        List.zip_nil_left,FloatSource.execute] using h
     case minimum =>
       change (pairResult "min" ([Term.var 64 a,.var 64 b].mapM
         (evaluate (invoke fs 128) 127 [(a,x.toNat),(b,y.toNat)]))).run' 100000 = _
@@ -95,6 +110,7 @@ def code : Op → List Ins
   | .div => arithmetic 0xa3
   | .minimum => Extrema.selectCode true ++ Extrema.publish
   | .maximum => Extrema.selectCode false ++ Extrema.publish
+  | .chain p => Chain.code p
 
 def slots : List Value := Extrema.slots
 
@@ -105,6 +121,7 @@ theorem machine_run (fs : Array Func) (op : Op) (x y : Bits) :
   cases op
   case minimum => exact Extrema.run fs true x y
   case maximum => exact Extrema.run fs false x y
+  case chain p => exact Chain.code_ok fs x y p
   all_goals rw [← finish_ok]; rfl
 
 theorem input_ok (x : Bits) : input 0x7c x.toNat = some (.double x) := by
@@ -121,26 +138,71 @@ theorem file_run {file : WasmBytes.Data} {name : String} {m : Module} {op : Op}
   subst stack
   simp [runModule,decoded,chosen,method,input_ok,ran,Value.ty,guard]
 
-def sourceGate (op : Op) (f : Function) : Bool :=
-  match f.decl.args, f.body with
-  | [(a,64),(b,64)], .ret (.binary 64 s (.var 64 p) (.var 64 q)) =>
-    a != b && p == a && q == b && s == symbol op && f.decl.ret == 64 && selector op == false
-  | [(a,64),(b,64)], .ret (.apply 64 s [.var 64 p,.var 64 q]) =>
-    a != b && p == a && q == b && s == symbol op && f.decl.ret == 64 && selector op == true
-  | _,_ => false
+def candidates (a b : String) (t : Term) : List Op :=
+  match t with
+  | .binary 64 s (.var 64 x) (.var 64 y) =>
+    if x == a && y == b then [Op.add,.sub,.mul,.div].filter (fun o => symbol o == s)
+    else ((Chain.recognize a b t).map Op.chain).toList
+  | .apply 64 "min" [.var 64 x,.var 64 y] => if x == a && y == b then [.minimum] else []
+  | .apply 64 "max" [.var 64 x,.var 64 y] => if x == a && y == b then [.maximum] else []
+  | _ => ((Chain.recognize a b t).map Op.chain).toList
+
+theorem parsed_chain {a b : String} {t : Term} {op : Op}
+    (h : op ∈ ((Chain.recognize a b t).map Op.chain).toList) : t = expression op a b := by
+  cases parsed : Chain.recognize a b t with
+  | none => simp [parsed] at h
+  | some p =>
+    simp [parsed] at h
+    subst op
+    exact Chain.recognize_sound parsed
+
+theorem reconstructed {a b : String} {t : Term} {op : Op}
+    (h : op ∈ candidates a b t) : t = expression op a b := by
+  unfold candidates at h
+  split at h
+  · split at h
+    · rename_i same
+      simp only [Bool.and_eq_true,beq_iff_eq] at same
+      obtain ⟨valid,eq⟩ := List.mem_filter.mp h
+      rw [same.1,same.2,← beq_iff_eq.mp eq]
+      simp only [List.mem_cons,List.not_mem_nil,or_false] at valid
+      rcases valid with rfl|rfl|rfl|rfl <;> rfl
+    exact parsed_chain h
+  · split at h
+    · rename_i same
+      simp only [Bool.and_eq_true,beq_iff_eq] at same
+      simp only [List.mem_singleton] at h
+      rw [same.1,same.2,h]; rfl
+    contradiction
+  · split at h
+    · rename_i same
+      simp only [Bool.and_eq_true,beq_iff_eq] at same
+      simp only [List.mem_singleton] at h
+      rw [same.1,same.2,h]; rfl
+    contradiction
+  · exact parsed_chain h
+
+def operations (f : Function) : List Op :=
+  match f.decl.args,f.body with
+  | [(a,64),(b,64)],.ret t =>
+    if a != b && f.decl.ret == 64 then candidates a b t else []
+  | _,_ => []
+
+def sourceGate (op : Op) (f : Function) : Bool := decide (op ∈ operations f)
 
 theorem source_sound {op : Op} {f : Function} (h : sourceGate op f) :
     f.decl.ret = 64 ∧ ∃ a b, f.decl.args = [(a,64),(b,64)] ∧ a ≠ b ∧
       f.body = .ret (expression op a b) := by
-  unfold sourceGate at h
-  split at h
-  all_goals try contradiction
-  all_goals
-    rename_i a b s p q args body
-    simp only [Bool.and_eq_true, bne_iff_ne, beq_iff_eq] at h
-    obtain ⟨⟨⟨⟨⟨ne,rfl⟩,rfl⟩,rfl⟩,ret⟩,shape⟩ := h
-    refine ⟨ret,_,_,args,ne,?_⟩
-    simp [body,expression,shape]
+  have ok : op ∈ operations f := of_decide_eq_true h
+  unfold operations at ok
+  split at ok
+  · rename_i a b t args body
+    split at ok
+    · rename_i valid
+      simp only [Bool.and_eq_true,bne_iff_ne,beq_iff_eq] at valid
+      exact ⟨valid.2,a,b,args,valid.1,body.trans (congrArg Tree.ret (reconstructed ok))⟩
+    contradiction
+  contradiction
 
 -- Compare only straight-line instructions. Reject calls and branches.
 def sameIns : Ins → Ins → Bool
@@ -177,7 +239,7 @@ theorem machine_sound {op : Op} {f : Func} (h : machineGate op f) : f = method o
   rfl
 
 /-- No contract or observation can stand in for the all-input translation.
-    The selected entry has exactly two F64 parameters, in operand order. -/
+    The selected entry has two F64 parameters and starts at the first one. -/
 def checkWith (accept : Op → Bool) (sources : List String) (name : String) (file : WasmBytes.Data) : Bool :=
   match read sources [] with
   | .error _ => false
@@ -189,7 +251,7 @@ def checkWith (accept : Op → Bool) (sources : List String) (name : String) (fi
       | none => false
       | some g =>
         f.decl.name == name && Web.image p name id == some file &&
-        [Op.add,.sub,.mul,.div,.minimum,.maximum].any (fun op => sourceGate op f && machineGate op g && accept op)
+        (operations f).any (fun op => machineGate op g && accept op)
     | _,_ => false
 
 theorem sound_with {accept : Op → Bool} {sources : List String} {name : String} {file : WasmBytes.Data}
@@ -212,8 +274,8 @@ theorem sound_with {accept : Op → Bool} {sources : List String} {name : String
   · contradiction
   rename_i g chosen
   simp only [Bool.and_eq_true,beq_iff_eq,List.any_eq_true] at ok
-  obtain ⟨⟨named,image⟩,op,_,⟨src,machine⟩,extra⟩ := ok
-  obtain ⟨ret,a,b,params,ne,body⟩ := source_sound src
+  obtain ⟨⟨named,image⟩,op,src,machine,extra⟩ := ok
+  obtain ⟨ret,a,b,params,ne,body⟩ := source_sound (op := op) (f := f) (decide_eq_true src)
   rw [machine_sound machine] at chosen
   exact ⟨p,_,f,op,extra,source,entry,named,ret,image,⟨a,b,params,ne,body⟩,fun x y =>
     ⟨source_run _ _ _ _ _ params body ne x y,file_run decoded chosen x y⟩⟩

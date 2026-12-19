@@ -75,6 +75,7 @@ def verifier(
 
         if emit:
             visit("OperaCandidate")
+            visit("OperaSourceBuild")
         if portable_scalar:
             visit("ScalarReplay")
             visit("OperaFiles")
@@ -276,12 +277,16 @@ def verifier(
             files = [Path(tmp, name) for name in ("app.wasm", "app.elf", "app.ptx", "app.v")]
             if any(f.exists() for f in files):
                 raise ValueError("expected a fresh portable output directory")
+            generated = compiler is None
+            image = Path(tmp, "portable.wasm") if generated else Path(compiler).absolute()
             p = run(*flags, "--run", ROOT / "verifier/PortableEmit.lean", ROOT / "opera",
-                    Path(source).absolute(), entry, Path(compiler).absolute(), mode)
-            if p.returncode or p.stdout != f"OPERA_CANDIDATES {mode} 4\n":
+                    Path(source).absolute(), entry, "--from-source" if generated else image, mode)
+            if p.returncode or p.stdout != f"OPERA_CANDIDATES {mode} {5 if generated else 4}\n":
                 raise SystemExit(p.stdout or "portable compilation failed")
-            result = review_portable(source, entry, compiler, *files, contracts=contracts, observation=observation)
+            result = review_portable(source, entry, image, *files, contracts=contracts, observation=observation)
             require_portable(result, portable, portable and observation is None, contracts)
+            if generated:
+                files.append(image)
             return result.stdout, {f.name: f.read_bytes() for f in files}
 
         if emit:
