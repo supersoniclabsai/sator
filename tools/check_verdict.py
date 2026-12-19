@@ -156,6 +156,10 @@ law product_bound(x: U8, y: U8)
 end
 """)
         check("widened products and masks", emit("dot", [dot], []), [dot], [], laws=2)
+        registers = ROOT / "tests/support/registers.sator"
+        for name in ("pressure", "spill"):
+            check(name, emit(name, [registers], [], "--entry", name),
+                  [registers], [], entry=name, laws=0)
         ripple = ROOT / "examples/adder/ripple.sator"
         contract = ROOT / "examples/adder/spec.sator"
         check("512 adder rows", emit("adder", [ripple], [contract], "--entry", "ripple"),

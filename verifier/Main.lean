@@ -136,15 +136,19 @@ def solve (ts : List Ty) (defs : String) (source : Body) : String := Id.run do
                   "xor_left","xor_right","lt_right","le_right","ne_right","ne_left",
                   "not_lt_left","not_le_left"]
     let lemmas := String.join (rules.map (",Sator.ArithmeticRewrite." ++ ·))
-    s := s ++ "  first\n  | rfl\n  | simp (disch := decide) " ++ common ++ lemmas ++ "] <;> grind\n  | "
-  else s := s ++ "  first | rfl | "
+    s := s ++ "  first\n  | simp (disch := decide) " ++ common ++ lemmas ++ "] <;> grind\n  | "
+  else s := s ++ "  "
   return s ++ "simp " ++ common ++ "] <;> grind\n"
 
 def replay (c : Candidate) (raw : Octets) : String := Id.run do
   let mut s := "import Verdict\nimport Lean\nopen Sator Sator.Core Sator.Laws Sator.Verdict\nopen scoped Sator.ArithmeticRewrite\nset_option maxRecDepth 16384\nset_option maxHeartbeats 10000000\nset_option linter.unusedSimpArgs false\n"
   s := s ++ s!"def ts : List Ty := {quoteTypes c.root.types}\ndef src : Body := {quoteBody c.root.body}\ndef dst : Body := {quoteBody c.target}\n"
   s := s ++ s!"def plan : Native.Plan := {quotePlan c.plan}\ndef raw : Octets := {quoteList toString raw}\n"
-  let (defs,proof) := (byTable c.root.types "src" c.root.body (some c.target)).getD
+  -- Use definitional equality only for identical schedules. Trying to
+  -- unfold two different execution trees can exhaust proof-search fuel.
+  let (defs,proof) := if schedule c.root.body == schedule c.target then
+    ("","by intro ρ good; rfl\n")
+  else (byTable c.root.types "src" c.root.body (some c.target)).getD
     ("",solve c.root.types "src,dst" c.root.body)
   s := s ++ defs ++ "theorem preservation : Refines (Models (CAbi.context ts)) src dst := " ++ proof
   s := s ++ "theorem payload : Native.Certified plan dst raw := " ++
