@@ -115,14 +115,34 @@ python3 tools/compile_sator.py examples/checked64/tree.sator --binary64 --unifie
   --result 33153 -o checked-tree.wasm
 ```
 
-[OperaUnified](../proof/OperaUnified.lean) relates both executions and
-the separate application verdict. Scalar laws cover modeled inputs.
-Binary64 laws apply to the supplied call. The scalar MIR comparison
-is on the separate pipeline. Only the final module is compared with
-the unified compiler. The trust boundary includes packaging the source,
-the reviewed checkout, the launcher and Lean. A host engine and its
-external execution remain outside the proof. For ELF, PTX and Verilog,
-use [stage rebuilding](#rebuilding-the-compiler-stages).
+To check existing artifacts, supply the original program, the compiler
+module and the application module separately. Use the unprefixed entry
+name. The following commands review the earlier Node outputs.
+
+```sh
+target/debug/tenet verify examples/linked/main.sator --contract examples/linked/spec.sator \
+  --unified-wasm unified.wasm --wasm linked.wasm
+target/debug/tenet verify examples/checked64/tree.sator --binary64 \
+  --contract examples/checked64/spec.sator --unified-wasm unified.wasm \
+  --wasm tree.wasm --result 33153 -- 257 1.0000000000000002
+python3 tools/verify.py examples/scan.sator --kernel --unified-wasm unified.wasm --wasm scan.wasm
+```
+
+Add [`--replay INPUT OUTPUT`](#replay-a-mutable-kernel) to the kernel
+command to check one call. Both launchers support all three modes.
+For binary64, Python takes one `--arg` per argument. Provide one application
+source and up to 63 contract files. Mutable bootstrap kernels exclude
+contracts. The unified option only handles direct Wasm and excludes
+`--compiler-wasm`, `--self-host`, tensors and evidence directories.
+
+[OperaUnified](../proof/OperaUnified.lean) relates the decoded compilation,
+the separate build and the application verdict. The reviewer reconstructs
+the scalar MIR from the original program and compares every U32 word at
+both the reader return and the writer call. The [transfer proof](../proof/OperaTransfers.lean)
+binds these observations to the execution producing the checked bytes.
+For F64 the reviewer checks the exact input to `lower64` and its Wasm return.
+The compiler supplies no trace. See [scope and trust assumptions](../research/independent-verification.md#unified-wasm-review).
+For ELF, PTX and Verilog, use [stage rebuilding](#rebuilding-the-compiler-stages).
 
 ## Compiling applications directly from source
 

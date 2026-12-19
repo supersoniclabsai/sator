@@ -370,13 +370,48 @@ compares the artifacts with Node and exercises a synthetic compiler defect
 that changes only a writer build. The existing application verdict and
 its assumptions still apply.
 
-With [a single compiler module](../opera/README.md#one-compiler-module-for-three-wasm-targets),
-`--unified-wasm` requires a second compilation with the decoded unified
-seed on the same source. [OperaUnified](../proof/OperaUnified.lean)
-connects this execution to the separately checked final bytes. Only the
-separate scalar pipeline exposes its MIR. The unified compiler's internal
-MIR and arbitrary future invocations remain outside the theorem. Inspect
-the assembled compiler source or trust the reviewed packaging script.
+## Unified Wasm review
+
+Use [`--unified-wasm`](../opera/README.md#one-compiler-module-for-three-wasm-targets)
+to check a particular compiler invocation alongside an application verdict.
+The Rust launcher embeds the five OPERA sources and Lean code. The Python
+launcher takes them from the reviewer's checkout. Lean independently joins
+the original sources with the two export renamings. It checks the supplied
+seed against that program and requires byte-identical self-compilation.
+
+The [Lean machine](../proof/KernelMachine.lean) records direct calls from
+the dispatcher with signature `Array(U32) -> Array(U32)`. It copies the
+words from linear memory on entry and return, recording method indices and
+direction. These records never come from compiler-controlled evidence.
+At most four events are retained. An unreadable, empty or oversize vector,
+extra transfer, unresolved stage, wrong order or missing call fails the
+unified review. Other client executions project out the trace and retain
+their existing result even when the trace is unavailable.
+
+* For scalar programs, [Trace.scalar_sound](../proof/OperaTrace.lean)
+  reconstructs the linked entry and its exact wire representation.
+  [Trace.scalar_boundary](../proof/OperaTransfers.lean) requires the original
+  request at `lower_linked`, the same reviewed MIR at its return and the
+  `scalar_wasm` call, then the exact application Wasm on return.
+* Binary64 requires one `lower64` call with the original request and
+  its exact Wasm result. Bootstrap kernels require one `kernel_wasm`
+  call with the unprefixed request and the returned module. This scope
+  excludes nested calls and internal data structures of those methods.
+* [OperaUnified](../proof/OperaUnified.lean) joins these facts with the
+  separate build and direct checks for the same bytes. Scalar laws cover
+  all modeled inputs. Binary64 laws cover the supplied invocation only.
+  [Trace.kernel_boundary](../proof/OperaTransfers.lean) adds mutable replay
+  guarantees when input and output frames are supplied.
+
+Lean compares the application to the supplied bounded file and writes
+the matched bytes, source and contracts under private names. A separate
+application verdict reads those snapshots. Trust the reviewed models,
+assembly of the private verifier, Lean execution and kernel, launcher,
+path selection and private I/O. This leaves general compiler correctness,
+all other invocations and execution on a host engine outside the proof.
+The [synthetic regression](../tools/check_transfers.py) covers a compiler
+that reproduces itself, changes a Bool MIR to U32 or alters a comment
+before F64 lowering, and still emits byte-identical applications.
 
 ## Binary64 kernels
 
