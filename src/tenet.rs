@@ -296,6 +296,7 @@ pub(crate) fn float_model() -> String {
         include_str!("../proof/Wasm.lean"),
         include_str!("../proof/WasmBytes.lean"),
         include_str!("../proof/FloatWasm.lean"),
+        include_str!("../proof/FloatMachine.lean"),
     ] {
         append_module(&mut model, file);
     }

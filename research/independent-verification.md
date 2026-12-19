@@ -308,15 +308,36 @@ accepts a regular file up to 1 MiB. The module uses i32 for U32 and Bool
 and f64 for F64. A Bool other than 0 or 1 traps. It has no imports.
 Floating-point remainder is rejected before writing the file.
 
+After exact byte matching, [FloatMachine.lean](../proof/FloatMachine.lean)
+decodes the supplied file and executes it on the requested inputs. It
+reads the export, signatures, local types, branch structure, instructions
+and constants from the bytes. It shares the integer arithmetic library
+with the source evaluator. A trap, unsupported instruction, missing result
+or disagreement rejects the invocation. The decoder accepts only the
+closed OPERA subset, with at most 8192 functions, 1000 arguments and 50000
+slots per function. It bounds block decoding at 256 levels. Execution
+has 512 levels for calls and branches and two million instructions.
+Exhaustion rejects the check.
+
+`Machine.run_sound` proves that successful standalone review gives the
+same result in the decoded machine, the source evaluator and the supplied
+observation, with every law true on this input. `Machine.bundle_direct`
+connects the full evidence verdict to the same proof. These statements
+depend on the trusted driver enforcing all premises, including execution.
+[Opcode proofs](../proof/FloatMachineOps.lean) cover floating arithmetic,
+comparisons, sqrt, abs and conversions for arbitrary operands.
 [FloatSelect.lean](../proof/FloatSelect.lean) proves the encoded scratch
 local and select sequences for NaN publication and min/max against the
-integer model for every pair of bit patterns. This includes ties between
-oppositely signed zeros. Other instruction sequences and complete Wasm
-execution remain outside that semantic proof. Byte agreement does not
-establish that a particular engine ran the module. The [execution
-suite](../tools/check_float_wasm.py) runs trusted examples and synthetic
-programs in Node and on the CPU, then checks both against Lean. It also
-substitutes a different valid binary with the same output on one input.
+integer model, including ties between oppositely signed zeros.
+
+The execution theorem is invocation-specific. A general proof for all
+inputs of an arbitrary recursive module and correctness of real engines
+remain open. The [execution suite](../tools/check_float_wasm.py) runs
+trusted examples and synthetic programs in Node and on the CPU, then
+checks both against Lean. It also substitutes a different valid binary
+with the same output on one input. The [isolated test](../tools/check_direct64.py)
+rebuilds the compiler and checks its output with an empty PATH after
+creating the initial compiler.
 
 ## Regression checks
 
@@ -324,6 +345,7 @@ substitutes a different valid binary with the same output on one input.
 python3 tools/check_verdict.py target/debug/tenet
 python3 tools/check_float_verdict.py target/debug/tenet
 python3 tools/check_float_wasm.py target/debug/tenet
+python3 tools/check_direct64.py target/debug/tenet
 python3 tools/check_observation.py target/debug/tenet
 python3 tools/check_execution.py target/debug/tenet
 python3 tools/proofs.py --core

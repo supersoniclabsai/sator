@@ -118,7 +118,8 @@ compares a synthetic 170-literal module with the Rust emitter and checks
 the constant bits against Python. It also sends the actual SATOR-produced
 Wasm, source, contract and observations through the binary64 Lean reviewer.
 The standalone reviewer reconstructs the kernel tree directly from the
-source. It requires the actual Wasm file, arguments and observed result.
+source. It decodes the supplied Wasm and checks its modeled execution
+against the source result and the reported observation on the given inputs.
 Use `--evidence DIR` as well to check the Rust text and serialized tree.
 The verdict covers the specified invocation. Decimal conversion
 inside the compiler and real engine execution have no general proof here.

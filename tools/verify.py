@@ -43,7 +43,7 @@ def verifier(*, bootstrap=False, binary64=False):
             modules.append(re.sub(r"^(import |#print ).*$", "", source, flags=re.M))
 
         if binary64:
-            visit("FloatWasm")
+            visit("FloatMachine")
             driver = ROOT / "verifier/FloatMain.lean"
         else:
             visit("Bootstrap")

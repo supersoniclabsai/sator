@@ -1,23 +1,19 @@
 import Verdict
 import Lean
 
-/-! This file is compiled against a private assembly of FloatWasm.
+/-! This file is compiled against a private assembly of FloatMachine.
     module.rs and the evidence are only ever read as bounded data. -/
 open Sator.FloatSource
 
 open Lean in
 run_cmd do
-  for ax in ← Lean.collectAxioms `Sator.FloatSource.accepted_sound do
-    unless [`propext, `Classical.choice, `Quot.sound].contains ax do
-      throwError "unexpected binary64 proof dependency {ax}"
-
-  for ax in ← Lean.collectAxioms `Sator.FloatSource.Web.direct_sound do
-    unless [`propext, `Classical.choice, `Quot.sound].contains ax do
-      throwError "unexpected direct binary64 proof dependency {ax}"
-
-  for ax in ← Lean.collectAxioms `Sator.FloatSource.Web.accepted_wasm_sound do
-    unless [`propext, `Classical.choice, `Quot.sound].contains ax do
-      throwError "unexpected Wasm proof dependency {ax}"
+  for decl in [`Sator.FloatSource.accepted_sound, `Sator.FloatSource.Web.direct_sound,
+               `Sator.FloatSource.Web.accepted_wasm_sound, `Sator.FloatSource.Machine.run_sound,
+               `Sator.FloatSource.Machine.bundle_direct] do
+    unless (← getEnv).contains decl do throwError "missing binary64 theorem"
+    for ax in ← Lean.collectAxioms decl do
+      unless [`propext, `Classical.choice, `Quot.sound].contains ax do
+        throwError "unexpected binary64 proof dependency {ax}"
 
 def readBytes (path : System.FilePath) (limit : Nat) : IO ByteArray := do
   let info ← path.symlinkMetadata
@@ -86,8 +82,11 @@ def main (args : List String) : IO Unit := do
     unless matchesValue c v do throw (IO.userError "binary64 result mismatch")
     if let some path := wasm then
       let file ← readBytes path 1048576
-      unless Web.checkBytes c (file.data.toList.map UInt8.toNat) do
+      let raw := file.data.toList.map UInt8.toNat
+      unless Web.checkBytes c raw do
         throw (IO.userError "binary64 Wasm artifact mismatch or unsupported operation")
+      unless Machine.agrees c raw do
+        throw (IO.userError "binary64 Wasm execution failed or disagrees with the source")
       let kind := if direct then "direct-binary64-wasm" else "binary64-wasm"
       IO.println s!"TENET_ACCEPT {kind} {c.program.laws.length}"
     else IO.println s!"TENET_ACCEPT binary64 {c.program.laws.length}"
