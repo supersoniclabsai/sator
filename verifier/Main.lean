@@ -140,8 +140,35 @@ def solve (ts : List Ty) (defs : String) (source : Body) : String := Id.run do
   else s := s ++ "  "
   return s ++ "simp " ++ common ++ "] <;> grind\n"
 
+private def preamble : String := "import Verdict\nimport Lean\nopen Sator Sator.Core Sator.Laws Sator.Verdict\nopen scoped Sator.ArithmeticRewrite\nset_option maxRecDepth 16384\nset_option maxHeartbeats 10000000\nset_option linter.unusedSimpArgs false\n"
+
+private def finish (initial : String) (laws : List Method) (direct : Bool) : String := Id.run do
+  let mut s := initial
+  let mut evidence := "Evidence.nil"
+  let mut claims := []
+  for (m,n) in laws.zipIdx.reverse do
+    let id := s!"lawBody{n}"
+    let goal := s!"Holds (Models (CAbi.context {quoteTypes m.types})) {id}"
+    let (defs,proof) := (byTable m.types id m.body none).getD ("",solve m.types id m.body)
+    s := s ++ s!"def {id} : Body := {quoteBody m.body}\n" ++ defs ++ s!"theorem checked{n} : {goal} := " ++ proof
+    claims := goal :: claims
+    evidence := s!"(Evidence.cons checked{n} {evidence})"
+  if direct then
+    s := s ++ "theorem replayed : Evidence " ++ quoteList id claims ++
+      " := " ++ evidence ++ "\n"
+  else
+    s := s ++ "theorem replayed : Replay ts src dst plan raw " ++ quoteList id claims ++
+      " := ⟨preservation,payload," ++ evidence ++ "⟩\n"
+  return s ++ "open Lean\nrun_cmd do
+  for decl in [`replayed, `Sator.Verdict.accepted_sound, `Sator.Verdict.external_wasm_sound, `Sator.Verdict.direct_sound, `Sator.Bootstrap.module_sound, `Sator.Observation.observation_sound, `Sator.Observation.backend_bytes] do
+    unless (← getEnv).contains decl do throwError \"missing theorem\"
+    for ax in ← Lean.collectAxioms decl do
+      unless [`propext, `Classical.choice, `Quot.sound].contains ax do
+        throwError \"unexpected proof dependency {ax}\"
+  logInfo \"TENET_KERNEL_OK\"\n"
+
 def replay (c : Candidate) (raw : Octets) : String := Id.run do
-  let mut s := "import Verdict\nimport Lean\nopen Sator Sator.Core Sator.Laws Sator.Verdict\nopen scoped Sator.ArithmeticRewrite\nset_option maxRecDepth 16384\nset_option maxHeartbeats 10000000\nset_option linter.unusedSimpArgs false\n"
+  let mut s := preamble
   s := s ++ s!"def ts : List Ty := {quoteTypes c.root.types}\ndef src : Body := {quoteBody c.root.body}\ndef dst : Body := {quoteBody c.target}\n"
   s := s ++ s!"def plan : Native.Plan := {quotePlan c.plan}\ndef raw : Octets := {quoteList toString raw}\n"
   -- Use definitional equality only for identical schedules. Trying to
@@ -153,24 +180,7 @@ def replay (c : Candidate) (raw : Octets) : String := Id.run do
   s := s ++ defs ++ "theorem preservation : Refines (Models (CAbi.context ts)) src dst := " ++ proof
   s := s ++ "theorem payload : Native.Certified plan dst raw := " ++
     (match c.plan with | .stack => "rfl\n" | .registers _ => "by intro ops args initial; rfl\n")
-  let mut evidence := "Evidence.nil"
-  let mut claims := []
-  for (m,n) in c.book.laws.zipIdx.reverse do
-    let id := s!"lawBody{n}"
-    let goal := s!"Holds (Models (CAbi.context {quoteTypes m.types})) {id}"
-    let (defs,proof) := (byTable m.types id m.body none).getD ("",solve m.types id m.body)
-    s := s ++ s!"def {id} : Body := {quoteBody m.body}\n" ++ defs ++ s!"theorem checked{n} : {goal} := " ++ proof
-    claims := goal :: claims
-    evidence := s!"(Evidence.cons checked{n} {evidence})"
-  s := s ++ "theorem replayed : Replay ts src dst plan raw " ++ quoteList id claims ++
-    " := ⟨preservation,payload," ++ evidence ++ "⟩\n"
-  return s ++ "open Lean\nrun_cmd do
-  for decl in [`replayed, `Sator.Verdict.accepted_sound, `Sator.Bootstrap.module_sound, `Sator.Observation.observation_sound, `Sator.Observation.backend_bytes] do
-    unless (← getEnv).contains decl do throwError \"missing theorem\"
-    for ax in ← Lean.collectAxioms decl do
-      unless [`propext, `Classical.choice, `Quot.sound].contains ax do
-        throwError \"unexpected proof dependency {ax}\"
-  logInfo \"TENET_KERNEL_OK\"\n"
+  return finish s c.book.laws false
 
 def readBytes (path : System.FilePath) (limit : Nat) : IO ByteArray := do
   let info ← path.symlinkMetadata
@@ -212,10 +222,25 @@ def review (i : Input) (d : Data) : IO Candidate := do
   unless gate i d c do throw (IO.userError "scalar type, limit or artifact mismatch")
   return c
 
-def checkProof (lean : String) (c : Candidate) (d : Data) : IO Unit := do
-  let out ← IO.Process.output {cmd := lean, args := #["--stdin","-M4096","-DwarningAsError=true"]} (replay c d.x86)
+private def kernelCheck (lean script : String) : IO Unit := do
+  let out ← IO.Process.output {cmd := lean, args := #["--stdin","-M4096","-DwarningAsError=true"]} script
   unless out.exitCode == 0 && out.stdout.trimAscii == "TENET_KERNEL_OK".toSlice && out.stderr.isEmpty do
     throw (IO.userError ("kernel replay failed\n" ++ ((out.stdout ++ out.stderr).take 2000).toString))
+
+def checkProof (lean : String) (c : Candidate) (d : Data) : IO Unit :=
+  kernelCheck lean (replay c d.x86)
+
+def direct (lean : String) (i : Input) (file : String) : IO Unit := do
+  let book ← match VerifySource.read i.sources i.contracts with
+    | .ok b => pure b
+    | .error e => throw (IO.userError ("source or contract rejected: " ++ e))
+  let some root := book.defs.find? (·.name == i.entry) |
+    throw (IO.userError "unknown scalar entry")
+  let bytes ← readBytes file 1048576
+  unless directGate book root (bytes.data.toList.map UInt8.toNat) do
+    throw (IO.userError "expected the exact unoptimized scalar Wasm module")
+  kernelCheck lean (finish preamble book.laws true)
+  IO.println s!"TENET_ACCEPT direct-wasm {book.laws.length}"
 
 def bootstrap (lean src spec order masks file : String) : IO Unit := do
   let sources := [← sourceFile src]
@@ -258,6 +283,10 @@ def main (args : List String) : IO Unit := do
   unless 0 < n && n ≤ paths.length && paths.length ≤ 64 do throw (IO.userError "invalid file count")
   let sources ← (paths.take n).mapM ReplayDriver.sourceFile
   let contracts ← (paths.drop n).mapM ReplayDriver.sourceFile
+  if dir == "--direct-wasm" then
+    let some file := wasm | throw (IO.userError "missing direct Wasm file")
+    unless request.isEmpty do throw (IO.userError "observation requires a bundle")
+    return ← ReplayDriver.direct lean ⟨sources,contracts,entry⟩ file
   let data ← ReplayDriver.readData dir
   let c ← ReplayDriver.review ⟨sources,contracts,entry⟩ data
   if let some file := wasm then

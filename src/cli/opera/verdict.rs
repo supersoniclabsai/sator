@@ -27,7 +27,13 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
             "binary64 verification requires --result VALUE and the original arguments".into(),
         );
     }
-    let dir = absolute(o.evidence.as_deref().ok_or("expected --evidence DIR")?)?;
+    let dir = match o.evidence.as_deref() {
+        Some(path) => absolute(path)?,
+        None if !o.binary64 && o.wasm_file.is_some() && o.observed.is_none() => {
+            "--direct-wasm".into()
+        }
+        None => return Err("expected --evidence DIR".into()),
+    };
     let files = o
         .inputs
         .iter()
@@ -35,6 +41,13 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
         .map(|p| absolute(p))
         .collect::<Result<Vec<_>>>()?;
     let n = Reviewer::new(o.binary64)?.verify(&dir, o, o.inputs.len(), &files)?;
+    if o.evidence.is_none() {
+        return Ok(format!(
+            "verified scalar {} ({n} {}, direct Wasm)",
+            o.entry,
+            if n == 1 { "law" } else { "laws" }
+        ));
+    }
     if o.binary64 {
         return Ok(format!(
             "checked binary64 {} for this invocation ({n} {}, Rust source{})",
@@ -246,6 +259,8 @@ impl Reviewer {
             args.push("predict");
             args.extend(o.args.iter().map(String::as_str));
             "prediction"
+        } else if dir == "--direct-wasm" {
+            "direct-wasm"
         } else if wasm.is_some() {
             "scalar-wasm"
         } else {

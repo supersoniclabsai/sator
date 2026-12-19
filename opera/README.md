@@ -60,8 +60,8 @@ to the driver in the repository layout.
 
 ```sh
 node tools/opera.mjs compiler.wasm examples/adder/ripple.sator --scalar --entry ripple -o ripple-direct.wasm
-target/debug/tenet evidence examples/adder/ripple.sator --entry ripple --contract examples/adder/spec.sator --no-opt -o ripple-data
-target/debug/tenet verify examples/adder/ripple.sator --entry ripple --contract examples/adder/spec.sator --evidence ripple-data --wasm ripple-direct.wasm
+python3 tools/verify.py examples/adder/ripple.sator --entry ripple --contract examples/adder/spec.sator --wasm ripple-direct.wasm
+target/debug/tenet verify examples/adder/ripple.sator --entry ripple --contract examples/adder/spec.sator --wasm ripple-direct.wasm
 python3 tools/check_scalar_host.py target/debug/tenet
 ```
 
@@ -74,8 +74,15 @@ including parameters is 50000. The full evidence verifier has a smaller
 limit of 1008 slots and requires `--no-opt` on the evidence producer
 to reproduce the direct schedule reliably.
 
+The standalone reviewer takes the original source, original contract and
+published module. [direct_sound](../proof/Verdict.lean) connects successful
+source reconstruction, type checks, exact Wasm bytes and replay of the
+laws to the modeled result on every typed input. The Python launcher
+and Lean checker run without Rust. A direct verdict concerns only that
+scalar translation. It does not certify the compiler binary or Node.
+
 The [test](../tools/check_scalar_host.py) translates the adder and both OPERA
-comparison rules before asking Rust for any evidence. It compares every
+comparison rules and reviews them before asking Rust for any evidence. It compares every
 record and byte, submits the translations to Lean, swaps valid modules
 between programs, and checks execution. The [external image
 theorem](../proof/Verdict.lean) connects a separately supplied Wasm

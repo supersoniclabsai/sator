@@ -30,6 +30,33 @@ def check_schedule(words, name, path):
     path.write_bytes(schedule)
 
 
+def direct_review(review, tmp, adder, rules):
+    """No Rust evidence exists yet. Also check two synthetic mutations."""
+    for name in ("ripple", "decide_lt", "disjoint"):
+        source = adder if name == "ripple" else rules
+        law = adder.with_name("spec.sator") if name == "ripple" else rules.with_name("comparison_contract.sator")
+        count = 1 if name == "ripple" else 2
+        result = review(None, name, [source], [law], wasm=tmp / (name + ".wasm"))
+        if result.returncode or result.stdout != f"TENET_ACCEPT direct-wasm {count}\n":
+            raise SystemExit(result.stdout or "missing standalone verdict")
+        print(name, result.stdout.strip(), flush=True)
+
+    law = adder.with_name("spec.sator")
+    broken = tmp / "broken.sator"
+    broken.write_bytes(adder.read_bytes().replace(b"s0 = p0 ^ cin", b"s0 = p0 | cin"))
+    false_law = tmp / "false.sator"
+    false_law.write_bytes(law.read_bytes().replace(b" == ", b" != "))
+    for source, spec, module, reason in (
+        (broken, law, "ripple", "expected the exact unoptimized scalar Wasm module"),
+        (adder, law, "disjoint", "expected the exact unoptimized scalar Wasm module"),
+        (adder, false_law, "ripple", "kernel replay failed"),
+    ):
+        reject = review(None, "ripple", [source], [spec], wasm=tmp / (module + ".wasm"))
+        if not reject.returncode or reason not in reject.stdout:
+            raise SystemExit(reject.stdout or "invalid direct translation accepted")
+        print("direct rejection:", reject.stdout.splitlines()[0], flush=True)
+
+
 def main(tenet, tmp):
     opera = tenet.with_name("opera" + tenet.suffix)
     compiler = ROOT / "opera/compiler.sator"
@@ -45,6 +72,7 @@ def main(tenet, tmp):
     run("node", ROOT / "tools/check_scalar_host.mjs")
     # The reference compiler has not supplied any inputs to the scalar reader.
     with verifier() as review:
+        direct_review(review, tmp, adder, rules)
         for name in ("ripple", "decide_lt", "disjoint"):
             source = adder if name == "ripple" else rules
             law = adder.with_name("spec.sator") if name == "ripple" else rules.with_name("comparison_contract.sator")

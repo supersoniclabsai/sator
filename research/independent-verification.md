@@ -46,6 +46,35 @@ Use `--no-opt` on the producer for the unfused schedule and stack emitter.
 Verification derives the plan from the evidence and checks it. A separate build, a copied file after modification or a different
 entry needs its own check.
 
+## Checking a standalone scalar Wasm file
+
+For the [SATOR compiler](../opera/README.md), the unoptimized Wasm file
+itself can serve as the entire compiler evidence. Select the entry, original
+source and contract independently. The following commands use the same
+trusted Lean driver. The Python command has no Rust dependency.
+
+```sh
+python3 tools/verify.py examples/adder/ripple.sator --entry ripple --contract examples/adder/spec.sator --wasm ripple-direct.wasm
+target/debug/tenet verify examples/adder/ripple.sator --entry ripple --contract examples/adder/spec.sator --wasm ripple-direct.wasm
+```
+
+Without `--evidence`, Lean reconstructs the linked source schedule, requires
+byte equality with its canonical Wasm encoding and replays the contracts.
+It accepts at most 1000 parameters, 50000 slots and a 1 MiB image. The
+[direct_sound theorem](../proof/Verdict.lean) states that the checked laws
+hold and that the modeled module returns the source result on typed inputs.
+The standalone mode accepts no proof scripts, optimization plans or observed
+results. This verdict covers only Wasm. The trusted boundary includes source
+selection, file reads, the independent parser and semantics, the Lean driver
+and kernel. Actual Wasm engine behavior remains outside this theorem.
+
+With both `--evidence DIR` and `--wasm FILE`, Lean verifies the full bundle
+and requires the external file to match the checked module. This supports
+optimized translations and observations. `external_wasm_sound` relates the
+supplied bytes to the source result. A different but semantically equivalent
+binary still fails the exact byte check. In either mode the caller must
+ensure that the bytes subsequently executed are the reviewed bytes.
+
 ## Publication from OPERA
 
 A closed scalar `.sator` build with `--verified`, an external contract or an

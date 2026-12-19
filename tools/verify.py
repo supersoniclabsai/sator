@@ -67,8 +67,14 @@ def verifier(*, bootstrap=False, binary64=False):
             if observation is not None:
                 result, args = observation
                 paths.extend(["observe", str(result), *map(str, args)])
+            if bundle is None:
+                if wasm is None or binary64 or observation is not None:
+                    raise ValueError("direct mode requires scalar Wasm without an observation")
+                directory = "--direct-wasm"
+            else:
+                directory = Path(bundle).absolute()
             return run(*flags, "--run", driver, lean,
-                       Path(bundle).absolute(), entry, str(len(sources)), *paths)
+                       directory, entry, str(len(sources)), *paths)
 
         def check_module(src, contract, order, masks, module):
             paths = [str(Path(p).absolute()) for p in (src, contract, order, masks, module)]
@@ -83,12 +89,14 @@ def main():
     parser.add_argument("sources", nargs="+")
     parser.add_argument("--entry", default="main")
     parser.add_argument("--contract", action="append", default=[])
-    parser.add_argument("--evidence", required=True)
+    parser.add_argument("--evidence")
     parser.add_argument("--binary64", action="store_true")
     parser.add_argument("--wasm")
     parser.add_argument("--result")
     parser.add_argument("--arg", action="append", default=[])
     args = parser.parse_args()
+    if args.evidence is None and (args.wasm is None or args.binary64 or args.result is not None):
+        parser.error("expected --evidence DIR or a standalone scalar --wasm FILE")
     if args.binary64 and args.result is None:
         parser.error("--binary64 requires --result")
     if args.arg and args.result is None:
@@ -97,6 +105,8 @@ def main():
     kind = "scalar" if obs is None else "observation"
     if args.binary64:
         kind = "binary64-wasm" if args.wasm is not None else "binary64"
+    elif args.evidence is None:
+        kind = "direct-wasm"
     elif args.wasm is not None:
         kind += "-wasm"
     with verifier(binary64=args.binary64) as verify:
