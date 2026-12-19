@@ -1,0 +1,308 @@
+# Freestanding Linux x86-64 ELF. One RX segment. Slots are raw 64-bit
+# values, addressed by r14 (frame) and r15 (first free). The hardware
+# stack below them holds only saved bases and return addresses.
+kernel def le32(out: Mut(U32), n: U32): Unit
+  for i in 0...4
+    put(out, n >> (8 * i))
+  end
+end
+
+kernel def le64(out: Mut(U32), n: U32): Unit
+  le32(out, n)
+  le32(out, 0)
+end
+
+kernel def pad(out: Mut(U32), stop: U32, value: U32): Unit
+  while out[0] < stop
+    put(out, value)
+  end
+end
+
+kernel def startup(out: Mut(U32), size: U32, entry: U32, count: U32, mask: Array(U32)): Unit
+  pair(out, 0x7f454c46, 0x020101)
+  pad(out, 16, 0)
+  le32(out, 0x003e0002)
+  le32(out, 1)
+  le64(out, 0x400090)
+  le64(out, 64)
+  pad(out, 52, 0)
+  le32(out, 0x00380040)
+  le64(out, 1)
+  le32(out, 1)
+  le32(out, 5)
+  le64(out, 0)
+  le64(out, 0x400000)
+  le64(out, 0x400000)
+  le64(out, size)
+  le64(out, size)
+  le64(out, 4096)
+  # exit(2) at byte 120. Entry at 144 sets argc, word mask, entry address.
+  text(out, 0xbf02)
+  pad(out, 125, 0)
+  text(out, 0xb83c)
+  pad(out, 130, 0)
+  text(out, 0x0f05)
+  pad(out, 144, 0)
+  text(out, 0x41b8)
+  le32(out, count)
+  text(out, 0x49b9)
+  le32(out, mask[0])
+  le32(out, mask[1])
+  text(out, 0x41bb)
+  le32(out, 0x400180 + entry * 64)
+  # Reserve 1024 slots, check argc, set rbp to decimal radix.
+  triple(out, 0x4989e448, 0x81ec0020, 0x00)
+  triple(out, 0x00, 0x4989e741, 0x8b0424ff)
+  triple(out, 0xc84439c0, 0x75ba31ff, 0xbd0a0000)
+  text(out, 0x00)
+  # Parse unsigned decimal argv, reject overflow and oversized words.
+  triple(out, 0x4439c774, 0x45498b74, 0xfc1031c0)
+  triple(out, 0x803e0074, 0xa20fb60e, 0x84c97417)
+  triple(out, 0x83e93083, 0xf9097793, 0x48f7e570)
+  triple(out, 0x8e4801c8, 0x728948ff, 0xc6ebe249)
+  triple(out, 0xd1e9730b, 0x89c24839, 0xc20f8574)
+  triple(out, 0xffffff49, 0x89074983, 0xc708ffc7)
+  triple(out, 0xebb6c744, 0x24fc801f, 0x00)
+  text(out, 0x00)
+  # MXCSR nearest-even, r13d call allowance, ebx fuel, call r11.
+  triple(out, 0x0fae5424, 0xfc41bd3f, 0x00)
+  triple(out, 0x00, 0x00, 0xbb80841e)
+  triple(out, 0x00, 0x41ffd348, 0x8b04)
+  # Format the raw result in decimal, write once, check length and exit.
+  triple(out, 0x24488d74, 0x2418c606, 0x0ab90100)
+  triple(out, 0x00, 0x00, 0x31d248f7)
+  triple(out, 0xf580c230, 0x48ffce88, 0x16ffc148)
+  triple(out, 0x85c075ec, 0x89cab801, 0x00)
+  triple(out, 0x00, 0x00, 0xbf010000)
+  triple(out, 0x00, 0x0f054839, 0xd00f8512)
+  triple(out, 0xffffff31, 0xffb83c00, 0x00)
+  pair(out, 0x00, 0x0f05)
+  pad(out, 384, 0)
+end
+
+# rel32 is measured from the byte just beyond its own displacement.
+kernel def rel(out: Mut(U32), opcode: U32, target: U32): Unit
+  text(out, opcode)
+  delta = target - out[0] - 4
+  le32(out, delta)
+end
+
+kernel def save_top(out: Mut(U32)): Unit
+  text(out, 0x498947f8)
+end
+
+kernel def predicate(out: Mut(U32), cc: U32): Unit
+  text(out, 0x0f)
+  put(out, cc)
+  text(out, 0xc00fb6c0)
+end
+
+# Binary ops pop y. x is now at -8, y at 0.
+kernel def alu2(out: Mut(U32), op: U32): Bool
+  text(out, 0x4983ef08)
+  if op >= 0xa0 && op <= 0xa3
+    # addsd, subsd, mulsd, divsd
+    byte = select(op == 0xa0, 0x58, select(op == 0xa1, 0x5c, select(op == 0xa2, 0x59, 0x5e)))
+    triple(out, 0xf2410f10, 0x47f8, 0xf2410f)
+    put(out, byte)
+    triple(out, 0x07, 0xf2410f11, 0x47f8)
+    return true
+  end
+  if op >= 0x61 && op <= 0x66
+    # UCOMISD. Reverse < and <= so unordered is always false for
+    # ordered relations. Equality also needs PF clear, inequality PF set.
+    if op == 0x63 || op == 0x65
+      triple(out, 0xf2410f10, 0x0766410f, 0x2e47f8)
+    else
+      triple(out, 0xf2410f10, 0x47f86641, 0x0f2e07)
+    end
+    if op <= 0x62
+      predicate(out, select(op == 0x61, 0x94, 0x95))
+      text(out, select(op == 0x61, 0x0f9bc1, 0x0f9ac1))
+      text(out, select(op == 0x61, 0x20c8, 0x08c8))
+    else
+      predicate(out, select(op <= 0x64, 0x97, 0x93))
+    end
+    save_top(out)
+    return true
+  end
+  # x in rax, y in rcx. Unsigned word operations clear the top half.
+  pair(out, 0x498b47f8, 0x498b0f)
+  if op >= 0x46 && op <= 0x4f
+    text(out, 0x39c8)
+    cc = select(op == 0x46, 0x94, select(op == 0x47, 0x95, select(op == 0x49, 0x92, select(op == 0x4b, 0x97, select(op == 0x4d, 0x96, 0x93)))))
+    predicate(out, cc)
+  else
+    if op == 0x6e || op == 0x70
+      text(out, 0x85c9)
+      rel(out, 0x0f84, 120)
+      text(out, 0x31d2f7f1)
+      if op == 0x70
+        text(out, 0x89d0)
+      end
+    else
+      if op == 0x86 || op == 0x88
+        text(out, 0x4883f920)
+        rel(out, 0x0f85, 120)
+        text(out, select(op == 0x86, 0x48d3e0, 0x48d3e8))
+      else
+        if op == 0x84
+          text(out, 0x4809c8)
+        else
+          if op >= 0x71 && op <= 0x73
+            text(out, select(op == 0x71, 0x21c8, select(op == 0x72, 0x09c8, 0x31c8)))
+          else
+            if op < 0x6a || op > 0x6c
+              return false
+            end
+            text(out, select(op == 0x6a, 0x01c8, select(op == 0x6b, 0x29c8, 0x0fafc1)))
+          end
+        end
+      end
+    end
+  end
+  save_top(out)
+  return true
+end
+
+kernel def alu1(out: Mut(U32), op: U32): Bool
+  if op == 0xad || op == 0xbd || op == 0xbf
+    return true
+  end
+  if op == 0x99 || op == 0x9a
+    # btr or btc sign bit
+    pair(out, 0x490fba, select(op == 0x99, 0x77f83f, 0x7ff83f))
+    return true
+  end
+  if op == 0x9f || op == 0xb8
+    # sqrtsd or signed qword to double on a zero-extended word
+    pair(out, select(op == 0x9f, 0xf2410f51, 0xf2490f2a), 0x47f8)
+    pair(out, 0xf2410f11, 0x47f8)
+    return true
+  end
+  if op == 0xfc
+    # maxsd(x,0) maps unordered to zero. Clamp above UINT32_MAX
+    # before cvttsd2si so the conversion always fits an int64.
+    triple(out, 0xf2410f10, 0x47f8660f, 0xefc9)
+    triple(out, 0xf20f5fc1, 0xb8ffffff, 0xff)
+    triple(out, 0xf2480f2a, 0xc8f20f5d, 0xc1)
+    pair(out, 0xf2480f2c, 0xc0)
+  else
+    text(out, 0x418b47f8)
+    if op == 0x45
+      text(out, 0x85c0)
+      predicate(out, 0x94)
+    else
+      if op != 0xa7
+        return false
+      end
+    end
+  end
+  save_top(out)
+  return true
+end
+
+kernel def native_op(out: Mut(U32), op: U32, lo: U32, hi: U32): Bool
+  # One tick per flat instruction, including descriptors and returns.
+  text(out, 0xffcb)
+  rel(out, 0x0f88, 120)
+  if op == 0xf0
+    # Frame starts at the first argument. Check space and zero locals.
+    n = (lo >> 16) & 255
+    text(out, 0x4d8db7)
+    le32(out, 0 - 8 * (lo >> 24))
+    text(out, 0x498d97)
+    le32(out, 8 * n)
+    text(out, 0x4c39e2)
+    rel(out, 0x0f87, 120)
+    text(out, 0x4c89ffb9)
+    le32(out, n)
+    pair(out, 0x31c0f348, 0xab4989ff)
+    rel(out, 0xe9, 384 + (lo & 65535) * 64)
+    return true
+  end
+  if op == 0x10
+    text(out, 0x4585ed)
+    rel(out, 0x0f84, 120)
+    pair(out, 0x41ffcd, 0x4156)
+    rel(out, 0xe8, 384 + lo * 64)
+    pair(out, 0x415e, 0x41ffc5)
+    return true
+  end
+  if op == 11
+    triple(out, 0x498b47f8, 0x498906, 0x4d8d7e08)
+    put(out, 0xc3)
+    return true
+  end
+  if op == 4 || op == 5
+    if op == 4
+      pair(out, 0x4983ef08, 0x49833f00)
+    end
+    rel(out, select(op == 4, 0x0f84, 0xe9), 384 + lo * 64)
+    return true
+  end
+  if op == 0x41 || op == 0x20
+    text(out, 0x4d39e7)
+    rel(out, 0x0f83, 120)
+    if op == 0x41
+      text(out, 0x48b8)
+      le32(out, lo)
+      le32(out, hi)
+    else
+      text(out, 0x498b86)
+      le32(out, 8 * lo)
+    end
+    pair(out, 0x498907, 0x4983c708)
+    return true
+  end
+  if op == 0x21
+    triple(out, 0x4983ef08, 0x498b07, 0x498986)
+    le32(out, 8 * lo)
+    return true
+  end
+  if op == 0
+    rel(out, 0xe9, 120)
+    return true
+  end
+  if op == 0x1b
+    # select x y cond
+    triple(out, 0x4983ef10, 0x498b07, 0x49837f08)
+    put(out, 0)
+    pair(out, 0x490f4547, 0xf8)
+    save_top(out)
+    return true
+  end
+  if fanin(op) == 1
+    return alu1(out, op)
+  end
+  return fanin(op) == 2 && alu2(out, op)
+end
+
+kernel def executable(src: Array(U32)): Array(U32)
+  cur = buffer(8, 0)
+  types = buffer(256, 0)
+  arity = buffer(256, 0)
+  count = read_module(src, cur, arity, types)
+  code = buffer(60000, 0)
+  if count == 0 || !flatten64(code, src, cur, arity, count) || cur[2] > 16378
+    return buffer(0, 0)
+  end
+  entry = cur[6]
+  mask = buffer(2, 0)
+  for i in 0...arity[entry]
+    if src[types[entry] + i] == 127
+      mask[i / 32] = mask[i / 32] | (1 << (i % 32))
+    end
+  end
+  size = 384 + 64 * cur[2]
+  out = buffer(size + 1, 0)
+  startup(out, size, entry, arity[entry], mask)
+  for i in 0...cur[2]
+    stop = 448 + 64 * i
+    if !native_op(out, code[3 * i], code[3 * i + 1], code[3 * i + 2]) || out[0] > stop
+      return buffer(0, 0)
+    end
+    pad(out, stop, 0x90)
+  end
+  return finish(out)
+end

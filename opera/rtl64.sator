@@ -129,6 +129,38 @@ kernel def hexword(out: Mut(U32), n: U32): Unit
   end
 end
 
+# Shared flat program for sequential RTL and Linux x86-64.
+kernel def flatten64(code: Mut(U32), src: Array(U32), cur: Mut(U32), arity: Array(U32), count: U32): Bool
+  cur[2] = count
+  for i in 0...count
+    size = number(src, cur, false)
+    if size > len(src)
+      return false
+    end
+    endpos = cur[0] + size
+    n = number(src, cur, false)
+    if n < 4 || n > 255
+      return false
+    end
+    for j in 0...n
+      if take_byte(src, cur) != 1 || !valid_tag(take_byte(src, cur))
+        return false
+      end
+    end
+    code[3 * i] = 0xf0
+    code[3 * i + 1] = (arity[i] << 24) | (n << 16) | cur[2]
+    cur[3] = n + arity[i]
+    if block64(code, src, cur, arity, 1, 0) != 11 || cur[0] != endpos
+      return false
+    end
+    emit(code, cur, 11, 0, 0)
+  end
+  if cur[1] != 0 || cur[0] != len(src)
+    return false
+  end
+  return true
+end
+
 kernel def compile(src: Array(U32)): Array(U32)
   cur = buffer(8, 0)
   types = buffer(256, 0)
@@ -138,31 +170,7 @@ kernel def compile(src: Array(U32)): Array(U32)
     return buffer(0, 0)
   end
   code = buffer(60000, 0)
-  cur[2] = count
-  for i in 0...count
-    size = number(src, cur, false)
-    if size > len(src)
-      return buffer(0, 0)
-    end
-    endpos = cur[0] + size
-    n = number(src, cur, false)
-    if n < 4 || n > 255
-      return buffer(0, 0)
-    end
-    for j in 0...n
-      if take_byte(src, cur) != 1 || !valid_tag(take_byte(src, cur))
-        return buffer(0, 0)
-      end
-    end
-    code[3 * i] = 0xf0
-    code[3 * i + 1] = (arity[i] << 24) | (n << 16) | cur[2]
-    cur[3] = n + arity[i]
-    if block64(code, src, cur, arity, 1, 0) != 11 || cur[0] != endpos
-      return buffer(0, 0)
-    end
-    emit(code, cur, 11, 0, 0)
-  end
-  if cur[1] != 0 || cur[0] != len(src)
+  if !flatten64(code, src, cur, arity, count)
     return buffer(0, 0)
   end
   entry = cur[6]
