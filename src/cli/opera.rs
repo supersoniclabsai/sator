@@ -78,7 +78,7 @@ impl Drop for Stage {
 }
 
 pub(super) fn standalone(o: &Options, source: &str, cuda: bool) -> Result<String> {
-    let mut text = standalone_output(o, source, cuda)?;
+    let mut text = standalone_output(o, source, cuda, false)?;
     // Scalar consumers compare the value with a decimal word or a byte count.
     if o.command == "run" {
         text.truncate(text.trim_end().len());
@@ -86,9 +86,13 @@ pub(super) fn standalone(o: &Options, source: &str, cuda: bool) -> Result<String
     Ok(text)
 }
 
-/// Keep stdout verbatim for checked procedures. Each mutable vector has a
-/// record even when the length is zero and the record is an empty line.
-pub(super) fn standalone_output(o: &Options, source: &str, cuda: bool) -> Result<String> {
+/// A checked program owns the format of its output, including empty
+/// records and binary payloads. Run the child only after the proof passed.
+pub(super) fn checked_output(o: &Options, source: &str) -> Result<String> {
+    standalone_output(o, source, false, true)
+}
+
+fn standalone_output(o: &Options, source: &str, cuda: bool, checked: bool) -> Result<String> {
     if o.command == "rust" || o.command == "cuda" {
         return crate::cli::output(o, source.into());
     }
@@ -170,10 +174,21 @@ pub(super) fn standalone_output(o: &Options, source: &str, cuda: bool) -> Result
         let bytes = fs::read(&dst).map_err(|e| e.to_string())?;
         return write_file(path, &bytes, true);
     }
-    let result = Command::new(&dst)
-        .args(&o.args)
-        .output()
-        .map_err(|e| e.to_string())?;
+    let mut run = Command::new(&dst);
+    run.args(&o.args);
+    if checked {
+        // Forward the binary streams without UTF-8 decoding, buffering
+        // another complete response, or appending a line terminator.
+        if o.args == ["--raw"] {
+            let status = run.status().map_err(|e| e.to_string())?;
+            if !status.success() {
+                return Err(format!("checked procedure failed ({status})"));
+            }
+            return Ok(String::new());
+        }
+        run.stderr(std::process::Stdio::inherit());
+    }
+    let result = run.output().map_err(|e| e.to_string())?;
     if !result.status.success() {
         return Err(format!(
             "kernel failed ({}) {}",
@@ -438,6 +453,6 @@ mod tests {
         let count = r#"fn main() { println!("257"); }"#;
         let empty = r#"fn main() { print!("\n\n"); }"#;
         assert_eq!(standalone(&o, count, false).unwrap(), "257");
-        assert_eq!(standalone_output(&o, empty, false).unwrap(), "\n\n");
+        assert_eq!(checked_output(&o, empty).unwrap(), "\n\n");
     }
 }

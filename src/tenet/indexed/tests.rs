@@ -21,7 +21,7 @@ fn layouts_and_programs() {
         let p = read(case).unwrap();
         assert!(p.obligations().script().contains("rw [refines]"));
         assert!(p.antt().unwrap().contains("verified :"));
-        assert!(p.rust().starts_with("#![forbid(unsafe_code)]"));
+        assert!(p.plan(true).rust().starts_with("#![forbid(unsafe_code)]"));
     }
 }
 
@@ -132,12 +132,12 @@ fn only_canonical_identifiers_reach_generated_code() {
     .unwrap();
     for code in [
         p.obligations().script().to_owned(),
-        p.rust(),
+        p.plan(true).rust(),
         p.antt().unwrap(),
     ] {
         assert!(!code.contains("unsafe_column") && !code.contains("untrusted_value"));
     }
-    assert!(!p.rust().contains("unsafe {"));
+    assert!(!p.plan(true).rust().contains("unsafe {"));
     assert!(p.antt().unwrap().contains("Index n"));
 }
 
