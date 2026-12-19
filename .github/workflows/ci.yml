@@ -140,6 +140,10 @@ jobs:
       - *review-checkout
       - *review-tools
       - *review-build
+      - name: Compare binary64 hardware arithmetic with the synthetic Soft64 oracle
+        run: |
+          python3 tools/check_fpu64.py
+          yosys -p 'read_verilog opera/fpu64.v; synth_ice40 -top sator_fpu64; check -assert'
       - name: Check raw scalar MIR inputs and writer limits
         run: |
           target/debug/opera bootstrap -o "$RUNNER_TEMP/device-seed.wasm"
