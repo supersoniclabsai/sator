@@ -331,7 +331,25 @@ fn kernel_command(o: &Options, sources: &[(&str, &str)], session: &mut Session) 
     if o.verified || !o.contracts.is_empty() || o.stats {
         return Err("kernels do not support net statistics or scalar proof contracts".into());
     }
-    let m = kernel::parse(sources)?;
+    let mut m = kernel::parse(sources)?;
+    let count = m.induction_count();
+    match o.command.as_str() {
+        "lean" => return output(o, m.induction()?.script().into()),
+        "check" if count > 0 => {
+            return Ok(format!(
+                "checked {} kernel methods, {count} induction laws (unproved)",
+                m.len()
+            ))
+        }
+        "prove" => {
+            m.prove_induction()?;
+            return Ok(format!("Lean proved {count} kernel induction law(s)"));
+        }
+        "rust" | "run" | "build" | "cuda" | "ptx" | "cubin" | "sass" if count > 0 => {
+            m.prove_induction()?;
+        }
+        _ => {}
+    }
     match o.command.as_str() {
         "check" => Ok(format!("checked {} kernel methods", m.len())),
         "cuda" => output(o, m.cuda(&o.entry)?),
@@ -345,7 +363,7 @@ fn kernel_command(o: &Options, sources: &[(&str, &str)], session: &mut Session) 
         }
         "run" | "build" | "rust" => opera::standalone(o, &m.rust(&o.entry)?, false),
         _ => {
-            Err("kernel modules support check, run, build, ptx, cubin, sass, cuda and rust".into())
+            Err("kernel modules support check, lean, prove, run, build, ptx, cubin, sass, cuda and rust".into())
         }
     }
 }

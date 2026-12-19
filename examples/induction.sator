@@ -1,0 +1,11 @@
+kernel def odds(n: U32, offset: U32): U32
+  law square : odds(n, offset) == n * n + offset by induction n
+  if n == 0
+    return offset
+  end
+  return odds(n - 1, offset) + 2 * n - 1
+end
+
+kernel def main(): U32
+  return odds(12, 0)
+end

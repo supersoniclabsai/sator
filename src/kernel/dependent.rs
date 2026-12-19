@@ -18,7 +18,7 @@ pub(super) struct Signature {
 }
 
 impl Signature {
-    fn active(&self) -> bool {
+    pub(super) fn active(&self) -> bool {
         self.result.is_some() || self.params.iter().any(Option::is_some)
     }
     pub(super) fn validate(&self, params: &[(String, Ty)]) -> Result<()> {

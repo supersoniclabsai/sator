@@ -7,6 +7,7 @@ mod expr;
 mod tests;
 mod types;
 
+use super::induction::Law;
 use super::{Expr, Function, Module, Node, Result, Stmt, Ty};
 use crate::hir::lex::{kernel_tokens, Cursor, Source, Token};
 use std::collections::{HashMap, HashSet};
@@ -63,8 +64,15 @@ pub fn parse(sources: &[(&str, &str)]) -> Result<Module> {
     if module.is_empty() {
         return Err("expected at least one kernel method".into());
     }
+    let mut labels = HashSet::new();
     for (id, input) in bodies.iter().copied().enumerate() {
-        let body = Parser::method(input, &module, id, &mut budget)?;
+        let (body, law) = Parser::method(input, &module, id, &mut budget)?;
+        if let Some(law) = law {
+            if !labels.insert(law.label.clone()) {
+                return input.fail("duplicate induction law");
+            }
+            module.laws.push(law);
+        }
         module.functions[id].body = body;
     }
     if super::dependent::active(&module) {
@@ -202,7 +210,7 @@ impl<'a, 'm> Parser<'a, 'm> {
         module: &'m Module,
         id: usize,
         budget: &'m mut Budget,
-    ) -> Result<Vec<Stmt>> {
+    ) -> Result<(Vec<Stmt>, Option<Law>)> {
         let method = &module.functions[id];
         let mut parser = Self {
             input,
@@ -221,7 +229,25 @@ impl<'a, 'm> Parser<'a, 'm> {
             };
             parser.declare(key, ty.clone(), access);
         }
+        let claim = if parser.input.take("law") {
+            let label = name(&mut parser.input)?;
+            parser.input.require(":")?;
+            let eq = parser.required(Ty::Bool)?;
+            parser.input.require("by")?;
+            parser.input.require("induction")?;
+            let key = name(&mut parser.input)?;
+            parser.input.newline()?;
+            Some((label, eq, key))
+        } else {
+            None
+        };
         let body = parser.block(0, false)?;
+        let law = claim
+            .map(|(label, eq, key)| {
+                Law::check(method, id, &body, label.text, eq, key.text)
+                    .map_err(|e| input.source.error(label.pos, e))
+            })
+            .transpose()?;
         if method.ret != Ty::Unit && !exits(&body) {
             return parser
                 .input
@@ -234,7 +260,7 @@ impl<'a, 'm> Parser<'a, 'm> {
                 return parser.input.fail("unexpected text after 'end'");
             }
         }
-        Ok(body)
+        Ok((body, law))
     }
 
     fn declare(&mut self, key: &str, ty: Ty, access: Access) {

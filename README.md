@@ -268,6 +268,30 @@ Both executions print **8390656**. The CPU backend translates kernels to Rust an
 
 Set `ROTAS_THREADS` from 1 to 256 to cap the [CPU worker count](research/threading.md). By default the runtime uses available parallelism up to 256. Nested maps run locally, and small jobs like this sum can run on one worker.
 
+### Proofs by induction
+
+In [induction.sator](examples/induction.sator), a kernel claims that the sum of the first `n` odd numbers plus an offset equals `n * n + offset`, with all arithmetic modulo 2³².
+
+```ruby
+kernel def odds(n: U32, offset: U32): U32
+  law square : odds(n, offset) == n * n + offset by induction n
+  if n == 0
+    return offset
+  end
+  return odds(n - 1, offset) + 2 * n - 1
+end
+```
+
+```sh
+tenet prove examples/induction.sator
+tenet lean examples/induction.sator
+sator run examples/induction.sator
+```
+
+`check` type-checks the claim. `prove` checks it with Lean 4.36.0. `lean` prints the proof script. Before running or emitting code, OPERA requires all the induction proofs to pass and replaces each proved recurrence with its closed form. The example prints **144**.
+
+The first parameter is the induction index. The base case tests equality with zero. The step calls the same method once on the predecessor, keeping the remaining arguments fixed. Parameters and results must be plain `U32`. Expressions can use literals, parameters, addition, subtraction and multiplication. The [execution theorem](proof/Induction.lean) proves existence and uniqueness of the result in this recurrence model. The [translation](src/kernel/induction.rs), other methods and machine code remain outside this proof.
+
 ### Length-indexed vectors
 
 A kernel parameter or result can use `Fin(n)` for an index below `n`, `Vec(T, n)` for an immutable vector of exactly `n` elements or `MutVec(T, n)` for a mutable parameter. A size is a decimal literal or a plain `U32` parameter. The checker tracks stable sizes, bounds from counted loops, the output lengths of buffers and parallel maps, and sizes substituted through calls. The CLI checks incoming scalar indices before invoking the entry point.
@@ -354,6 +378,8 @@ Shared libraries require a C toolchain for the target. The driver supports `.so`
 
 ```sh
 cargo test --locked
+cargo build --locked
+python3 tools/check_induction.py
 python3 tools/proofs.py --core
 lake env python3 tools/proofs.py
 ```

@@ -5,6 +5,7 @@ type Result<T> = std::result::Result<T, String>;
 
 mod cuda;
 mod dependent;
+mod induction;
 mod parse;
 mod recursive;
 mod rust;
@@ -75,6 +76,7 @@ struct Function {
 #[derive(Debug, Default)]
 pub struct Module {
     functions: Vec<Function>,
+    laws: Vec<induction::Law>,
     names: HashMap<String, usize>,
 }
 
