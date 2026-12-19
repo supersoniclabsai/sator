@@ -1,0 +1,748 @@
+# MERIDIAN
+# An armillary engine over a tidal sea, traced in world space.
+# Coordinates are right, up and forward. Time wraps after 360 frames.
+
+kernel def add(a : Tuple(F32, F32, F32), b : Tuple(F32, F32, F32)) : Tuple(F32, F32, F32)
+  return pack(a.0 + b.0, a.1 + b.1, a.2 + b.2)
+end
+
+kernel def sub(a : Tuple(F32, F32, F32), b : Tuple(F32, F32, F32)) : Tuple(F32, F32, F32)
+  return pack(a.0 - b.0, a.1 - b.1, a.2 - b.2)
+end
+
+kernel def mul(a : Tuple(F32, F32, F32), b : Tuple(F32, F32, F32)) : Tuple(F32, F32, F32)
+  return pack(a.0 * b.0, a.1 * b.1, a.2 * b.2)
+end
+
+kernel def scale(a : Tuple(F32, F32, F32), s : F32) : Tuple(F32, F32, F32)
+  return pack(a.0 * s, a.1 * s, a.2 * s)
+end
+
+kernel def dot(a : Tuple(F32, F32, F32), b : Tuple(F32, F32, F32)) : F32
+  return (a.0 * b.0 + a.1 * b.1) + a.2 * b.2
+end
+
+kernel def cross(a : Tuple(F32, F32, F32), b : Tuple(F32, F32, F32)) : Tuple(F32, F32, F32)
+  return pack(a.1 * b.2 - a.2 * b.1, a.2 * b.0 - a.0 * b.2, a.0 * b.1 - a.1 * b.0)
+end
+
+kernel def mag(a : Tuple(F32, F32, F32)) : F32
+  return sqrt(dot(a,a))
+end
+
+kernel def unit(a : Tuple(F32, F32, F32)) : Tuple(F32, F32, F32)
+  return scale(a, 1.0 / sqrt(dot(a,a) + 0.000000000001))
+end
+
+kernel def sat(f : F32) : F32
+  return min(1.0, max(0.0, f))
+end
+
+kernel def blend(a : F32, b : F32, t : F32) : F32
+  return a + t * (b - a)
+end
+
+kernel def mix(a : Tuple(F32, F32, F32), b : Tuple(F32, F32, F32), t : F32) : Tuple(F32, F32, F32)
+  return add(a, scale(sub(b,a),t))
+end
+
+kernel def sq(x : F32) : F32
+  return x * x
+end
+
+kernel def curve(x : F32) : F32
+  return x * x * (3.0 - 2.0 * x)
+end
+
+kernel def ease(low : F32, high : F32, x : F32) : F32
+  return curve(sat((x - low) / (high - low)))
+end
+
+kernel def floorf(x : F32) : F32
+  if x >= 0.0
+    return float(word(x))
+  end
+  return -float(word(-x)) - select(float(word(-x)) == -x, 0.0, 1.0)
+end
+
+kernel def frac(x : F32) : F32
+  return x - floorf(x)
+end
+
+# Sinusoid in turns. Fold the periodic domain into [-pi/2, pi/2].
+kernel def wave(x : F32) : F32
+  a = (0.25 - abs(frac(x + 0.25) - 0.5)) * 6.283185307
+  b = a * a
+  return a * (1.0 + b * (-0.166666667 + b * (0.008333333 + b * (-0.000198413 + b * (0.000002756 - b * 0.000000025)))))
+end
+
+kernel def cs(x : F32) : F32
+  return wave(x + 0.25)
+end
+
+kernel def turn(x : F32, y : F32) : F32
+  u = abs(x)
+  v = abs(y)
+  s = min(u,v) / max(0.000001, max(u,v))
+  p = s * s
+  a = s * (0.999866 + p * (-0.3302995 + p * (0.180141 + p * (-0.085133 + 0.020835 * p)))) * 0.159154943
+  if v > u
+    a = 0.25 - a
+  end
+  if x < 0.0
+    a = 0.5 - a
+  end
+  return select(y < 0.0, 1.0 - a, a)
+end
+
+kernel def hash(n : U32) : U32
+  h = n * 747796405 + 2891336453
+  v = ((h >> ((h >> 28) + 4)) ^ h) * 277803737
+  return (v >> 22) ^ v
+end
+
+kernel def random(seed : U32) : F32
+  return float(hash(seed) >> 8) * 0.000000059604644775
+end
+
+kernel def noise(x : F32, y : F32) : F32
+  ax = floorf(x)
+  ay = floorf(y)
+  u = curve(x - ax)
+  v = curve(y - ay)
+  key = word(ax + 32768.0) + word(ay + 32768.0) * 65537
+  a = blend(random(key), random(key + 1), u)
+  b = blend(random(key + 65537), random(key + 65538), u)
+  return blend(a,b,v)
+end
+
+kernel def clouds(x : F32, y : F32) : F32
+  value = 0.0
+  amp = 0.52
+  for octave in 0...5
+    value = value + amp * noise(x,y)
+    q = x
+    x = 1.62 * x + 1.23 * y + 10.29
+    y = 1.62 * y - 1.23 * q + 36.87
+    amp = amp * 0.5
+  end
+  return value
+end
+
+kernel def zero() : Tuple(F32, F32, F32)
+  return pack(0.0, 0.0, 0.0)
+end
+
+kernel def sphere(p : Tuple(F32, F32, F32), r : F32, material : U32) : Tuple(Tuple(F32, F32, F32), Tuple(F32, F32, F32), F32, F32, F32, U32)
+  return pack(p, zero(), r, 0.0, 0.0, material)
+end
+
+# Cylinder axis, rotating zero meridian, mean radius, radial and axial half-sizes.
+kernel def ring(axis : Tuple(F32, F32, F32), phi : F32, r : F32, radial : F32, axial : F32, material : U32) : Tuple(Tuple(F32, F32, F32), Tuple(F32, F32, F32), F32, F32, F32, U32)
+  n = unit(axis)
+  u = unit(cross(n,pack(0.0,1.0,0.0)))
+  v = cross(n,u)
+  mark = add(scale(u,cs(phi)),scale(v,wave(phi)))
+  return pack(n,mark,r,radial,axial,material)
+end
+
+kernel def moon(band : Tuple(Tuple(F32, F32, F32), Tuple(F32, F32, F32), F32, F32, F32, U32), offset : F32, elevation : F32, r : F32, material : U32) : Tuple(Tuple(F32, F32, F32), Tuple(F32, F32, F32), F32, F32, F32, U32)
+  a = scale(band.1,cs(offset))
+  b = scale(cross(band.0,band.1),wave(offset))
+  return sphere(add(scale(add(a,b),band.2),scale(band.0,elevation)),r,material)
+end
+
+kernel def engine(t : F32) : Array(Tuple(Tuple(F32, F32, F32), Tuple(F32, F32, F32), F32, F32, F32, U32))
+  objs = buffer(17,sphere(zero(),0.475,0))
+  objs[1] = ring(pack(0.46 + 0.17 * cs(t),0.87 + 0.31 * wave(t),0.56 + 0.28 * cs(t + 0.12)), t, 1.92, 0.068, 0.091, 1)
+  objs[2] = ring(pack(0.76 * cs(t + 0.22),0.66 * wave(t + 0.22),-0.55 + 0.19 * cs(2.0 * t)), -t, 1.665, 0.067, 0.048, 2)
+  objs[3] = ring(pack(0.74 * wave(t + 0.2),-0.62,0.73 * cs(t + 0.2)), 2.0 * t, 1.38, 0.044, 0.075, 3)
+  objs[4] = ring(pack(-0.8 + 0.13 * cs(t),0.3 + 0.48 * wave(t),0.59 + 0.25 * wave(t)), 0.04 - t, 1.165, 0.05, 0.093, 1)
+  objs[5] = ring(pack(-0.32,-0.6 + 0.3 * wave(2.0*t),-0.74),2.0*t,0.89,0.04,0.05,2)
+  objs[6] = ring(pack(0.2 + 0.53 * cs(t),0.9,0.33 + 0.28 * wave(t)), 0.4 - 3.0 * t,0.713,0.014,0.021,3)
+  objs[7] = moon(objs[1],0.0,0.0,0.166,5)
+  objs[8] = moon(objs[1],0.5,0.0,0.119,6)
+  objs[9] = moon(objs[1],0.32,0.0,0.072,4)
+  objs[10] = moon(objs[2],0.23,0.0,0.145,6)
+  objs[11] = moon(objs[2],0.73,0.0,0.089,5)
+  objs[12] = moon(objs[3],0.0,0.0,0.105,4)
+  objs[13] = moon(objs[4],0.53,0.0,0.105,5)
+  objs[14] = moon(objs[5],0.0,0.0,0.075,4)
+  objs[15] = sphere(pack(2.58 * wave(t + 0.16),0.58 * wave(t + 0.32),2.63 * cs(t + 0.16)),0.27,6)
+  objs[16] = sphere(pack(2.22 * wave(-t - 0.16),0.77 * wave(t - 0.32),2.48 * cs(-t - 0.16)),0.134,5)
+  return objs
+end
+
+# Intersect a finite hollow cylinder. Clip the outer radial interval to
+# the axial slab, then advance through the hole if it contains the entry.
+kernel def cylinder(oo : F32, od : F32, q : F32, h : F32, r : F32, dr : F32, dz : F32) : F32
+  a = max(0.0000001, 1.0 - h * h)
+  b = od - q * h
+  c = oo - q * q
+  ext = b * b - a * (c - (r + dr) * (r + dr))
+  if ext < 0.0
+    return 1000.0
+  end
+  inv = 1.0 / a
+  dt = sqrt(ext)
+  cap = 1.0 / select(abs(h) < 0.0000001,0.0000001,h)
+  z0 = (-dz - q) * cap
+  z1 = (dz - q) * cap
+  lo = max((-b - dt) * inv,min(z0,z1))
+  hi = min((-b + dt) * inv,max(z0,z1))
+  if hi < max(0.001,lo)
+    return 1000.0
+  end
+  hole = b * b - a * (c - (r - dr) * (r - dr))
+  if hole >= 0.0
+    w = sqrt(hole)
+    if lo > (-b - w) * inv
+      lo = max(lo, (-b + w) * inv)
+    end
+  end
+  return select(lo > 0.001 && lo <= hi,lo,1000.0)
+end
+
+kernel def round_hit(diff : Tuple(F32, F32, F32), dir : Tuple(F32, F32, F32), r : F32) : F32
+  b = dot(diff,dir)
+  disc = b * b - (dot(diff,diff) - r * r)
+  if disc >= 0.0
+    candidate = -b - sqrt(disc)
+    if candidate > 0.001
+      return candidate
+    end
+  end
+  return 1000.0
+end
+
+kernel def closest(eye : Tuple(F32, F32, F32), dir : Tuple(F32, F32, F32), objects : Array(Tuple(Tuple(F32, F32, F32), Tuple(F32, F32, F32), F32, F32, F32, U32))) : Tuple(F32, U32)
+  oo = dot(eye,eye)
+  od = dot(eye,dir)
+  nearest = 1000.0
+  id = 1000
+  for i in 0...len(objects)
+    obj = objects[i]
+    t = 1000.0
+    if obj.3 > 0.0
+      t = cylinder(oo, od, dot(eye,obj.0), dot(dir,obj.0), obj.2,obj.3,obj.4)
+    else
+      t = round_hit(sub(eye,obj.0),dir,obj.2)
+    end
+    if t < nearest
+      id = i
+      nearest = t
+    end
+  end
+  return pack(nearest,id)
+end
+
+# A closed orbit with a slow vertical rise, a dolly and a small bank.
+kernel def camera(t : F32) : Tuple(Tuple(F32, F32, F32), Tuple(F32, F32, F32), Tuple(F32, F32, F32), Tuple(F32, F32, F32))
+  yaw = 0.026 * wave(t + 0.17) + 0.011 * wave(2.0 * t + 0.1)
+  distance = 7.23 + 0.85 * cs(t + 0.33)
+  eye = pack(distance * wave(yaw),-0.91 + 0.68 * wave(t - 0.05),-distance * cs(yaw))
+  aim = pack(0.23 * wave(t - 0.07), -0.39 - 0.13 * wave(t), 0.0)
+  forward = unit(sub(aim,eye))
+  right = unit(cross(pack(0.045 * wave(t + 0.33),1.0,0.0),forward))
+  up = cross(forward,right)
+  return pack(eye,scale(forward,1.249),right,up)
+end
+
+kernel def ray(cam : Tuple(Tuple(F32, F32, F32), Tuple(F32, F32, F32), Tuple(F32, F32, F32), Tuple(F32, F32, F32)), x : F32, y : F32) : Tuple(F32, F32, F32)
+  return unit(add(add(cam.1,scale(cam.2,x)),scale(cam.3,y)))
+end
+
+kernel def direct(eye : Tuple(F32, F32, F32), dir : Tuple(F32, F32, F32), objects : Array(Tuple(Tuple(F32, F32, F32), Tuple(F32, F32, F32), F32, F32, F32, U32))) : Tuple(F32, U32)
+  b = dot(eye,dir)
+  if b >= 0.0 || b*b < dot(eye,eye) - 9.0
+    return pack(1000.0,1000)
+  end
+  return closest(eye,dir,objects)
+end
+
+# Night-side star field with a stable point spread on the sky dome.
+kernel def scatter(x : F32, y : F32, size : F32, freq : F32) : F32
+  a = floorf(x)
+  b = floorf(y)
+  h = hash(word(a + 32768.0) + word(b + 32768.0) * 65537)
+  if float(h >> 24) > freq
+    return 0.0
+  end
+  dx = x - a - (0.19 + float(h & 255) * 0.0024)
+  dy = y - b - (0.19 + float((h >> 8) & 255) * 0.0024)
+  power = 0.14 + sq(float((h >> 16) & 255) / 255.0)
+  return power * sq(1.0 / (1.0 + (dx * dx + dy * dy)*size))
+end
+
+kernel def sunlight() : Tuple(F32, F32, F32)
+  return unit(pack(0.388,0.076,1.0))
+end
+
+# Distant globe. Use the projected ray distance for a stable silhouette.
+kernel def planet(dir : Tuple(F32, F32, F32), bg : Tuple(F32, F32, F32), time : F32) : Tuple(F32, F32, F32)
+  axis = unit(pack(-0.47,0.173,1.0))
+  m = dot(axis,dir)
+  if m <= 0.944
+    return bg
+  end
+  rad = 0.193
+  d2 = 1.0 - m * m
+  delta = rad * rad - d2
+  rim = 1.0 / (1.0 + 480.0 * abs(delta))
+  edge = unit(sub(dir,axis))
+  lit = sat(0.35 + 0.79 * edge.0 + 0.1 * edge.1)
+  air = scale(pack(0.14,0.69,1.25), (0.1 + lit) * (0.37 * rim * rim + 0.065 * rim))
+  if delta <= 0.0
+    return add(bg,air)
+  end
+  key = unit(pack(0.85,0.155,0.405))
+  n = scale(sub(scale(dir,m - sqrt(delta)),axis),1.0 / rad)
+  geometric = dot(n,key)
+  u = n.0 - n.1 * 0.23
+  v = n.1 + n.0 * 0.23
+  detail = clouds(u * 3.6 + 0.28 * wave(time), v * 8.0 + n.2 + 0.13 * cs(time))
+  bands = noise(v * 28.0 + 2.0 * detail, 1.6 * u)
+  albedo = blend(0.36,0.95,bands) + 0.035 * wave(73.0 * v + detail)
+  land = mix(pack(0.12,0.24,0.32),pack(0.59,0.91,1.07),detail)
+  ocean = scale(land, albedo * ease(-0.11,0.12,geometric) * (0.064 + sat(geometric)))
+  shadow = pack(0.004,0.01,0.028)
+  gleam = scale(pack(0.1,0.45,0.97),sq(1.0 - sqrt(delta)/rad) * lit * 0.93)
+  litSurface = add(add(add(shadow,ocean),gleam),add(air,scale(bg,0.09)))
+  return mix(bg,litSurface,ease(-0.015,0.087,dir.1))
+end
+
+# The rings of the distant planet scatter light toward the terminator.
+kernel def dust(dir : Tuple(F32, F32, F32), bg : Tuple(F32, F32, F32)) : Tuple(F32, F32, F32)
+  center = unit(pack(-0.47,0.173,1.0))
+  normal = unit(pack(-0.27,0.954,-0.112))
+  dd = dot(dir,normal)
+  if dd <= 0.015
+    return bg
+  end
+  t = dot(center,normal) / dd
+  delta = sub(scale(dir,t),center)
+  r = mag(delta)
+  if r < 0.25 || r > 0.391
+    return bg
+  end
+  front = dot(center,dir)
+  blocked = t > front && 1.0-front*front < 0.037249
+  if blocked
+    return bg
+  end
+  shadow = sat(-dot(unit(delta),sunlight()))
+  gaps = 1.0 - ease(0.004,0.002,abs(r-0.325))*0.95
+  profile = ease(0.256,0.285,r)*ease(0.386,0.36,r)*gaps
+  radiance = 0.44 + 0.25 * wave(r*60.0) + 0.22*noise(r*185.0,8.3)
+  color = mix(pack(0.035,0.23,0.28),pack(0.69,0.92,0.93),sat(0.33+1.1*delta.0))
+  return mix(bg,scale(color,0.79-0.54*shadow),radiance*profile*ease(0.0,0.06,dir.1))
+end
+
+kernel def sky(dir : Tuple(F32, F32, F32), time : F32, detailed : Bool) : Tuple(F32, F32, F32)
+  y = max(0.0,dir.1)
+  h = 1.0 / (1.0 + 19.0 * y)
+  ex = max(0.0,dir.2)
+  side = sat(0.5 + 1.14 * dir.0)
+  dusk = mix(pack(0.17,0.56,0.78),pack(1.8,0.45,0.15),side)
+  upper = mix(pack(0.001,0.004,0.012),pack(0.006,0.009,0.031),side)
+  glow = scale(dusk, (0.107 * h + 0.86 * h * h) * (0.54 + 0.46*ex))
+  base = add(upper,glow)
+  sun = sunlight()
+  edge = sub(dir,sun)
+  d2 = dot(edge,edge)
+  halo = (0.33 / (1.0 + d2 * 51.0) + 1.36 / (1.0 + d2 * 380.0))
+  flare = scale(pack(1.1,0.51,0.24),halo)
+  if detailed && dir.2 > 0.1
+    x = dir.0
+    star = scatter(31.0*x,31.0*y, 950.0,24.0) + scatter(82.0*x+4.7,82.0*y, 491.0,31.0)
+    haze = clouds(5.0*x+3.0*y,4.0*y-1.6*x)
+    fog = sat(1.0-abs((y-0.31+0.12*x)*4.0 - haze + 0.5))
+    nebula = scale(pack(0.014,0.1,0.17),sq(fog) * sq(haze))
+    base = add(base,add(nebula,scale(pack(0.75,0.89,1.0),star*ease(0.08,0.31,y)*1.07)))
+    base = dust(dir,planet(dir,base,time))
+    if y < 0.205
+      nx = 1.47 * x / (y+0.045)
+      ny = 1.4 / (y+0.045)
+      density = clouds(nx + 0.43*cs(time),ny + 0.16*wave(time))
+      layer = ease(0.39,0.74,density) * ease(0.205,0.08,y) * ease(0.0,0.037,y)
+      cloud = mix(pack(0.067,0.092,0.156),pack(0.89,0.32,0.19),sat(side * density))
+      cloud = add(cloud,scale(flare,0.72))
+      base = mix(base,cloud,layer*0.86)
+    end
+  end
+  starDisk = 1.0 - ease(0.00059,0.00068,d2)
+  return add(add(base,flare),scale(pack(9.0,6.4,3.6),starDisk))
+end
+
+# Surface normal with a small bevel around both sides of each band.
+kernel def surface(p : Tuple(F32, F32, F32), obj : Tuple(Tuple(F32, F32, F32), Tuple(F32, F32, F32), F32, F32, F32, U32)) : Tuple(F32, F32, F32)
+  if obj.3 == 0.0
+    return unit(sub(p,obj.0))
+  end
+  axis = obj.0
+  h = dot(axis,p)
+  rad = sub(p,scale(axis,h))
+  w = mag(rad) - obj.2
+  bevel = min(obj.3,obj.4) * 0.51
+  a = select(h < 0.0,-1.0,1.0)*sat((abs(h)-obj.4+bevel)/bevel)
+  b = select(w < 0.0,-1.0,1.0)*sat((abs(w)-obj.3+bevel)/bevel)
+  return unit(add(scale(axis,a),scale(unit(rad),b)))
+end
+
+kernel def reflected(d : Tuple(F32, F32, F32), n : Tuple(F32, F32, F32)) : Tuple(F32, F32, F32)
+  return sub(d,scale(n,2.0*dot(n,d)))
+end
+
+kernel def flame(n : Tuple(F32, F32, F32), time : F32) : Tuple(F32, F32, F32)
+  u = wave(-time)
+  v = cs(-time)
+  x = (n.0 * v - n.2 * u) * 3.0
+  y = n.1*3.0
+  z = (n.0 * u + n.2 * v) * 3.0
+  f = clouds(x + 0.71*z,y + 0.41*z)
+  g = clouds(x * 2.41 + 2.74*f,y * 1.6 + z + 4.7*f)
+  e = sat(1.52*g + f - 0.6)
+  body = mix(pack(0.67,0.056,0.004),pack(5.67,2.68,0.68),e*e*e)
+  return add(body,scale(pack(2.46,1.51,0.56),sq(1.0-abs(n.2))))
+end
+
+# Axial and azimuthal surface coordinates drive the gold graduation marks,
+# ceramic insets, circumferential fillets and illuminated verniers.
+kernel def material(p : Tuple(F32, F32, F32), n : Tuple(F32, F32, F32), obj : Tuple(Tuple(F32, F32, F32), Tuple(F32, F32, F32), F32, F32, F32, U32), time : F32) : Tuple(Tuple(F32, F32, F32), Tuple(F32, F32, F32), F32)
+  brass = pack(1.0,0.59,0.231)
+  steel = pack(0.61,0.845,0.973)
+  ivory = pack(0.94,0.83,0.64)
+  enamel = pack(0.031,0.117,0.168)
+  ink = pack(0.019,0.03,0.043)
+  teal = pack(0.17,2.15,2.4)
+  amber = pack(3.8,1.42,0.25)
+  id = obj.5
+  if id == 0
+    return pack(zero(),flame(n,time),0.0)
+  end
+  if id == 4
+    return pack(zero(),scale(teal,1.8),0.0)
+  end
+  if id == 5
+    return pack(brass,zero(),0.78)
+  end
+  if id == 6
+    pole = unit(pack(0.61,1.0,0.42))
+    a = abs(dot(n,pole))
+    belt = ease(0.18,0.145,a)
+    glow = scale(teal,ease(0.04,0.011,a))
+    return pack(mix(enamel,brass,belt),glow,0.69)
+  end
+  h = dot(p,obj.0)
+  w = mag(sub(p,scale(obj.0,h)))-obj.2
+  inner = abs(h)*obj.3 < abs(w)*obj.4
+  across = select(inner,h / obj.4,w / obj.3)
+  a = abs(across)
+  angle = turn(dot(p,obj.1),dot(p,cross(obj.0,obj.1)))
+  index = angle * 72.0
+  tick = abs(frac(index + 0.5)-0.5)
+  major = abs(frac(index / 6.0 + 0.5)-0.5)
+  large = ease(0.029,0.013,major)
+  top = 0.38 - 0.26 * large
+  etch = ease(top-0.085,top+0.085,a) * ease(0.068+0.09*large,0.017,tick)
+  edge = ease(0.69,0.82,a)
+  ridge = ease(0.09,0.027,abs(a-0.647))
+  lamp = ease(0.115,0.037,a)
+  base = brass
+  shine = 0.64
+  light = amber
+  if id == 1
+    base = mix(brass,enamel,ease(0.75,0.635,a))
+    light = teal
+  end
+  if id == 2
+    base = mix(brass,ivory,ease(0.79,0.62,a))
+    shine = 0.37
+  end
+  if id == 3
+    base = mix(steel,ink,ease(0.72,0.6,a))
+    light = amber
+  end
+  base = mix(base,brass,edge)
+  base = mix(base,ink,ridge*0.89)
+  base = mix(base,select(id == 2,ink,ivory),etch)
+  dashes = ease(0.125,0.068,abs(frac(index/12.0+0.5)-0.5))
+  glow = lamp * (0.13 + 0.87 * dashes) + 0.31 * etch * large
+  if id == 3
+    glow = lamp * 1.3 + 0.6 * etch
+  end
+  return pack(base,scale(light,glow),shine)
+end
+
+kernel def sharp(x : F32) : F32
+  a = sq(sq(sq(sat(x))))
+  return sq(sq(sq(a)))
+end
+
+kernel def shadow(p : Tuple(F32, F32, F32), sun : Tuple(F32, F32, F32), objects : Array(Tuple(Tuple(F32, F32, F32), Tuple(F32, F32, F32), F32, F32, F32, U32))) : F32
+  hit = closest(p,sun,objects)
+  return select(hit.1 < 1000,0.17,1.0)
+end
+
+# Studio-shaped highlights are a stylized model of the light from the sky.
+kernel def foil(r : Tuple(F32, F32, F32)) : Tuple(F32, F32, F32)
+  a = sharp(dot(r,unit(pack(-0.7,0.68,-0.47))))
+  b = sharp(dot(r,unit(pack(0.95,-0.36,-0.3))))
+  rim = 1.0 / (1.0+sq((r.1-0.08)*27.0))
+  key = add(scale(pack(0.78,1.85,2.63),2.6*a),scale(pack(2.84,1.25,0.59),b))
+  return add(key,scale(pack(0.45,0.55,0.59),rim))
+end
+
+kernel def illuminate(p : Tuple(F32, F32, F32), dir : Tuple(F32, F32, F32), n : Tuple(F32, F32, F32), hit : U32, time : F32, objects : Array(Tuple(Tuple(F32, F32, F32), Tuple(F32, F32, F32), F32, F32, F32, U32)), detailed : Bool) : Tuple(Tuple(F32, F32, F32), Tuple(F32, F32, F32))
+  mat = material(p,n,objects[hit],time)
+  if mat.2 == 0.0
+    return pack(mat.1,zero())
+  end
+  sun = sunlight()
+  r = reflected(dir,n)
+  offset = add(p, scale(n,0.004))
+  visibility = 1.0
+  if detailed && dot(n,sun) > 0.0
+    visibility = shadow(offset,sun,objects)
+  end
+  hot = scale(pack(3.74,1.54,0.53),visibility)
+  warm = sat(dot(sun,n))
+  bright = sharp(dot(r,sun))
+  reflectedSun = scale(hot,(bright+7.1*sq(bright)))
+  toward = scale(unit(p),-1.0)
+  power = 0.66/(0.33+dot(p,p))
+  core = scale(pack(2.3,0.85,0.27),power*sat(dot(toward,n)))
+  face = sat(-dot(n,dir))
+  skylight = blend(0.113,0.37,0.5+0.5*n.1)
+  cool = scale(pack(0.43,0.69,1.0),skylight)
+  irradiance = add(add(cool,core),scale(hot,warm * 0.63))
+  metal = scale(mat.0,1.0-mat.2)
+  fresnel = sq(sq(1.0-face))
+  spec = mix(scale(mat.0,mat.2),pack(0.89,0.84,0.78),0.08+0.8*fresnel)
+  reflectedLight = mul(spec,add(reflectedSun,foil(r)))
+  color = add(add(mul(metal,irradiance),reflectedLight),mat.1)
+  return pack(color,spec)
+end
+
+# A second ray catches adjacent orbits and the horizon in the metal.
+kernel def bounce(eye : Tuple(F32, F32, F32), dir : Tuple(F32, F32, F32), objects : Array(Tuple(Tuple(F32, F32, F32), Tuple(F32, F32, F32), F32, F32, F32, U32)), time : F32) : Tuple(F32, F32, F32)
+  hit = closest(eye,dir,objects)
+  if hit.1 == 1000
+    if dir.1 < 0.0
+      return add(pack(0.011,0.035,0.055),scale(sky(pack(dir.0,-dir.1,dir.2),time,false),0.48))
+    end
+    return sky(dir,time,false)
+  end
+  p = add(eye,scale(dir,hit.0))
+  n = surface(p,objects[hit.1])
+  return illuminate(p,dir,n,hit.1,time,objects,false).0
+end
+
+kernel def airlight(eye : Tuple(F32, F32, F32), dir : Tuple(F32, F32, F32), stop : F32, base : Tuple(F32, F32, F32), objects : Array(Tuple(Tuple(F32, F32, F32), Tuple(F32, F32, F32), F32, F32, F32, U32))) : Tuple(F32, F32, F32)
+  c = -dot(eye,dir)
+  rad = sqrt(max(0.0,dot(eye,eye)-c*c))
+  edge = max(0.0,rad-0.467)
+  glow = (0.28/(1.0+35.0*edge*edge)+0.59/(1.0+320.0*edge*edge))*ease(-0.44,0.12,stop-c)
+  result = add(base,scale(pack(1.71,0.45,0.07),glow))
+  for k in 0...3
+    center = objects[9]
+    if k == 1
+      center = objects[12]
+    end
+    if k == 2
+      center = objects[14]
+    end
+    delta = sub(eye,center.0)
+    t = -dot(delta,dir)
+    if t < stop + 0.12
+      d2 = max(0.0,dot(delta,delta)-t*t)
+      energy = sq(center.2) * 0.42 / (d2 + 0.82 * sq(center.2))
+      result = add(result,scale(pack(0.05,1.36,1.68),energy))
+    end
+  end
+  return result
+end
+
+kernel def engine_color(eye : Tuple(F32, F32, F32), dir : Tuple(F32, F32, F32), hit : Tuple(F32, U32), objects : Array(Tuple(Tuple(F32, F32, F32), Tuple(F32, F32, F32), F32, F32, F32, U32)), time : F32) : Tuple(F32, F32, F32)
+  p = add(eye,scale(dir,hit.0))
+  n = surface(p,objects[hit.1])
+  mat = illuminate(p,dir,n,hit.1,time,objects,true)
+  if mat.1.0 == 0.0
+    return mat.0
+  end
+  aim = reflected(dir,n)
+  reflectedColor = bounce(add(p,scale(n,0.004)),aim,objects,time)
+  return add(mat.0,mul(mat.1,reflectedColor))
+end
+
+kernel def water_normal(p : Tuple(F32, F32, F32), t : F32, d : F32) : Tuple(F32, F32, F32)
+  x = p.0
+  z = p.2
+  rough = 1.0/(1.0+sq(d*0.069))
+  sway = 0.06*wave(t)
+  drift = 0.076*cs(t)
+  a = noise(1.8*x+sway,3.5*z+drift)
+  b = noise(7.0*x-0.6*cs(t),12.0*z-0.36*wave(t))
+  c = noise(12.3*x-0.86*wave(2.0*t),29.2*z-0.66*cs(2.0*t))
+  u = 0.014*wave(0.67*x + 0.44*z + a + t) + 0.008*wave(1.6*x - 0.9*z + b - 2.0*t)
+  v = 0.021*wave(1.1*z + 0.7*a - t) + 0.009*wave(3.2*z + b - 3.0*t) + 0.005*(c-0.5)
+  return unit(pack(rough*u,1.0,rough*v))
+end
+
+kernel def sea(eye : Tuple(F32, F32, F32), dir : Tuple(F32, F32, F32), t : F32, objects : Array(Tuple(Tuple(F32, F32, F32), Tuple(F32, F32, F32), F32, F32, F32, U32)), time : F32) : Tuple(F32, F32, F32)
+  p = add(eye,scale(dir,t))
+  n = water_normal(p,time,t)
+  r = reflected(dir,n)
+  hit = direct(p,r,objects)
+  base = zero()
+  if hit.1 != 1000
+    point = add(p,scale(r,hit.0))
+    normal = surface(point,objects[hit.1])
+    mat = illuminate(point,r,normal,hit.1,time,objects,false)
+    base = add(mat.0,mul(mat.1,sky(reflected(r,normal),time,false)))
+  else
+    base = sky(r,time,true)
+  end
+  if t < 18.0
+    base = airlight(p,r,hit.0,base,objects)
+  end
+  fresnel = 0.24+0.63*sq(sq(sat(1.0+dot(dir,n))))
+  depths = pack(0.003,0.014,0.029)
+  attenuation = 1.0-0.49*ease(4.5,13.0,t)
+  solar = sharp(dot(r,sunlight()))
+  glint = scale(pack(1.64,0.68,0.2),sq(sq(solar))*0.33)
+  c = add(add(depths,glint),scale(base,fresnel*attenuation))
+  return mix(c,scale(sky(pack(r.0,0.0,r.2),time,false),0.81),ease(10.0,180.0,t))
+end
+
+kernel def trace(eye : Tuple(F32, F32, F32), dir : Tuple(F32, F32, F32), objects : Array(Tuple(Tuple(F32, F32, F32), Tuple(F32, F32, F32), F32, F32, F32, U32)), time : F32) : Tuple(F32, F32, F32)
+  hit = direct(eye,dir,objects)
+  z = hit.0
+  color = zero()
+  if hit.1 != 1000
+    color = engine_color(eye,dir,hit,objects,time)
+  else
+    if dir.1 < -0.0001
+      z = (-2.21-eye.1) / dir.1
+      color = sea(eye,dir,z,objects,time)
+    else
+      color = sky(dir,time,true)
+    end
+  end
+  return airlight(eye,dir,z,color,objects)
+end
+
+kernel def channel(v : F32, dither : F32) : U32
+  a = max(0.0,v)
+  b = sat(a*(2.51*a+0.03)/(a*(2.43*a+0.59)+0.14))
+  return min(255,word(255.0 * sqrt(b) + dither))
+end
+
+kernel def develop(c : Tuple(F32, F32, F32), i : U32, x : F32, y : F32) : U32
+  exposure = 1.015 * (1.0 - 0.433 * (x*x+y*y))
+  dither = random(i)
+  r = channel(c.0*exposure,dither)
+  g = channel(c.1*exposure,dither)
+  b = channel(c.2*exposure,dither)
+  return 4278190080 + r + 256*g + 65536*b
+end
+
+kernel def picture(i : U32, w : U32, h : U32, cameras : Array(Tuple(Tuple(F32, F32, F32), Tuple(F32, F32, F32), Tuple(F32, F32, F32), Tuple(F32, F32, F32))), a0 : Array(Tuple(Tuple(F32, F32, F32), Tuple(F32, F32, F32), F32, F32, F32, U32)), a1 : Array(Tuple(Tuple(F32, F32, F32), Tuple(F32, F32, F32), F32, F32, F32, U32)), a2 : Array(Tuple(Tuple(F32, F32, F32), Tuple(F32, F32, F32), F32, F32, F32, U32)), a3 : Array(Tuple(Tuple(F32, F32, F32), Tuple(F32, F32, F32), F32, F32, F32, U32)), time : F32) : Tuple(F32, F32, F32)
+  x = (float(i % w) + 0.5 - 0.5*float(w))/float(h)
+  y = (0.5*float(h) - float(i / w) - 0.5)/float(h)
+  # Rotated sample grid over a short shutter. Match the rays to the
+  # moving geometry, then average radiance before applying the film curve.
+  u = 0.125/float(h)
+  a = trace(cameras[0].0,ray(cameras[0],x - 3.0*u,y - u),a0,time - 0.000375)
+  b = trace(cameras[2].0,ray(cameras[2],x + u,y - 3.0*u),a2,time + 0.000125)
+  c = trace(cameras[1].0,ray(cameras[1],x + 3.0*u,y + u),a1,time - 0.000125)
+  d = trace(cameras[3].0,ray(cameras[3],x - u,y + 3.0*u),a3,time + 0.000375)
+  return scale(add(add(a,b),add(c,d)),0.25)
+end
+
+kernel def highlight(i : U32, w : U32, pitch : U32, image : Array(Tuple(F32, F32, F32))) : Tuple(F32, F32, F32)
+  x = i % w
+  y = i / w
+  pos = y * pitch * 4 + x * 4
+  result = zero()
+  for j in 0...4
+    for k in 0...4
+      c = image[pos+j*pitch+k]
+      power = max(c.0,max(c.1,c.2))
+      result = add(result,scale(c,ease(0.38,1.7,power)))
+    end
+  end
+  return scale(result,0.0625)
+end
+
+kernel def blur(i : U32, w : U32, h : U32, pixels : Array(Tuple(F32, F32, F32)), axis : U32, reach : U32) : Tuple(F32, F32, F32)
+  x = i % w
+  y = i / w
+  pos = select(axis == 0,x,y)
+  hi = select(axis == 0,w,h)-1
+  stride = select(axis == 0,1,w)
+  origin = i-pos*stride
+  total = zero()
+  weight = 0.0
+  for j in 0...reach+1
+    r = float(j)/float(reach)
+    factor = sq(1.0-r*r)
+    u = origin+(max(pos,j)-j)*stride
+    v = origin+min(hi,pos+j)*stride
+    total = add(total,scale(add(pixels[u],pixels[v]),factor))
+    weight = weight+factor+factor
+  end
+  return scale(total,1.0/weight)
+end
+
+kernel def upsample(i : U32, w : U32, h : U32, pixels : Array(Tuple(F32, F32, F32))) : Tuple(F32, F32, F32)
+  x = max(0.0,(float(i%w)-1.5)*0.25)
+  y = max(0.0,(float(i/w)-1.5)*0.25)
+  sw = w/4
+  sh = h/4
+  x1 = min(word(x),sw-1)
+  y1 = min(word(y),sh-1)
+  x2 = min(x1+1,sw-1)
+  y2 = min(y1+1,sh-1)
+  a = mix(pixels[y1*sw+x1],pixels[y1*sw+x2],x-float(word(x)))
+  b = mix(pixels[y2*sw+x1],pixels[y2*sw+x2],x-float(word(x)))
+  return mix(a,b,y-float(word(y)))
+end
+
+kernel def finish(i : U32, w : U32, h : U32, pixels : Array(Tuple(F32, F32, F32)), small : Array(Tuple(F32, F32, F32)), wide : Array(Tuple(F32, F32, F32))) : U32
+  x = (float(i % w) + 0.5 - 0.5*float(w))/float(h)
+  y = (0.5*float(h) - float(i / w) - 0.5)/float(h)
+  color = pixels[i]
+  if w >= 4 && h >= 4
+    corona = scale(upsample(i,w,h,small),0.109)
+    scatterLight = scale(upsample(i,w,h,wide),0.113)
+    color = add(add(color,corona),scatterLight)
+  end
+  return develop(color,i,x,y)
+end
+
+kernel def main(frame : U32, width : U32, height : U32) : Array(U32)
+  if width == 0 || height == 0 || width > 4096 || height > 2304
+    return buffer(0,0)
+  end
+  time = float(frame % 360) / 360.0
+  a0 = engine(time - 0.000375)
+  a1 = engine(time - 0.000125)
+  a2 = engine(time + 0.000125)
+  a3 = engine(time + 0.000375)
+  cameras = buffer(4,camera(time - 0.000375))
+  cameras[1] = camera(time - 0.000125)
+  cameras[2] = camera(time + 0.000125)
+  cameras[3] = camera(time + 0.000375)
+  pixels = par_map(width*height,picture,width,height,cameras,a0,a1,a2,a3,time)
+  w = width/4
+  h = height/4
+  count = w*h
+  lights = par_map(count,highlight,w,width,pixels)
+  radius = max(2,height/115)
+  across = par_map(count,blur,w,h,lights,0,radius)
+  soft = par_map(count,blur,w,h,across,1,radius)
+  halo = par_map(count,blur,w,h,soft,0,5*radius)
+  wide = par_map(count,blur,w,h,halo,1,4*radius)
+  return par_map(width * height, finish, width, height, pixels, soft, wide)
+end
