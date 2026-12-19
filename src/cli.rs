@@ -1017,11 +1017,7 @@ fn compile(o: Options, files: &[(String, String)], session: &mut Session) -> Res
             "listening on {}",
             listener.local_addr().map_err(|e| e.to_string())?
         );
-        svc.serve(
-            listener,
-            o.workers.unwrap_or(4),
-            &std::sync::atomic::AtomicBool::new(false),
-        )?;
+        svc.serve_process(listener, o.workers.unwrap_or(4))?;
         return Ok("stopped".into());
     }
     let p = if is_asm {

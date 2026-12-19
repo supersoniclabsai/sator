@@ -1,7 +1,6 @@
 use dispatch::{Response, Routes, MAX_BODY, MAX_NAME, MAX_TARGET};
 use std::collections::HashMap;
 use std::net::{SocketAddr, TcpListener};
-use std::sync::atomic::AtomicBool;
 
 #[derive(Clone, Copy)]
 pub enum Ty {
@@ -55,5 +54,5 @@ fn serve(service: Service, bind: &str, workers: usize) -> Result<(), String> {
         listener.local_addr().map_err(|e| e.to_string())?
     );
     let router = Router { service: &service };
-    http::serve(&router, listener, workers, &AtomicBool::new(false)).map_err(|e| e.to_string())
+    http::serve(&router, listener, workers, None).map_err(|e| e.to_string())
 }
