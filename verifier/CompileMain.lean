@@ -7,7 +7,8 @@ open Sator.OperaPipeline
 
 open Lean in
 run_cmd do
-  for decl in [`Sator.OperaPipeline.linked_sound, `Sator.OperaPipeline.build_sound,
+  for decl in [`Sator.OperaPipeline.kernel_application,
+               `Sator.OperaPipeline.linked_sound, `Sator.OperaPipeline.build_sound,
                `Sator.OperaPipeline.stage_sound, `Sator.OperaPipeline.gpu_sound,
                `Sator.OperaPipeline.device64_sound, `Sator.OperaPipeline.emit64_sound] do
     unless (← getEnv).contains decl do throwError "missing compilation theorem"
@@ -33,6 +34,13 @@ def main (args : List String) : IO Unit := do
   unless !entry.isEmpty && entry.utf8ByteSize ≤ 128 && text.utf8ByteSize + entry.utf8ByteSize + 1 ≤ 131072 do
     throw (IO.userError "invalid OPERA request size")
   let base ← readSource (dir / "compiler.sator")
+  if mode == "kernel" then
+    unless contracts.isEmpty do throw (IO.userError "mutable kernel contracts are unsupported")
+    match kernel base text entry with
+    | .error e => throw (IO.userError ("kernel compilation rejected: " ++ e))
+    | .ok bytes =>
+      IO.FS.writeBinFile "candidate.bin" ⟨bytes.toArray⟩
+      return ← IO.println s!"OPERA_CANDIDATE kernel {bytes.length}"
   if mode == "ptx64" || mode == "rtl64" || mode == "elf64" then
     let reader := base ++ "\n" ++ (← readSource (dir / "float.sator"))
     let common ← if mode == "elf64" then do

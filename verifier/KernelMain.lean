@@ -7,7 +7,10 @@ open Lean in
 run_cmd do
   for decl in [`Sator.KernelSource.Web.check_sound, `Sator.KernelSource.Web.allocation_fits,
                `Sator.KernelSource.Web.access_fits, `Sator.KernelSource.Web.Machine.code_inverse,
-               `Sator.KernelSource.Web.Machine.replay_sound] do
+               `Sator.KernelSource.Web.Machine.replay_sound,
+               `Sator.KernelSource.Web.Machine.Invocation.sound,
+               `Sator.KernelSource.Web.Machine.Invocation.execution,
+               `Sator.KernelSource.Web.Machine.Invocation.effects] do
     unless (← getEnv).contains decl do throwError "missing kernel theorem"
     for ax in ← Lean.collectAxioms decl do
       unless [`propext, `Classical.choice, `Quot.sound].contains ax do
@@ -24,9 +27,13 @@ def readBounded (path : System.FilePath) (limit : Nat) : IO ByteArray := do
 def main (args : List String) : IO Unit := do
   let _ :: "--direct-wasm" :: name :: count :: "wasm" :: path :: sources := args
     | throw (IO.userError "expected kernel source and Wasm")
+  let (frames,sources) := match sources with
+    | "replay" :: input :: output :: files => (some (input,output),files)
+    | _ => (none,sources)
   let (replay,sources) := match sources with
     | [src,"self-host"] => (true,[src])
     | _ => (false,sources)
+  if replay && frames.isSome then throw (IO.userError "conflicting replay modes")
   if replay && name != "compile" then throw (IO.userError "expected compile entry")
   unless count.toNat? == some sources.length && !sources.isEmpty && sources.length ≤ 64 do
     throw (IO.userError "invalid kernel file count")
@@ -42,8 +49,14 @@ def main (args : List String) : IO Unit := do
   let data ← readBounded path 1048576
   let src := String.intercalate "\n" parts.toList
   let file := data.data.toList.map UInt8.toNat
-  let verdict := if replay then Machine.replay src file else check src name file
-  let kind := if replay then "self-host" else "kernel-wasm"
+  let (kind,verdict) ← match frames with
+    | some (input,output) => do
+      let args ← readBounded input 2097152
+      let result ← readBounded output 4194304
+      pure ("kernel-replay", Machine.Invocation.verify src name file
+        (args.data.toList.map UInt8.toNat) (result.data.toList.map UInt8.toNat))
+    | none =>
+      pure (if replay then ("self-host",Machine.replay src file) else ("kernel-wasm",check src name file))
   match verdict with
   | .error e => throw (IO.userError ("kernel verification rejected: " ++ e))
   | .ok n => IO.println s!"TENET_ACCEPT {kind} {n}"

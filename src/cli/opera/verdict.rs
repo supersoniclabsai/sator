@@ -22,6 +22,9 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
             "expected tenet verify file.sator [--contract spec.sator] --evidence DIR".into(),
         );
     }
+    if o.kernel_replay.is_some() && (!o.kernel_wasm || o.self_host) {
+        return Err("--replay INPUT OUTPUT requires --kernel and excludes --self-host".into());
+    }
     if let Some((target, _)) = &o.standalone {
         if o.binary64 && o.observed.is_some() {
             if o.kernel_wasm || o.tensor_wasm || o.evidence.is_some() {
@@ -87,7 +90,9 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
         .collect::<Result<Vec<_>>>()?;
     let n = Reviewer::new(o.binary64, o.kernel_wasm)?.verify(&dir, o, o.inputs.len(), &files)?;
     if o.kernel_wasm {
-        let replay = if o.self_host {
+        let replay = if o.kernel_replay.is_some() {
+            "\nLean replay matched the return value and all mutable vectors"
+        } else if o.self_host {
             "\nLean replay reproduced the compiler Wasm"
         } else {
             ""
@@ -411,8 +416,15 @@ impl Reviewer {
             standalone = absolute(file)?;
             args.extend([target.name(), standalone.as_str()]);
         }
+        let frames;
+        if let Some((input, output)) = &o.kernel_replay {
+            frames = (absolute(input)?, absolute(output)?);
+            args.extend(["replay", frames.0.as_str(), frames.1.as_str()]);
+        }
         args.extend(files.iter().map(String::as_str));
-        let kind = if o.self_host {
+        let kind = if o.kernel_replay.is_some() {
+            "kernel-replay"
+        } else if o.self_host {
             args.push("self-host");
             "self-host"
         } else if o.kernel_wasm {

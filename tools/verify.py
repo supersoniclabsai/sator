@@ -63,7 +63,7 @@ def verifier(
             visit("KernelSeed")
             driver = ROOT / "verifier/SeedMain.lean"
         elif kernel:
-            visit("KernelReplay")
+            visit("KernelInvocation")
             driver = ROOT / "verifier/KernelMain.lean"
         elif tensor:
             visit("TensorPortable")
@@ -84,7 +84,7 @@ def verifier(
             raise SystemExit(build.stdout or "verifier build failed")
 
         def verify(bundle, entry, sources, contracts, observation=None, *,
-                   wasm=None, elf=None, verilog=None, ptx=None, self_host=False):
+                   wasm=None, elf=None, verilog=None, ptx=None, self_host=False, replay=None):
             files = [(k, f) for k, f in (("elf", elf), ("verilog", verilog), ("ptx", ptx)) if f is not None]
             device64 = binary64 and bool(files)
             if device64:
@@ -93,6 +93,8 @@ def verifier(
             elif files and (len(files) != 1 or kernel or tensor or binary64 or wasm is not None or bundle is not None
                             or observation is not None or self_host):
                 raise ValueError("standalone artifact requires only scalar sources, contracts and an entry")
+            if replay is not None and (not kernel or self_host or len(replay) != 2):
+                raise ValueError("replay requires a kernel input and output")
             if self_host and (not kernel or len(sources) != 1 or entry != "compile"):
                 raise ValueError("self-host review requires one compiler source and the compile entry")
             if kernel and (binary64 or contracts or bundle is not None or observation is not None or wasm is None):
@@ -102,6 +104,8 @@ def verifier(
                 if bundle is not None or contracts or observation is not None or wasm is None:
                     raise ValueError("expected tensor sources and a standalone Wasm file")
                 return run(*flags, "--run", driver, entry, str(Path(wasm).absolute()), *paths)
+            if replay is not None:
+                paths[:0] = ["replay", *(str(Path(p).absolute()) for p in replay)]
             if self_host:
                 paths.append("self-host")
             if wasm is not None:
@@ -182,6 +186,7 @@ def main():
     parser.add_argument("--evidence")
     parser.add_argument("--binary64", action="store_true")
     parser.add_argument("--kernel", action="store_true")
+    parser.add_argument("--replay", nargs=2, metavar=("INPUT", "OUTPUT"), help="check a mutable kernel invocation")
     parser.add_argument("--self-host", action="store_true")
     parser.add_argument("--tensor", action="store_true",
                         help="check resolved tensor sources against an entire Wasm module")
@@ -199,6 +204,8 @@ def main():
         args.kernel = True
         if len(args.sources) != 1 or args.entry != "compile":
             parser.error("--self-host requires one compiler source and the compile entry")
+    if args.replay and (not args.kernel or args.self_host):
+        parser.error("--replay requires --kernel and excludes --self-host")
     if args.tensor and args.kernel:
         parser.error("--tensor cannot be combined with --kernel or --self-host")
     if args.kernel and (args.binary64 or args.contract or args.evidence is not None or
@@ -223,7 +230,7 @@ def main():
     obs = None if args.result is None else (args.result, args.arg)
     kind = "scalar" if obs is None else "observation"
     if args.kernel:
-        kind = "self-host" if args.self_host else "kernel-wasm"
+        kind = "self-host" if args.self_host else "kernel-replay" if args.replay else "kernel-wasm"
     elif args.tensor:
         kind = "tensor-wasm"
     elif args.binary64:
@@ -236,7 +243,8 @@ def main():
         kind += "-wasm"
     with verifier(binary64=args.binary64, kernel=args.kernel, tensor=args.tensor) as verify:
         result = verify(args.evidence, args.entry, args.sources, args.contract, obs,
-                        wasm=args.wasm, elf=args.elf, verilog=args.verilog, ptx=args.ptx, self_host=args.self_host)
+                        wasm=args.wasm, elf=args.elf, verilog=args.verilog, ptx=args.ptx, self_host=args.self_host,
+                        replay=args.replay)
     if result.returncode or not re.fullmatch(rf"TENET_ACCEPT {kind} [0-9]+\n", result.stdout):
         raise SystemExit(result.stdout or "missing verdict")
     print(result.stdout, end="")
