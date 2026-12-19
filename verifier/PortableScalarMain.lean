@@ -5,11 +5,12 @@ open Sator.OperaPipeline
 
 open Lean in
 run_cmd do
-  let decl := `Sator.OperaPipeline.Portable.reviewScalar_sound
-  unless (← getEnv).contains decl do throwError "missing portable scalar theorem"
-  for ax in ← Lean.collectAxioms decl do
-    unless [`propext, `Classical.choice, `Quot.sound].contains ax do
-      throwError "unexpected portable scalar dependency {ax}"
+  for decl in [`Sator.OperaPipeline.Trace.Observed.linear,
+               `Sator.OperaPipeline.Portable.reviewScalar_sound] do
+    unless (← getEnv).contains decl do throwError "missing portable scalar theorem"
+    for ax in ← Lean.collectAxioms decl do
+      unless [`propext, `Classical.choice, `Quot.sound].contains ax do
+        throwError "unexpected portable scalar dependency {ax}"
 
 def main (args : List String) : IO Unit := do
   let lean :: root :: source :: entry :: compiler :: wasm :: elf :: ptx :: verilog :: specs := args |

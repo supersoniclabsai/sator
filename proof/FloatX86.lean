@@ -42,6 +42,8 @@ def parseInteger (bs : Bytes) : Option Group := do
     return .binary (if bs[12]? == some 0x89 then 0xf1 else 0xf7)
   | 0x48::0x83::0xf9::32::_ => return .binary (← bs[12]?)
   | 0x48::9::0xc8::_ => return .binary 0x4809
+  | 0xd3::0xe0::_ => return .binary 0xd3e0
+  | 0xd3::0xe8::_ => return .binary 0xd3e8
   | 15::0xaf::0xc1::_ => return .binary 0xaf
   | op::0xc8::_ => return .binary op
   | _ => none
@@ -127,6 +129,8 @@ def binary (x y : Bits) : Nat → Option Bits
   | 0x21 => some (narrow (x &&& y))
   | 9 => some (narrow (x ||| y))
   | 0x31 => some (narrow (x ^^^ y))
+  | 0xd3e0 => some (((x.setWidth 32) <<< (y.toNat % 32)).setWidth 64)
+  | 0xd3e8 => some (((x.setWidth 32) >>> (y.toNat % 32)).setWidth 64)
   | 0x4809 => some (x ||| y)
   | 0xf7 => if narrow y == 0 then none else some (narrow x / narrow y)
   | 0xf1 => if narrow y == 0 then none else some (narrow x % narrow y)

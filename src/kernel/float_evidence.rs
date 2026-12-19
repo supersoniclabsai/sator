@@ -36,7 +36,7 @@ fn expr(out: &mut String, e: &Expr) -> Result<()> {
             out.push_str(op);
             list(out, std::slice::from_ref(a))?;
         }
-        Node::Binary(op, a, b) if !matches!(op.as_str(), "<<" | ">>") => {
+        Node::Binary(op, a, b) => {
             write!(out, "{op}(").unwrap();
             expr(out, a)?;
             out.push(',');

@@ -1,0 +1,3 @@
+kernel def main(a: F64, b: F64): F64
+  return sqrt(abs(((a - b) + (a - b)) * (a - b)))
+end

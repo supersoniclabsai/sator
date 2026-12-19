@@ -97,8 +97,9 @@ def verifier(
             visit("OperaScalarReview")
             driver = ROOT / "verifier/PortableScalarMain.lean"
         elif portable:
+            visit("FloatShift")
             visit("OperaFiles")
-            visit("OperaLaws64")
+            visit("OperaSlotReference")
             visit("OperaCallReview")
             driver = ROOT / "verifier/PortableMain.lean"
         elif pipeline:
@@ -110,16 +111,28 @@ def verifier(
             driver = ROOT / "verifier/SeedMain.lean"
         elif kernel:
             visit("KernelCompiler")
+            visit("KernelLinearBytes")
             driver = ROOT / "verifier/KernelMain.lean"
         elif tensor:
             visit("TensorPortable")
             driver = ROOT / "verifier/TensorMain.lean"
         elif binary64:
+            visit("FloatShift")
             visit("FloatLawTarget")
             driver = ROOT / "verifier/FloatMain.lean"
         else:
             visit("ScalarReplay")
             driver = ROOT / "verifier/Main.lean"
+        # Compile and run the same reviewed inputs even if the checkout changes
+        # while Lean is building Verdict or between calls on this verifier.
+        def snapshot(path):
+            private = Path(tmp, path.name)
+            private.write_bytes(path.read_bytes())
+            return private
+
+        driver = snapshot(driver)
+        if emit:
+            emitter = snapshot(ROOT / "verifier/PortableEmit.lean")
         Path(tmp, "Verdict.lean").write_text("\n".join(modules), encoding="utf8")
         flags = ["-M4096", "-DwarningAsError=true"]
         build = run(*flags, "-o", "Verdict.olean", "Verdict.lean")
@@ -211,7 +224,7 @@ def verifier(
 
         def check_module(src, contract, order, masks, module):
             paths = [str(Path(p).absolute()) for p in (src, contract, order, masks, module)]
-            return run(*flags, "--run", ROOT / "verifier/Main.lean",
+            return run(*flags, "--run", driver,
                        lean, "--bootstrap", *paths)
 
         def make_seed(source):
@@ -300,7 +313,7 @@ def verifier(
                 raise ValueError("expected a fresh portable output directory")
             generated = compiler is None
             image = Path(tmp, "portable.wasm") if generated else Path(compiler).absolute()
-            p = run(*flags, "--run", ROOT / "verifier/PortableEmit.lean", ROOT / "opera",
+            p = run(*flags, "--run", emitter, ROOT / "opera",
                     Path(source).absolute(), entry, "--from-source" if generated else image, mode)
             if p.returncode or p.stdout != f"OPERA_CANDIDATES {mode} {5 if generated else 4}\n":
                 raise SystemExit(p.stdout or "portable compilation failed")

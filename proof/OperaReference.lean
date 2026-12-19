@@ -1,4 +1,5 @@
 import OperaReview
+import FloatBindingLaw
 
 /-! A separate reference is a single F64 kernel. Its parameter names
     need not match. Both definitions must independently reconstruct the
@@ -11,7 +12,7 @@ def matchesReference (src entry reference : String) (wasm : Data) : Bool :=
   | .error _ => false
   | .ok spec =>
     match spec.defs with
-    | [f] => f.decl.name == entry && checkWith (fun op => sourceGate op f) [src] entry wasm
+    | [f] => f.decl.name == entry && checkWith (Bindings.reference f) [src] entry wasm
     | _ => false
 
 def Correspondence (src entry reference : String) (wasm : Data) : Prop :=
@@ -19,7 +20,7 @@ def Correspondence (src entry reference : String) (wasm : Data) : Prop :=
     read [src] [] = .ok book ∧ book.defs[(id : Nat)]? = some f ∧ f.decl.name = entry ∧
     read [reference] [] = .ok spec ∧ spec.defs = [g] ∧ g.decl.name = entry ∧
     (∃ a b, f.decl.args = [(a,64),(b,64)] ∧ a ≠ b ∧ f.body = .ret (expression op a b)) ∧
-    (∃ a b, g.decl.args = [(a,64),(b,64)] ∧ a ≠ b ∧ g.body = .ret (expression op a b)) ∧
+    Bindings.reference g op ∧
     ∀ x y : Bits,
       let args := [x.toNat,y.toNat]
       let z := eval op x y
@@ -37,10 +38,9 @@ theorem reference_sound {src entry reference : String} {wasm : Data}
   · rename_i g single
     obtain ⟨name,checked⟩ := Bool.and_eq_true_iff.mp ok
     obtain ⟨book,id,f,op,gate,source,root,named,_,_,expr,results⟩ := sound_with checked
-    obtain ⟨_,a,b,params,ne,body⟩ := source_sound gate
     exact ⟨book,id,f,spec,g,op,source,root,named,parsed,single,beq_iff_eq.mp name,expr,
-      ⟨a,b,params,ne,body⟩,fun x y =>
-        ⟨(results x y).1,source_run _ _ _ _ _ params body ne x y,(results x y).2⟩⟩
+      gate,fun x y =>
+        ⟨(results x y).1,Bindings.reference_sound gate _ x y,(results x y).2⟩⟩
   contradiction
 
 def reviewReference (compiler : String) (seed : Data) (src entry reference : String)

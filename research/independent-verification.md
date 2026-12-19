@@ -25,8 +25,16 @@ means no verdict of acceptance. An unsupported feature, an exhausted budget
 or a failed proof search does not establish a counterexample.
 
 To separate the reviewer from the producer executable, run the same Lean
-driver from a separately reviewed checkout. Python stages the trusted modules
-in a fresh directory. This path requires no Rust binary.
+driver from a separately reviewed checkout. Python stages the trusted modules,
+the selected Lean driver and, when requested, the candidate emitter in a
+fresh directory before compiling the model. Repeated reviews in that
+context use those copies. This path requires no Rust binary.
+
+Keep the checkout trusted throughout the run. Staging reads files
+sequentially. OPERA sources, runtime and hardware templates may still be
+read from the checkout during a review. The snapshot prevents reloading a
+changed Lean driver after the model was built. It does not authenticate a
+checkout or lock all inputs.
 
 ```sh
 python3 tools/verify.py examples/adder/ripple.sator \
@@ -337,6 +345,24 @@ Each modeled call has a budget of 64 million steps and 512 saved calls.
 The interpreter models the checked runtime primitives. A real engine's
 call stack, host ABI and allocation behavior remain external assumptions.
 
+[Linear.run_eq](../proof/KernelLinear.lean) relates dense replay
+to aligned, byte-addressed word memory throughout execution, including
+allocations separated by writes. The explicit model runs the address
+and allocation helpers from the canonical module. At each successful
+step the cursor, allocated words and zeroed free region agree. Failed
+runs agree on rejection when both use the allocated prefix.
+[full_transfer](../proof/KernelLinearBounds.lean) proves that a successful
+vector invocation also yields the same output words and transfer events
+when direct access checks use the whole 32 MiB memory. No such converse
+is assumed. [Invocation.linear_sound](../proof/KernelInvocation.lean)
+connects the exact submitted frames to the aligned model.
+[Linear.accepted_bytes](../proof/KernelLinearBytes.lean) also relates
+the whole final memory byte by byte, using the frame's little-endian
+encoding. An aligned store preserves all bytes outside its four-byte range. This is a
+proof about the reviewed machine. Both interpreters share the dispatcher,
+arithmetic, ABI and call limits. Neither models unaligned byte accesses
+or arbitrary Wasm. The Lean evaluator and launcher remain trusted.
+
 With `--compiler-wasm`, the [compilation proof](../proof/KernelCompiler.lean)
 requires equality to the reviewed compiler image, reproduction of that
 image, and reproduction of the client module from the client's source
@@ -539,7 +565,7 @@ compare outputs with Node and require rejection before publication.
 
 Use `--all-inputs` for an entry with two distinct F64 parameters and an
 F64 result. Write the parameters as `x` and `y` in declaration order.
-The body must be a single return. The checker recognizes `min(x, y)`,
+Without a contract or reference, use a single return. The checker recognizes `min(x, y)`,
 `max(x, y)` and arithmetic chains starting with `x`. Each step can
 negate the previous result, take its absolute value or square root,
 or combine it with `x`, `y` or a binary64 literal on the right using
@@ -656,10 +682,9 @@ zero. Two NaNs yield a canonical NaN on return. The
 synthetic module, runs it to observe the changed sign and requires
 the independent verifier to reject it.
 
-Universal mode excludes result observations. The application entry must
-be a single return without helper calls, nested min/max, local bindings,
-branches or recursion. Without an exact law or reference, it also rejects
-reversed inputs and computed right operands.
+Universal mode excludes result observations, helper calls, nested min/max,
+branches and recursion. Without an exact law or reference it also rejects
+local bindings, reversed inputs and computed right operands.
 The invocation checker below supports more source forms for one call.
 
 ### Proving an exact F64 contract for all inputs
@@ -723,6 +748,57 @@ fixes the bytes independently of the laws. The trusted reader, arithmetic
 model and execution limits above still apply. These rules cover exact
 arithmetic specifications only. General F64 propositions and recursive
 programs still require invocation checks within the supported subset.
+
+### Reusing immutable F64 locals
+
+The [local example](../examples/locals64/main.sator) computes a difference
+once, adds it to itself, and reuses both values. The
+[contract](../examples/locals64/spec.sator) and
+[reference](../examples/locals64/reference.sator) spell out the full expression.
+
+```sh
+export SATOR_LEAN="$(elan which lean)"
+src=examples/locals64/main.sator
+law=examples/locals64/spec.sator
+ref=examples/locals64/reference.sator
+python3 tools/compile_sator.py "$src" --binary64 --all-inputs --contract "$law" \
+  --reference "$ref" --all-targets --from-source -o locals64
+target/debug/tenet verify "$src" --binary64 --all-inputs --contract "$law" \
+  --reference "$ref" --unified-wasm locals64/portable.wasm --wasm locals64/app.wasm \
+  --all-targets locals64/app.elf locals64/app.ptx locals64/app.v
+```
+
+Direct review requires an exact contract for applications with locals.
+Joint review accepts a contract, a reference, or both. The application
+and reference can use different binding names and sharing patterns.
+For a contract, keep the expected value as one arithmetic expression.
+Use only F64 parameters, literals, negation, `abs`, `sqrt`, `+`, `-`,
+`*` and `/` in this path. A helper call, branch, min/max or unsupported
+operation in a discarded binding also fails review.
+
+[Substitution](../proof/FloatBindings.lean) tracks the interpreter cost
+separately from the expanded tree. Every binding and the return must
+expand to at most 120 operations. The entry may use at most 50,000
+evaluation steps. The [Wasm checker](../proof/FloatSlots.lean) independently
+recovers the tree from at most 512 arithmetic, load and store instructions
+before the fixed output sequence. It accepts at most 95 extra F64 slots.
+Stores consume a single result and initialize a fresh slot. Reads require
+an input or an initialized value. The checker also requires exact Wasm
+bytes rebuilt from the original source, including unused bindings.
+
+[Wasm execution](../proof/FloatSlotWasm.lean), the
+[ELF and ROM proofs](../proof/FloatSlotImages.lean) and
+[PTX lane execution](../proof/FloatSlotPtx.lean) use the same decoded
+operations. The PTX proof bounds the live stack at 256 registers.
+[reviewSlots_sound](../proof/OperaSlotLaws.lean) connects the entry,
+every law, the optional reference and the four models for every pair
+of F64 inputs. [reviewSlotReference_sound](../proof/OperaSlotReference.lean)
+covers a reference alone. [Rebuilding](../proof/OperaReproducible.lean)
+fixes the bytes from the reviewed compiler source, application, entry
+and RTL library. These theorems share the model and host assumptions
+above. [Adversarial tests](../tools/check_locals64.py) also run synthetic
+inputs through external engines and check a different valid compilation
+against the original specification.
 
 ### Checking against an independent F64 kernel
 
@@ -938,6 +1014,32 @@ checks both against Lean. It also substitutes a different valid binary
 with the same output on one input. The [isolated test](../tools/check_direct64.py)
 rebuilds the compiler and checks its output with an empty PATH after
 creating the initial compiler.
+
+### U32 shifts in binary64 kernels
+
+[FloatShift.lean](../proof/FloatShift.lean) relates the source word
+operation to the Wasm opcode and stack step, the decoded x86 integer
+group, the PTX lane operation and one ROM instruction. For every pair of
+U32 operands, the low five bits of the count determine the shift.
+`masked_text` fixes the register conversions, mask and PTX spelling.
+`masked_lane` shows that masking before a clamping shift agrees with the
+lane model. The `rotation` theorem proves the word identity used by
+[the example](../examples/shifts64/main.sator) for every low word, high
+word and count, including wrapped subtraction.
+
+These lemmas concern individual operations and a word expression. The
+full mixed F64/U32 program and contract still require a concrete invocation.
+The PTX assembler, driver, physical processors and FPGA toolchain remain
+outside the proof. The reviewer trusts its own Verilog library. It checks
+the emitted text and executes the ROM model without executing supplied code.
+
+`python3 tools/check_shift64.py target/debug/tenet` on x86-64 Linux
+rebuilds OPERA twice, compares the Wasm to Rust's output, runs synthetic
+vectors on Wasm and ELF, simulates RTL and synthesized iCE40 cells, and
+checks independent mutations. With count 32, an alternate program passes
+the same law on the same input. TENET must reject even its valid evidence
+when paired with the original source. The PTX simulator separately checks
+that removing the mask changes results.
 
 ### Checking binary64 Linux executables
 

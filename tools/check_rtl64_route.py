@@ -31,7 +31,7 @@ def connect(tmp):
     # The bitstream discards symbolic names. Only use the placement file
     # to reconnect physical port numbers to the testbench. All logic and
     # interconnect come from decoded.asc, with no .sym annotations.
-    mapping = re.findall(r'^wire \\_(\w+(?:\[\d+\])?)\$SB_IO_(?:IN|OUT) = (pin_\w+);$',
+    mapping = re.findall(r'^wire \\_(\w+(?:\[\d+\])?)\$SB_IO_(?:IN|OUT)_? = (pin_\w+);$',
                          (tmp / "named.v").read_text(), re.M)
     expected = {"clk", "reset", "start", "done", "trap"}
     for name, n in [("arg", 64), ("arg_index", 6), ("result", 64)]:

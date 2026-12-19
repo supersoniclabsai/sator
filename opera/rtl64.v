@@ -172,6 +172,8 @@ module sator_rtl64 #(
         8'h71: combine(x & y);
         8'h72,8'h84: combine(x | y);
         8'h73: combine(x ^ y);
+        8'h74: combine({32'b0,x[31:0] << y[4:0]});
+        8'h76: combine({32'b0,x[31:0] >> y[4:0]});
         8'h86,8'h88: begin
           if (y != 32) fail();
           else combine(op == 8'h86 ? x << 32 : x >> 32);

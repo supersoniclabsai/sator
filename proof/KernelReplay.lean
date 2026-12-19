@@ -1,3 +1,4 @@
+import KernelLinearBounds
 import KernelDecode
 
 /-! A self-hosting verdict checks the original translation, recovers the
@@ -85,4 +86,18 @@ theorem replay_sound {src : String} {file : Data} {count : Nat}
     simp [size]
   simp only [check,bound,Bool.false_eq_true,ite_false,hr,hi,ht,canonical,ite_true,countEq]
 
+/-- The very methods decoded from the supplied bytes reproduce them
+    under the explicit linear-memory semantics. -/
+theorem linear_replay {src : String} {file : Data} {count : Nat}
+    (ok : replay src file = .ok count) :
+    check src "compile" file = .ok count ∧
+    ∃ book methods id,
+      read src = .ok book ∧ book.length = count ∧
+      book.findIdx? (·.name == "compile") = some id ∧
+      Linked book book methods ∧ image methods "compile" id = file ∧
+      decodeImage methods file = some methods ∧
+      Linear.emit methods id (request src "compile") budget = some file := by
+  simpa only [Linear.emit_eq] using replay_sound ok
+
+#print axioms linear_replay
 end Sator.KernelSource.Web.Machine

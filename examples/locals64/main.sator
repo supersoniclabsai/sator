@@ -1,0 +1,5 @@
+kernel def main(x: F64, y: F64): F64
+  delta = x - y
+  twice = delta + delta
+  return sqrt(abs(twice * delta))
+end

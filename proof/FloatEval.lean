@@ -51,6 +51,8 @@ def wordOp (op : String) (x y : Nat) : Option Nat :=
   | "&" | "&&" => some (x &&& y)
   | "|" | "||" => some (x ||| y)
   | "^" => some (x ^^^ y)
+  | "<<" => some ((x <<< (y % 32)) % 2^32)
+  | ">>" => some (x >>> (y % 32))
   | "==" => some (x == y).toNat
   | "!=" => some (x != y).toNat
   | "<" => some (decide (x < y)).toNat

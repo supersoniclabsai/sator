@@ -189,6 +189,10 @@ to prove exact result laws for every input pair.
 For expressions such as `(x + y) * (x - y)`, you can also pass
 [`--reference reference.sator`](../research/independent-verification.md#checking-against-an-independent-f64-kernel)
 with `--all-targets`. TENET compares both ordered trees and checks all four outputs.
+For [immutable F64 locals](../research/independent-verification.md#reusing-immutable-f64-locals),
+supply an exact law or use a reference with joint review.
+The [example](../examples/locals64/main.sator) reuses a difference twice
+in an addition and again in a multiplication.
 See the [joint guarantee and trust boundary](../research/independent-verification.md#joint-portable-review).
 
 ## One compiler module for three Wasm targets
@@ -581,9 +585,42 @@ and traps out of bounds. The remaining free region stays zeroed.
 `sequence_overflow` proves failure when the total including length words
 exceeds capacity. It makes no rollback claim about earlier allocations.
 
+[KernelLinear](../proof/KernelLinear.lean) covers interleaved stores,
+allocations and calls for any finite step budget. The executable replay
+keeps a dense array. The second semantics uses a heap cursor and aligned
+32-bit words addressed by byte offsets. It runs the encoded address,
+reservation and fill routines. Starting with matching valid memories,
+`step` preserves correspondence after each instruction and `run_eq`
+preserves rejection or the returned stack, cursor, all aligned words
+in the 32 MiB memory and the recorded transfers. Both models reject
+direct accesses outside the allocated prefix. Failure does not identify
+the cause or give a final state.
+
+For successful runs, [full_run](../proof/KernelLinearBounds.lean) also
+allows direct accesses to use the full memory bound without consulting
+the heap cursor. This implication goes one way. A read of the first free
+word can succeed in the larger model and fail replay. Alignment is still
+required. The abstraction does not describe arbitrary byte accesses.
+
+[KernelLinearABI](../proof/KernelLinearABI.lean) connects these results
+to the vector ABI. `linear_replay` covers the compiler's own bytes,
+`Generates.linear` covers both compiler and application bytes,
+`Observed.linear` includes stage inputs and results, and
+`Invocation.linear_sound` covers the return and mutable regions.
+[KernelLinearBytes](../proof/KernelLinearBytes.lean) projects each aligned
+word to four little-endian bytes. It proves readback and preservation of
+every byte outside a store. For an accepted mutable replay,
+`accepted_bytes` gives a full-bound run of the decoded program, the same
+final bytes throughout memory and the exact serialized result file.
+The proof lets TENET run the dense interpreter once. Both semantics
+share the decoded control flow, arithmetic, fuel, ABI and observation
+policy. This comparison cannot detect a defect common to those definitions.
+
 The [engine test](../tools/check_kernel_memory.mjs) reads every element
 of synthetic vectors including exact-capacity allocations and checks
-overflow traps.
+overflow traps. It also checks vectors across stores and later allocations.
+[KernelLinearCases](../proof/KernelLinearCases.lean) checks exact step limits,
+bad accesses and preservation of an earlier snapshot after a later write.
 [KernelAddress](../proof/KernelAddress.lean)
 executes the encoded address helper in a small Lean machine. For an
 in-bounds vector and a readable length word, it proves the exact byte
@@ -735,7 +772,19 @@ the sole argument of `F64`. For example, write `F64(1.0) + x` instead of
 `F64(1.0 + x)`. The reader requires digits on both sides of the point,
 at most 1200 characters including the point, and lowercase suffixes
 when present. It rejects overflow, floating
-remainder, shifts, integer negation, loops, arrays and mutable locals.
+remainder, integer negation, loops, arrays and mutable locals.
+
+Both operands of `<<` and `>>` must be U32. The count wraps modulo 32,
+and right shift fills with zeros. Addition and subtraction bind more tightly
+than shifts. [Word rotation](../examples/shifts64/main.sator) mixes the low
+and high words of an F64. Its [contract](../examples/shifts64/spec.sator)
+masks the counts explicitly. Check one invocation from source with
+
+```sh
+python3 tools/compile_sator.py examples/shifts64/main.sator --binary64 \
+  --contract examples/shifts64/spec.sator --result 1072693250 \
+  --arg 1.0000000000000002 --arg 33 --all-targets --from-source -o shifts64
+```
 
 The decimal converter uses U32 operations to extract powers of two,
 including a guard bit and the remaining nonzero tail for ties to even.

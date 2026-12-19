@@ -37,6 +37,9 @@ function compute(op, a, b, c) {
     case 'and.b32': case 'and.b64': return a & b;
     case 'or.b32': case 'or.b64': return a | b;
     case 'xor.b32': return a ^ b;
+    // PTX clamps large shifts. Only an emitted mask can implement wrapping counts.
+    case 'shl.b32': return b >= 32n ? 0n : word(a << b);
+    case 'shr.u32': return b >= 32n ? 0n : word(a) >> b;
     case 'shl.b64': return BigInt.asUintN(64, a << b);
     case 'shr.u64': return a >> b;
     case 'abs.f64': return bits(Math.abs(double(a)));
@@ -183,3 +186,15 @@ for (const row of [[0n, 1n], [1n, 2n], [1n << 32n, 1n]]) {
   assert.throws(() => simulate(checked, [row]), /PTX trap/);
 }
 console.log('synthetic simulated traps: division by zero, non-Boolean, high word');
+
+const locals = readFileSync(new URL('../examples/locals64/main.sator', import.meta.url));
+compare('reused F64 locals', locals, rows.filter(r => r[4]).map(r => r.slice(0, 2)), 'dd', 'd');
+
+const rotate = readFileSync(new URL('../examples/shifts64/main.sator', import.meta.url));
+const counts = [0n, 1n, 7n, 15n, 30n, 31n, 32n, 33n, 63n, 64n, 65n, 0xffffffffn];
+const shifts = values.flatMap(x => counts.map(n => [bits(x), n]));
+const shifted = compare('word shifts', rotate, shifts, 'dw', 'w');
+// A missing mask should be observable even if the machine code still parses.
+const unmasked = Buffer.from(shifted.toString('ascii').replaceAll('and.b32 %v, %v, 31;\n', ''));
+assert.notDeepEqual(simulate(unmasked, shifts), simulate(shifted, shifts));
+console.log('synthetic PTX missing shift-count masks changes the result');

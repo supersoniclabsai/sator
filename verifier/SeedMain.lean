@@ -7,7 +7,9 @@ open Sator.KernelSource.Web.Machine
 
 open Lean in
 run_cmd do
-  for decl in [`Sator.KernelSource.Web.Machine.seed_sound,
+  for decl in [`Sator.KernelSource.Web.Machine.Linear.full_transfer,
+               `Sator.KernelSource.Web.Machine.linear_replay,
+               `Sator.KernelSource.Web.Machine.seed_sound,
                `Sator.KernelSource.Web.Machine.replay_sound] do
     unless (← getEnv).contains decl do throwError "missing seed theorem"
     for ax in ← Lean.collectAxioms decl do

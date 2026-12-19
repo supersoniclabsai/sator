@@ -16,6 +16,13 @@ fn compile(source: &str) -> Vec<u8> {
 fn earlier_boolean_and_binary64_images_are_byte_exact() {
     for (source, image) in [
         (
+            "kernel def main(x:U32):U32\n return x << 1\nend",
+            concat!(
+                "0061736d0100000001060160017f017f03020100070801046d61696e00000a11010f",
+                "04017c017c017f017f20004101740b"
+            ),
+        ),
+        (
             "kernel def main(g:Bool, x:U32):U32\n  return select(g, x + 1, 0)\nend\n",
             concat!(
                 "0061736d0100000001070160027f7f017f03020100070801046d61696e00000a220120",
@@ -56,7 +63,7 @@ fn pure_domain_excludes_unsupported_helpers_and_statements() {
         "def omitted():U32\n U32(1.25f64)\nend\ndef main(x:I32):I32\n x\nend",
         "def main(x:I32):I32\n p = pack(x, x)\n p.0\nend",
         // Unsigned-only modules still pass through the existing binary64 checks.
-        "kernel def main(x:U32):U32\n return x << 1\nend",
+        "kernel def main(x:U64):U64\n return x << 1\nend",
         "kernel def main(x:U64):U64\n return x + 1\nend",
     ] {
         let module = kernel::parse(&[("bad.sator", source)]).unwrap();

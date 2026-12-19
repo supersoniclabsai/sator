@@ -94,6 +94,16 @@ jobs:
       - name: Compare every target with Node and reject a defective compiler
         run: python3 tools/check_rebuild.py target/debug/opera ${{ matrix.family }}
 
+  unified:
+    name: Single-module SATOR compiler
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - *review-checkout
+      - *review-tools
+      - name: Bootstrap with Lean and compare three checked compilations with isolated Node
+        run: python3 tools/check_unified.py
+
   portable:
     name: Portable OPERA / ${{ matrix.family }}
     runs-on: ubuntu-24.04
@@ -143,6 +153,35 @@ jobs:
         run: python3 tools/check_joint_build.py target/debug/tenet ${{ matrix.family }}
       - name: Rebuild OPERA and all targets from sources only and execute the new compiler in Node
         run: python3 tools/check_source_build.py ${{ matrix.family }}
+
+  shifts64:
+    name: U32 shifts in binary64 kernels
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - *review-checkout
+      - *review-tools
+      - *review-build
+      - name: Rebuild OPERA, execute rotations and reject swapped programs and artifacts
+        run: python3 tools/check_shift64.py target/debug/tenet
+      - name: Check source-only emission and review after moving the original Lean drivers
+        run: python3 tools/check_review_snapshot.py
+
+  locals64:
+    name: F64 local bindings and exact contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - *review-checkout
+      - *review-tools
+      - *review-build
+      - name: Rebuild portable OPERA and the four outputs from source with Lean
+        run: |
+          python3 tools/compile_sator.py examples/locals64/main.sator --binary64 --all-inputs \
+            --contract examples/locals64/spec.sator --reference examples/locals64/reference.sator \
+            --all-targets --from-source -o "$RUNNER_TEMP/locals64"
+      - name: Verify immutable locals, reject substitutions and exercise Wasm, ELF and RTL
+        run: python3 tools/check_locals64.py target/debug/tenet
 
   decimal64:
     name: Self-hosted F64 decimal conversion and execution

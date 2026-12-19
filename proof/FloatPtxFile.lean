@@ -26,6 +26,9 @@ def Alu.line (d : Nat) (op : Alu) : String :=
   let small := fun (name : String) (test : Bool) =>
     s!"cvt.u32.u64 %u, {a};\ncvt.u32.u64 %v, {b};\n" ++
     (if test then "setp.eq.u32 %p, %v, 0;\n@%p trap;\n" else "") ++
+    (match op with
+     | .shl32 | .shr32 => "and.b32 %v, %v, 31;\n"
+     | _ => "") ++
     s!"{name} %u, %u, %v;\ncvt.u64.u32 {a}, %u;\n"
   match op with
   | .trap => "trap;\n"
@@ -46,6 +49,7 @@ def Alu.line (d : Nat) (op : Alu) : String :=
   | .mul => small "mul.lo.u32" false | .div => small "div.u32" true
   | .rem => small "rem.u32" true | .band => small "and.b32" false
   | .bor => small "or.b32" false | .bxor => small "xor.b32" false
+  | .shl32 => small "shl.b32" false | .shr32 => small "shr.u32" false
   | .merge => binary "or.b64" | .shl => shift "shl.b64" | .shr => shift "shr.u64"
   | .fadd => binary "add.rn.f64" | .fsub => binary "sub.rn.f64"
   | .fmul => binary "mul.rn.f64" | .fdiv => binary "div.rn.f64"

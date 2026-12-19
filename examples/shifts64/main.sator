@@ -1,0 +1,6 @@
+# Rotate the low word of a binary64 value and mix in its high word.
+kernel def main(x: F64, n: U32): U32
+  lo = bits_lo(x)
+  rotated = (lo << n) | (lo >> 32 - n)
+  return rotated ^ bits_hi(x)
+end

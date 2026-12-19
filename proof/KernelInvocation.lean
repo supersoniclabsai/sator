@@ -223,6 +223,46 @@ theorem execution {methods : List Method} {id : Nat} {input output : Data}
   · assumption
   · contradiction
 
+/-- Replay with the cursor and aligned words of linear memory. The
+    projection is taken only after the last instruction, before encoding
+    the return value and every mutable region in parameter order. -/
+def linearExecute (methods : List Method) (id : Nat) (file : Data) : Option Data := do
+  let input ← unpack file
+  let book := (← methods.mapM prepare).toArray
+  let entry ← book[id]?
+  let frame ← layout entry.params input
+  let (stack,h) ← (Linear.traced book id frame.args (initial input) budget).map Prod.fst
+  let result ← returned entry.result stack h
+  return encode (← collect frame.regions input h result)
+
+theorem initial_valid {input : Array W} (small : input.size ≤ heapStart/4) :
+    Valid (initial input) := by
+  simp only [Valid,initial,Array.size_append,Array.size_replicate]
+  unfold heapStart heapEnd at *
+  omega
+
+theorem linear_eq (methods : List Method) (id : Nat) (file : Data) :
+    linearExecute methods id file = execute methods id file := by
+  unfold linearExecute execute run
+  cases unpack file with
+  | none => simp
+  | some input =>
+    by_cases small : input.size ≤ heapStart/4
+    · simp only [Option.bind_eq_bind,Option.bind_some,Linear.traced_eq (initial_valid small)]
+    · simp [layout,small]
+
+theorem linear_sound {src name : String} {wasm input output : Data} {count : Nat}
+    (ok : verify src name wasm input output = .ok count) :
+    check src name wasm = .ok count ∧
+    ∃ book methods id,
+      read src = .ok book ∧ book.length = count ∧
+      book.findIdx? (·.name == name) = some id ∧
+      Linked book book methods ∧ image methods name id = wasm ∧
+      decodeImage methods wasm = some methods ∧ linearExecute methods id input = some output := by
+  simpa only [Accepted,linear_eq] using sound ok
+
+#print axioms linear_sound
+
 #print axioms sound
 #print axioms execution
 end Sator.KernelSource.Web.Machine.Invocation

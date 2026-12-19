@@ -7,7 +7,12 @@ open Sator.FloatSource
 
 open Lean in
 run_cmd do
-  for decl in [`Sator.FloatSource.ExactLaw.direct_sound,
+  for decl in [`Sator.FloatSource.WordShift.mask, `Sator.FloatSource.WordShift.source,
+               `Sator.FloatSource.WordShift.masked_lane, `Sator.FloatSource.WordShift.masked_text,
+               `Sator.FloatSource.WordShift.rotation,
+               `Sator.FloatSource.WordShift.wasm, `Sator.FloatSource.WordShift.x86,
+               `Sator.FloatSource.WordShift.lane, `Sator.FloatSource.WordShift.rom,
+               `Sator.FloatSource.ExactLaw.direct_sound,
                `Sator.FloatSource.X64.Primitive.sound, `Sator.FloatSource.Circuit.Primitive.sound,
                `Sator.FloatSource.Gpu.Primitive.sound, `Sator.FloatSource.Machine.Primitive.sound, `Sator.FloatSource.accepted_sound, `Sator.FloatSource.Web.direct_sound,
                `Sator.FloatSource.Web.accepted_wasm_sound, `Sator.FloatSource.Machine.run_sound,

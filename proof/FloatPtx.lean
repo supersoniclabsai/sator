@@ -11,7 +11,7 @@ open WasmBytes Binary64
 inductive Alu where
   | trap | choose | identity | eqz | abs | neg | sqrt | narrow | widen | truncate
   | eq | ne | lt | gt | le | ge | feq | fne | flt | fgt | fle | fge
-  | add | sub | mul | div | rem | band | bor | bxor | merge | shl | shr
+  | add | sub | mul | div | rem | band | bor | bxor | shl32 | shr32 | merge | shl | shr
   | fadd | fsub | fmul | fdiv
 
 def decodeOp : Nat → Option Alu
@@ -26,6 +26,7 @@ def decodeOp : Nat → Option Alu
   | 0x6a => some .add | 0x6b => some .sub | 0x6c => some .mul
   | 0x6e => some .div | 0x70 => some .rem | 0x71 => some .band
   | 0x72 => some .bor | 0x73 => some .bxor
+  | 0x74 => some .shl32 | 0x76 => some .shr32
   | 0x84 => some .merge | 0x86 => some .shl | 0x88 => some .shr
   | 0xa0 => some .fadd | 0xa1 => some .fsub | 0xa2 => some .fmul | 0xa3 => some .fdiv
   | _ => none
@@ -147,6 +148,8 @@ def Alu.eval (x y z : Bits) (op : Alu) : Option Bits :=
   | .band => some ((a &&& b).setWidth 64)
   | .bor => some ((a ||| b).setWidth 64)
   | .bxor => some ((a ^^^ b).setWidth 64)
+  | .shl32 => some ((a <<< (b.toNat % 32)).setWidth 64)
+  | .shr32 => some ((a >>> (b.toNat % 32)).setWidth 64)
   | .merge => some (x ||| y)
   | .shl => some (x <<< (y.toNat % 64))
   | .shr => some (x >>> (y.toNat % 64))

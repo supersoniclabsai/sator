@@ -123,85 +123,120 @@ def capture (events : Transfers) (id : Nat) (returning : Bool)
 
 def vectorABI (f : Func) := f.params == [.shared] && f.result == .owned
 
-/-- Flat call stack and one global step budget. No host function imports. -/
-def runTraced (book : Array Func) (entry : Nat) (args : List W) (initial : Store)
-    (fuel : Nat) : Option ((List W × Store) × Transfers) := do
-  let mut events : Transfers := some []
-  let mut fn ← book[entry]?
-  let mut locals ← enter fn args
-  let mut stack : List W := []
-  let mut calls : List Caller := []
-  let mut pc := 0
-  let mut h := initial
-  for _ in [:fuel] do
-    let here := pc
-    let op ← if here == fn.code.size && fn.result == .unit then some Inst.ret
-      else fn.code[here]?
-    pc := pc+1
-    match op with
-    | .const n => stack := word n :: stack
-    | .get i => stack := (← locals[i]?) :: stack
-    | .set i =>
-      let x::s := stack | none
-      guard (i < locals.size)
-      locals := locals.setIfInBounds i x
-      stack := s
-    | .call id =>
-      let callee ← book[id]?
-      guard (calls.length < 512)
-      let (actual,rest) := stack.splitAt callee.params.length
-      if calls.isEmpty && vectorABI callee then
-        events := capture events id false actual h
-      calls := ⟨id,fn,pc,locals,rest⟩ :: calls
-      locals ← enter callee actual.reverse
-      stack := []
-      fn := callee
-      pc := 0
-    | .ret =>
-      guard (stack.length == if fn.result == .unit then 0 else 1)
-      match calls with
-      | [] => return ((stack,h),events.map List.reverse)
-      | c::cs =>
-        if cs.isEmpty && vectorABI fn then
-          events := capture events c.callee true stack h
-        fn := c.fn
-        pc := c.pc
-        locals := c.locals
-        stack := stack ++ c.operands
-        calls := cs
-    | .drop =>
-      let _::s := stack | none
-      stack := s
-    | .cond _ | .exitIf =>
-      let c::s := stack | none
-      stack := s
-      let branch := match op with
-        | .exitIf => c != 0
-        | _ => c == 0
-      if branch then pc ← fn.jump[here]?
-    | .otherwise | .repeatLoop => pc ← fn.jump[here]?
-    | .finish | .loopStart => pure ()
-    | .load =>
-      let p::s := stack | none
-      stack := (← readWord h p) :: s
-    | .store =>
-      let v::p::s := stack | none
-      h ← storeWord h p v
-      stack := s
-    | .address =>
-      let i::p::s := stack | none
-      stack := (← addressOf h p i) :: s
-    | .alloc =>
-      let v::n::s := stack | none
-      stack := cursor h :: s
-      h ← allocateWords h n v
-    | .eqz =>
-      let x::s := stack | none
-      stack := Core.bit (x == 0) :: s
-    | .alu _ | .div | .rem | .shl | .shr =>
-      let y::x::s := stack | none
-      stack := (← arithmetic op x y) :: s
-  none
+/-- Non-memory state of one decoded kernel. An effect is the pending
+    memory operation of this instruction, never another unit of fuel. -/
+structure Registers where
+  fn : Func
+  pc : Nat
+  locals : Array W
+  stack : List W
+  calls : List Caller
+
+inductive Effect where
+  | plain
+  | load (p : W)
+  | store (p v : W)
+  | address (p i : W)
+  | alloc (n v : W)
+  | observe (id : Nat) (returning : Bool) (values : List W)
+
+inductive Transition where
+  | done (stack : List W)
+  | more (effect : Effect) (next : Registers)
+
+def dispatch (book : Array Func) (r : Registers) : Option Transition := do
+  let ⟨fn,here,locals,stack,calls⟩ := r
+  let op ← if here == fn.code.size && fn.result == .unit then some Inst.ret else fn.code[here]?
+  let pc := here+1
+  match op with
+  | .const n => return .more .plain ⟨fn,pc,locals,word n::stack,calls⟩
+  | .get i => return .more .plain ⟨fn,pc,locals,(← locals[i]?)::stack,calls⟩
+  | .set i =>
+    let x::s := stack | none
+    guard (i < locals.size)
+    return .more .plain ⟨fn,pc,locals.setIfInBounds i x,s,calls⟩
+  | .call id =>
+    let callee ← book[id]?
+    guard (calls.length < 512)
+    let (actual,rest) := stack.splitAt callee.params.length
+    let obs := if calls.isEmpty && vectorABI callee then Effect.observe id false actual else .plain
+    let frame := Caller.mk id fn pc locals rest
+    return .more obs ⟨callee,0,← enter callee actual.reverse,[],frame::calls⟩
+  | .ret =>
+    guard (stack.length == if fn.result == .unit then 0 else 1)
+    match calls with
+    | [] => return .done stack
+    | c::cs =>
+      let obs := if cs.isEmpty && vectorABI fn then Effect.observe c.callee true stack else .plain
+      return .more obs ⟨c.fn,c.pc,c.locals,stack ++ c.operands,cs⟩
+  | .drop =>
+    let _::s := stack | none
+    return .more .plain ⟨fn,pc,locals,s,calls⟩
+  | .cond _ | .exitIf =>
+    let c::s := stack | none
+    let branch := match op with
+      | .exitIf => c != 0
+      | _ => c == 0
+    let dest ← if branch then fn.jump[here]? else some pc
+    return .more .plain ⟨fn,dest,locals,s,calls⟩
+  | .otherwise | .repeatLoop => return .more .plain ⟨fn,← fn.jump[here]?,locals,stack,calls⟩
+  | .finish | .loopStart => return .more .plain ⟨fn,pc,locals,stack,calls⟩
+  | .load =>
+    let p::s := stack | none
+    return .more (.load p) ⟨fn,pc,locals,s,calls⟩
+  | .store =>
+    let v::p::s := stack | none
+    return .more (.store p v) ⟨fn,pc,locals,s,calls⟩
+  | .address =>
+    let i::p::s := stack | none
+    return .more (.address p i) ⟨fn,pc,locals,s,calls⟩
+  | .alloc =>
+    let v::n::s := stack | none
+    return .more (.alloc n v) ⟨fn,pc,locals,s,calls⟩
+  | .eqz =>
+    let x::s := stack | none
+    return .more .plain ⟨fn,pc,locals,Core.bit (x == 0)::s,calls⟩
+  | .alu _ | .div | .rem | .shl | .shr =>
+    let y::x::s := stack | none
+    return .more .plain ⟨fn,pc,locals,(← arithmetic op x y)::s,calls⟩
+
+abbrev StepResult (σ : Type) := Registers × σ × Transfers
+abbrev Exit (σ : Type) := (List W × σ) × Transfers
+abbrev Handler (σ : Type) := Effect → Registers → σ → Transfers → Option (StepResult σ)
+
+def Registers.push (r : Registers) (x : W) := { r with stack := x :: r.stack }
+
+def dense : Handler Store
+  | .plain,r,h,t => some (r,h,t)
+  | .load p,r,h,t => do return (r.push (← readWord h p),h,t)
+  | .store p v,r,h,t => do return (r,← storeWord h p v,t)
+  | .address p i,r,h,t => do return (r.push (← addressOf h p i),h,t)
+  | .alloc n v,r,h,t => do
+    let p := cursor h
+    return (r.push p,← allocateWords h n v,t)
+  | .observe id back vs,r,h,t => some (r,h,capture t id back vs h)
+
+/-- A single decreasing budget covers calls, returns and loop iterations.
+    Recording an observation consumes no extra instruction. -/
+def drive {σ : Type} (handle : Handler σ) (book : Array Func) :
+    Nat → Registers → σ → Transfers → Option (Exit σ)
+  | 0,_,_,_ => none
+  | fuel+1,r,h,t =>
+    match dispatch book r with
+    | none => none
+    | some (.done stack) => some ((stack,h),t.map List.reverse)
+    | some (.more op next) =>
+      match handle op next h t with
+      | none => none
+      | some (r',h',t') => drive handle book fuel r' h' t'
+
+def runWith {σ : Type} (handle : Handler σ) (book : Array Func) (entry : Nat) (args : List W)
+    (initial : σ) (fuel : Nat) : Option (Exit σ) := do
+  let fn ← book[entry]?
+  let locals ← enter fn args
+  drive handle book fuel ⟨fn,0,locals,[],[]⟩ initial (some [])
+
+def runTraced := runWith dense
 
 def run (book : Array Func) (entry : Nat) (args : List W) (initial : Store)
     (fuel : Nat) : Option (List W × Store) :=

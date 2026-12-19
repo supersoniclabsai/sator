@@ -1,0 +1,5 @@
+law rotate(x: F64, n: U32)
+  k = n & 31
+  low = bits_lo(x)
+  main(x, n) == (((low << k) | (low >> ((32 - k) & 31))) ^ bits_hi(x))
+end
