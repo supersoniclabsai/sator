@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @contextmanager
-def verifier(*, bootstrap=False, binary64=False, kernel=False, seed=False):
+def verifier(*, bootstrap=False, binary64=False, kernel=False, seed=False, pipeline=False):
     lean = os.environ.get("SATOR_LEAN", "lean")
     if os.path.dirname(lean):
         lean = str(Path(lean).resolve(strict=True))
@@ -42,7 +42,10 @@ def verifier(*, bootstrap=False, binary64=False, kernel=False, seed=False):
                 visit(dep)
             modules.append(re.sub(r"^(import |#print ).*$", "", source, flags=re.M))
 
-        if seed:
+        if pipeline:
+            visit("OperaPipeline")
+            driver = ROOT / "verifier/CompileMain.lean"
+        elif seed:
             visit("KernelSeed")
             driver = ROOT / "verifier/SeedMain.lean"
         elif kernel:
@@ -107,7 +110,21 @@ def verifier(*, bootstrap=False, binary64=False, kernel=False, seed=False):
                 raise SystemExit("seed output size mismatch")
             return int(accepted[1]), data
 
-        if seed:
+        def compile_source(source, entry, mode):
+            artifact = Path(tmp, "candidate.wasm")
+            artifact.unlink(missing_ok=True)
+            result = run(*flags, "--run", driver, ROOT / "opera", mode,
+                         str(Path(source).absolute()), entry)
+            if result.returncode:
+                raise SystemExit(result.stdout or "compilation failed")
+            data = artifact.read_bytes()
+            if not data or result.stdout != f"OPERA_CANDIDATE {mode} {len(data)}\n":
+                raise SystemExit("unexpected compiler response")
+            return data
+
+        if pipeline:
+            yield compile_source
+        elif seed:
             yield make_seed
         else:
             yield check_module if bootstrap else verify

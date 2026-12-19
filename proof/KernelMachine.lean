@@ -170,29 +170,34 @@ def run (book : Array Func) (entry : Nat) (args : List W) (initial : Store)
   none
 
 /-- Fresh instance, vector at address zero and zeroed input padding.
-    The host can observe only an allocated vector of bytes. -/
+    The reader may pass a vector of U32 words to a second stage. -/
 def start (input : List Nat) : Option Store :=
   if input.length < heapStart / 4 ∧ input.all (· < 2^32) then
     some (((input.length :: input).map word).toArray ++
       Array.replicate (heapStart / 4 - input.length - 1) 0)
   else none
 
-def output (h : Store) (ptr : W) : Option (List Nat) := do
+def outputWords (h : Store) (ptr : W) : Option (List Nat) := do
   guard (ptr.toNat ≥ heapStart)
   let n ← readWord h ptr
   let first := ptr.toNat / 4 + 1
   guard (0 < n.toNat && n.toNat < 1048576 && first + n.toNat ≤ h.size)
-  let data := (h.extract first (first+n.toNat)).toList.map BitVec.toNat
-  guard (data.all (· < 256))
-  return data
+  return (h.extract first (first+n.toNat)).toList.map BitVec.toNat
 
-def invoke (methods : List Method) (id : Nat) (input : List Nat)
+def invokeWords (methods : List Method) (id : Nat) (input : List Nat)
     (fuel : Nat) : Option (List Nat) := do
   let book := (← methods.mapM prepare).toArray
   let entry ← book[id]?
   guard (entry.params == [.shared] && entry.result == .owned)
   let ([ptr],h) ← run book id [0] (← start input) fuel | none
-  output h ptr
+  outputWords h ptr
+
+/-- Executable modules must contain bytes, never truncated MIR words. -/
+def invoke (methods : List Method) (id : Nat) (input : List Nat)
+    (fuel : Nat) : Option (List Nat) := do
+  let data ← invokeWords methods id input fuel
+  guard (data.all (· < 256))
+  return data
 
 def request (src entry : String) : List Nat :=
   entry.utf8ByteSize :: ((entry ++ src).toUTF8.data.toList.map UInt8.toNat)

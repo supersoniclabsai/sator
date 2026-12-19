@@ -1,0 +1,42 @@
+import Verdict
+import Lean
+
+/-! Run the reviewed SATOR compiler sources with a fresh heap per stage.
+    The private module still needs a separate verdict on the original input. -/
+open Sator.OperaPipeline
+
+open Lean in
+run_cmd do
+  for decl in [`Sator.OperaPipeline.linked_sound, `Sator.OperaPipeline.build_sound,
+               `Sator.OperaPipeline.stage_sound] do
+    unless (← getEnv).contains decl do throwError "missing compilation theorem"
+    for ax in ← Lean.collectAxioms decl do
+      unless [`propext, `Classical.choice, `Quot.sound].contains ax do
+        throwError "unexpected compilation proof dependency {ax}"
+
+def readSource (path : System.FilePath) : IO String := do
+  let info ← path.symlinkMetadata
+  unless path.extension == some "sator" && info.type == .file && info.byteSize.toNat ≤ 131072 do
+    throw (IO.userError "expected a bounded regular .sator file")
+  let data ← IO.FS.readBinFile path
+  unless data.size == info.byteSize.toNat do throw (IO.userError "file changed during read")
+  let some src := String.fromUTF8? data | throw (IO.userError "invalid UTF-8")
+  return src
+
+def main (args : List String) : IO Unit := do
+  let [root,mode,src,entry] := args | throw (IO.userError "expected OPERA directory, mode, source, entry")
+  let dir := System.FilePath.mk root
+  let text ← readSource src
+  unless !entry.isEmpty && entry.utf8ByteSize ≤ 128 && text.utf8ByteSize + entry.utf8ByteSize + 1 ≤ 131072 do
+    throw (IO.userError "invalid OPERA request size")
+  let base ← readSource (dir / "compiler.sator")
+  let (reader,writer) ← match mode with
+    | "linked" => pure (base ++ "\n" ++ (← readSource (dir / "scalar.sator")),
+                        some (← readSource (dir / "wasm.sator")))
+    | "binary64" => pure (base ++ "\n" ++ (← readSource (dir / "float.sator")), none)
+    | _ => throw (IO.userError "unsupported OPERA mode")
+  match build reader writer text entry with
+  | .error e => throw (IO.userError ("compilation rejected: " ++ e))
+  | .ok bytes =>
+    IO.FS.writeBinFile "candidate.wasm" ⟨bytes.toArray⟩
+    IO.println s!"OPERA_CANDIDATE {mode} {bytes.length}"
