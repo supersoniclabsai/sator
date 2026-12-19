@@ -66,6 +66,8 @@ jobs:
         run: python3 tools/check_float_verdict.py target/debug/tenet
       - name: Compare binary64 CPU and Wasm execution and verify exact Wasm bytes
         run: python3 tools/check_float_wasm.py target/debug/tenet
+      - name: Compare tensor CPU and Wasm output bytes and reject changed modules in Lean
+        run: python3 tools/check_tensor_wasm.py target/debug/sator
       - name: Check independent Lean verdicts and tampered bundles
         run: python3 tools/check_verdict.py target/debug/tenet
       - name: Reproduce OPERA comparison rules and check the exact Rust module
