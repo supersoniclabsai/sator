@@ -646,9 +646,21 @@ fn kernel_command(o: &Options, sources: &[(&str, &str)], session: &mut Session) 
     if o.stats {
         return Err("kernels do not support net statistics".into());
     }
+    if o.command == "rust" && matches!(o.target.as_deref(), Some("cuda" | "wasm")) {
+        return Err("kernel Rust output requires the host target".into());
+    }
     let mut m = kernel::parse(sources)?;
     if o.binary64 {
         return opera::verdict::run_float(o, sources, &session.contracts, &m);
+    }
+    if o.command == "lean" && o.contracts.is_empty() {
+        // induction() requires at least one law. Publish the very script
+        // checked for a proof product, without rewriting the method bodies.
+        let proof = m.induction()?;
+        if o.verified {
+            proof.verify()?;
+        }
+        return output(o, proof.script().into());
     }
     if o.verified || !o.contracts.is_empty() {
         if o.command != "run" || session.contracts.is_empty() {
@@ -669,7 +681,6 @@ fn kernel_command(o: &Options, sources: &[(&str, &str)], session: &mut Session) 
     }
     let count = m.induction_count();
     match o.command.as_str() {
-        "lean" => return output(o, m.induction()?.script().into()),
         "check" if count > 0 => {
             return Ok(format!(
                 "checked {} kernel methods, {count} induction laws (unproved)",
