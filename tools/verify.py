@@ -15,6 +15,13 @@ def require_scalar_wasm(result):
         raise SystemExit(result.stdout or "missing scalar Wasm verdict")
 
 
+def require_portable(result, binary64, all_inputs, contracts):
+    kind = "binary64-all-inputs" if all_inputs else "binary64" if binary64 else "scalar"
+    count = "0" if all_inputs else "[1-9][0-9]*" if contracts else "(?:0|[1-9][0-9]*)"
+    if result.returncode or not re.fullmatch(rf"TENET_ACCEPT portable-{kind} {count}\n", result.stdout):
+        raise SystemExit(result.stdout or "missing joint portable verdict")
+
+
 def hardware():
     return (ROOT / "opera/fpu64.v").read_bytes() + (ROOT / "opera/rtl64.v").read_bytes()
 
@@ -29,10 +36,13 @@ def verifier(
     pipeline=False,
     portable=False,
     portable_scalar=False,
+    emit=False,
     tensor=False,
 ):
     if sum((bootstrap, binary64, kernel, seed, pipeline, portable, portable_scalar, tensor)) > 1:
         raise ValueError("choose only one verifier model")
+    if emit and not (portable or portable_scalar):
+        raise ValueError("portable emission requires a joint verifier")
     lean = os.environ.get("SATOR_LEAN", "lean")
     if os.path.dirname(lean):
         lean = str(Path(lean).resolve(strict=True))
@@ -63,6 +73,8 @@ def verifier(
                 visit(dep)
             modules.append(re.sub(r"^(import |#print ).*$", "", source, flags=re.M))
 
+        if emit:
+            visit("OperaCandidate")
         if portable_scalar:
             visit("ScalarReplay")
             visit("OperaFiles")
@@ -259,7 +271,22 @@ def verifier(
             relay = [lean] if portable_scalar else []
             return run(*flags, "--run", driver, *relay, ROOT / "opera", str(Path(source).absolute()), entry, *files)
 
-        if portable or portable_scalar:
+        def build_portable(source, entry, compiler, contracts, observation):
+            mode = "scalar" if portable_scalar else "binary64"
+            files = [Path(tmp, name) for name in ("app.wasm", "app.elf", "app.ptx", "app.v")]
+            if any(f.exists() for f in files):
+                raise ValueError("expected a fresh portable output directory")
+            p = run(*flags, "--run", ROOT / "verifier/PortableEmit.lean", ROOT / "opera",
+                    Path(source).absolute(), entry, Path(compiler).absolute(), mode)
+            if p.returncode or p.stdout != f"OPERA_CANDIDATES {mode} 4\n":
+                raise SystemExit(p.stdout or "portable compilation failed")
+            result = review_portable(source, entry, compiler, *files, contracts=contracts, observation=observation)
+            require_portable(result, portable, portable and observation is None, contracts)
+            return result.stdout, {f.name: f.read_bytes() for f in files}
+
+        if emit:
+            yield build_portable
+        elif portable or portable_scalar:
             yield review_portable
         elif pipeline:
             yield compile_source
@@ -340,10 +367,7 @@ def main():
         with verifier(portable=args.binary64, portable_scalar=not args.binary64) as review:
             result = review(args.sources[0], args.entry, args.unified_wasm, args.wasm, *args.all_targets,
                             contracts=args.contract, observation=obs)
-        kind = "binary64-all-inputs" if args.all_inputs else "binary64" if args.binary64 else "scalar"
-        count = "0" if args.all_inputs else "[1-9][0-9]*" if args.contract else "(?:0|[1-9][0-9]*)"
-        if result.returncode or not re.fullmatch(rf"TENET_ACCEPT portable-{kind} {count}\n", result.stdout):
-            raise SystemExit(result.stdout or "missing joint portable verdict")
+        require_portable(result, args.binary64, args.all_inputs, args.contract)
         print(result.stdout, end="")
         return
     kind = "scalar" if obs is None else "observation"

@@ -1,11 +1,29 @@
 """Run OPERA in Lean and publish only TENET-checked Wasm, Linux ELF, Verilog or PTX."""
 import argparse
+from contextlib import ExitStack
 import os
 from pathlib import Path
 import re
 import tempfile
 
 from verify import hardware, require_scalar_wasm, verifier
+
+
+def publish_targets(directory, files):
+    # Reserve a new directory exclusively. Undo only files created here if
+    # a local write fails after the joint verdict.
+    with ExitStack() as rollback:
+        directory.mkdir(mode=0o700)
+        rollback.callback(directory.rmdir)
+        for name, data in files.items():
+            path = directory / name
+            with path.open("xb") as output:
+                rollback.callback(path.unlink)
+                output.write(data)
+                if name == "app.elf" and os.name == "posix":
+                    output.flush()
+                    os.fchmod(output.fileno(), 0o700)
+        rollback.pop_all()
 
 
 def main():
@@ -21,6 +39,8 @@ def main():
     seed.add_argument("--unified-wasm", help="reproduce application Wasm and any selected target with one OPERA compiler")
     seed.add_argument("--compiler-wasm", help="rebuild the OPERA stages or kernel with a reviewed Wasm seed")
     parser.add_argument("--replay", nargs=2, metavar=("INPUT", "OUTPUT"), help="require a matching kernel invocation")
+    target.add_argument("--all-targets", action="store_true",
+                        help="write checked Wasm, ELF, PTX and Verilog to a new directory using --unified-wasm")
     target.add_argument("--elf", action="store_true", help="emit a Linux x86-64 executable")
     target.add_argument("--verilog", action="store_true", help="emit combinational scalar or sequential binary64 RTL")
     target.add_argument("--ptx", action="store_true", help="emit a PTX batch kernel")
@@ -28,6 +48,8 @@ def main():
     parser.add_argument("--arg", action="append", default=[])
     parser.add_argument("-o", required=True, type=Path, dest="output")
     args = parser.parse_args()
+    if args.all_targets and not args.unified_wasm:
+        parser.error("--all-targets requires --unified-wasm with the portable compiler")
     if args.kernel and (args.binary64 or args.contract):
         parser.error("--kernel excludes --binary64 and contracts")
     if args.replay and not args.kernel:
@@ -61,6 +83,25 @@ def main():
             snapshot.write_bytes(text)
             paths.append(snapshot)
         program, *contracts = paths
+        if args.all_targets:
+            seed = Path(args.unified_wasm)
+            if seed.is_symlink() or not seed.is_file():
+                parser.error("expected a regular portable compiler file")
+            with seed.open("rb") as f:
+                data = f.read(1048577)
+            if len(data) > 1048576:
+                parser.error("portable compiler exceeds 1048576 bytes")
+            compiler = Path(tmp, "portable.wasm")
+            compiler.write_bytes(data)
+            with verifier(portable=args.binary64, portable_scalar=not args.binary64, emit=True) as build:
+                verdict, files = build(program, args.entry, compiler, contracts, observation)
+            try:
+                publish_targets(args.output, files)
+            except OSError as error:
+                raise SystemExit(str(error)) from error
+            print(verdict, end="")
+            print(f"OPERA wrote four checked targets in {args.output}")
+            return
         with verifier(pipeline=True) as compile_source:
             data = compile_source(program, args.entry, mode, contracts,
                                   compiler_wasm=None if args.kernel else args.compiler_wasm,
