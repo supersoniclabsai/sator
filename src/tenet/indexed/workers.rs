@@ -24,7 +24,7 @@ impl Workers {
     // A checked store contains at most 2^20 cells and a sweep costs at
     // most 2^16 units per row. Avoid multiplying in a 32-bit usize.
     fn slots(&self, rows: usize, cost: u64) -> usize {
-        let work = (rows as u64 * cost) / 262_144;
+        let work = (rows as u64 * cost) / 1_500_000;
         self.limit.min(rows).min(work as usize).max(1)
     }
 
