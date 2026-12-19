@@ -15,7 +15,9 @@ kernel def number(src: Array(U32), cur: Mut(U32), signed: Bool): U32
   n = 0
   for j in 0...5
     b = take_byte(src, cur)
-    if j == 4 && b > 15 && (!signed || b < 120)
+    # The fifth byte carries four payload bits. Its high bits must
+    # repeat the sign bit for i32.const and be zero for lengths.
+    if j == 4 && (b >= 128 || select(signed, b > 7 && b < 120, b > 15))
       cur[1] = 1
     end
     n = n | ((b & 127) << (7 * j))

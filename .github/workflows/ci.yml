@@ -144,6 +144,8 @@ jobs:
         run: |
           target/debug/opera bootstrap -o "$RUNNER_TEMP/device-seed.wasm"
           node tools/check_device_mir.mjs "$RUNNER_TEMP/device-seed.wasm"
+      - name: Reject malformed binary64 intermediates in the SATOR PTX writer
+        run: node tools/check_ptx64_input.mjs "$RUNNER_TEMP/device-seed.wasm"
       - name: Compare PTX and Verilog on synthetic scalar programs
         run: node tools/check_device_programs.mjs target/debug/tenet "$RUNNER_TEMP/device-seed.wasm"
       - name: Verify standalone PTX and Verilog and simulate the resulting circuit
