@@ -385,7 +385,7 @@ Set `ROTAS_THREADS` from 1 to 256 to cap the [CPU worker count](research/threadi
 
 ### Signed integers and natural numbers
 
-Use `I32` and `I64` for signed arithmetic. Bare integers take their width from the surrounding expression. A literal assigned to a new local defaults to `U32`. Use `-12i32`, `-12i64` or `12nat` to choose the type there. Convert between typed variables explicitly.
+Use `I32` and `I64` for signed arithmetic. Bare integers take their width from the surrounding expression. A bare positive integer assigned to a local defaults to `U32`. In an ordinary `def`, a bare negative integer defaults to `I32`. Use `-12i32`, `-12i64` or `12nat` to choose the type explicitly. Convert between typed variables explicitly.
 
 ```ruby
 def clamp_delta(sample: I64, reference: I64, limit: I32): I64
