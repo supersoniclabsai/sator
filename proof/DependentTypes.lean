@@ -92,8 +92,8 @@ abbrev Package := Σ n : Nat, Fin n
 def erase (p : Package) := (p.1, p.2.val)
 def Packed (n i : Nat) : Prop := ∃ p : Package, erase p = (n, i)
 def FiniteAt (i n : Nat) : Prop := ∃ j : Fin n, j.val = i
-def SafeAt (i n : Nat) : Prop := ∀ xs : Vector Unit n, i < xs.toArray.size
-def Shape (m n : Nat) : Prop := ∀ xs : Vector Unit m, xs.toArray.size = n
+def SafeAt (i n : Nat) : Prop := ∀ (α : Type) (xs : Vector α n), i < xs.toArray.size
+def Shape (m n : Nat) : Prop := ∀ (α : Type) (xs : Vector α m), xs.toArray.size = n
 
 variable {i j n m r c w k : Nat}
 
@@ -108,12 +108,22 @@ theorem unpack (h : Packed n i) : i < n := by
   exact j.isLt
 theorem impossible (i : Nat) : ¬ Packed 0 i := fun h => Nat.not_lt_zero _ (unpack h)
 
-theorem read (h : i < n) : SafeAt i n := fun xs => by simpa using h
-theorem same (h : m = n) : Shape m n := fun xs => by simpa using h
+theorem read (h : i < n) : SafeAt i n := fun _ xs => by simpa using h
+theorem same (h : m = n) : Shape m n := fun _ xs => by simpa using h
 theorem transport (xs : Vector α n) (h : i < n) (v : α) :
     (xs.set i v h).toArray.size = xs.toArray.size := by simp
-theorem lookup (f : (n : Nat) → Fin n → Vector α n → α) (p : Package)
-    (xs : Vector α p.1) : f p.1 p.2 xs = f p.1 ⟨p.2.val, p.2.isLt⟩ xs := rfl
+theorem lookup (p : Package) (xs : Vector α p.1) :
+    xs.toArray[(erase p).2]? = some (xs.get p.2) := by
+  rw [getElem?_pos xs.toArray (erase p).2 (by simp [erase])]
+  rfl
+
+theorem adapt (h : i < n) (a : i = j) (b : n = m) : j < m := a ▸ b ▸ h
+
+theorem add_eq (a : i = j) (b : n = m) : add i n = add j m := by rw [a, b]
+theorem add_flip (a : i = j) (b : n = m) : add i n = add m j := by rw [a, b, add_comm]
+theorem mul_eq (a : i = j) (b : n = m) : mul i n = mul j m := by rw [a, b]
+theorem mul_flip (a : i = j) (b : n = m) : mul i n = mul m j := by rw [a, b, mul_comm]
+theorem mod_eq (a : i = j) (b : n = m) : i % n = j % m := by rw [a, b]
 
 theorem less (h : decide (i < n) = true) : i < n := of_decide_eq_true h
 theorem greater (h : decide (n > i) = true) : i < n := of_decide_eq_true h
