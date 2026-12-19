@@ -686,11 +686,22 @@ fn kernel_command(o: &Options, sources: &[(&str, &str)], session: &mut Session) 
     let count = m.induction_count();
     let bounds = m.dependent_count();
     match o.command.as_str() {
-        "prove" if bounds > 0 => {
-            m.obligations()?.verify()?;
-            return Ok(format!(
-                "Lean proved {bounds} dependent obligations and {count} kernel induction law(s)"
-            ));
+        "check" | "prove" if bounds > 0 => {
+            let counted = |n, name| {
+                let plural = if n == 1 { "" } else { "s" };
+                format!("{n} {name}{plural}")
+            };
+            let mut claims = counted(bounds, "dependent obligation");
+            if count > 0 {
+                claims.push_str(" and ");
+                claims.push_str(&counted(count, "kernel induction law"));
+            }
+            if o.command == "prove" {
+                m.obligations()?.verify()?;
+                return Ok(format!("Lean proved {claims}"));
+            }
+            let methods = counted(m.len(), "kernel method");
+            return Ok(format!("checked {methods}, {claims} (Lean not run)"));
         }
         "check" if count > 0 => {
             return Ok(format!(
