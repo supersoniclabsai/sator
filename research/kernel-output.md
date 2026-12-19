@@ -1,6 +1,6 @@
 # Streaming a native kernel result
 
-An image, volume or sampled signal may contain more than one word. A checksum hides the locations of changes and cannot reconstruct the output. Return a dense vector to the caller. A native kernel entry may accept scalar arguments and return an owned, one-dimensional vector of U32 or U64. Length-indexed vectors use the same physical representation. Other element types need an explicit representation choice. Use `bits` and `bits64` for the [existing floating-point observation policy](binary64.md).
+An image, volume or sampled signal may contain more than one word. A checksum hides the locations of changes and cannot reconstruct the output. Return a dense vector to the caller. A native kernel entry may accept scalar arguments and return an owned, one-dimensional vector of U32, U64, I32 or I64. [Signed integers](numeric-types.md) use the same little-endian bytes as their two's complement bit patterns. Length-indexed vectors use the same physical representation. Other element types need an explicit representation choice. Use `bits` and `bits64` for the [existing floating-point observation policy](binary64.md).
 
 ## Representation and publication
 

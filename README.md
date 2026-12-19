@@ -365,9 +365,35 @@ sator build series.sator -o series
 ./series
 ```
 
-Both executions print **8390656**. The CPU backend translates kernels to Rust and invokes `rustc`. Use `par_map` for an array of results or `par_sum` for a wrapping `U32` or `U64` sum. Workers own disjoint output chunks. The compiler can [group independent inputs](proof/Dispatch.lean) while keeping the operations within each input in order.
+Both executions print **8390656**. The CPU backend translates kernels to Rust and invokes `rustc`. Use `par_map` for an array of results or `par_sum` for a wrapping machine integer sum or an exact `Nat` sum. Workers own disjoint output chunks. The compiler can [group independent inputs](proof/Dispatch.lean) while keeping the operations within each input in order.
 
 Set `ROTAS_THREADS` from 1 to 256 to cap the [CPU worker count](research/threading.md). By default the runtime uses available parallelism up to 256. Nested maps run locally, and small jobs like this sum can run on one worker.
+
+### Signed integers and natural numbers
+
+Use `I32` and `I64` for signed arithmetic. Bare integers take their width from the surrounding expression. A literal assigned to a new local defaults to `U32`. Use `-12i32`, `-12i64` or `12nat` to choose the type there. Convert between typed variables explicitly.
+
+```ruby
+def clamp_delta(sample: I64, reference: I64, limit: I32): I64
+  delta = sample - reference
+  bound = I64(limit)
+  min(max(delta, -bound), bound)
+end
+
+def main(sample: I64, reference: I64): I64
+  clamp_delta(sample, reference, 2048)
+end
+```
+
+```sh
+sator run examples/integers.sator -- -12 8
+sator build examples/integers.sator -o delta
+./delta -3750 0
+```
+
+The first run prints **-20** and the executable prints **-2048**. Signed arithmetic wraps at the word width, including the absolute value of the signed minimum. Division rounds toward zero and fails on a zero divisor. Right shifts preserve the sign. [WebAssembly](research/signed-wasm.md) supports pure scalar integer methods. [GPU kernels](research/signed-gpu.md) support signed values in workers and reductions.
+
+Use `Nat` on the CPU for [exact nonnegative integers](research/numeric-types.md). Values grow as memory permits. Subtraction stops at zero. A conversion to a machine integer fails if the value is too large, and a negative value cannot be converted to `Nat`. Use `U32(n)` to check a count explicitly. Scalar results print in decimal. `Nat` has no raw vector format, Wasm or GPU lowering.
 
 ### Proofs by induction
 
@@ -391,7 +417,9 @@ sator run examples/induction.sator
 
 `check` type-checks the claim. `prove` checks it with Lean 4.36.0. `lean` prints the proof script. Before running or emitting code, OPERA requires all the induction proofs to pass and replaces each proved recurrence with its closed form. The example prints **144**.
 
-The first parameter is the induction index. The base case tests equality with zero. The step calls the same method once on the predecessor, keeping the remaining arguments fixed. Parameters and results must be plain `U32`. Expressions can use literals, parameters, addition, subtraction and multiplication. The [execution theorem](proof/Induction.lean) proves existence and uniqueness of the result in this recurrence model. The [translation](src/kernel/induction.rs), other methods and machine code remain outside this proof.
+The first parameter is the induction index. The base case tests equality with zero. The step calls the same method once on the predecessor, keeping the remaining arguments fixed. All parameters and the result share one type, either plain `U32` or `Nat`. Expressions can use literals, parameters, addition, subtraction and multiplication. The [word](proof/Induction.lean) and [natural number](proof/NaturalInduction.lean) theorems prove existence and uniqueness of the result in their respective recurrence models. The [translation](src/kernel/induction.rs), other methods and machine code remain outside this proof.
+
+[natural.sator](examples/natural.sator) proves the exact version of the same recurrence. Its offset is 2⁶⁴. Run `sator run examples/natural.sator -- 18446744073709551616` with Lean available. The result is **340282366920938463481821351505477763072**. The executable computes the proved expression directly and needs no Lean installation at runtime.
 
 ### Length-indexed vectors
 
@@ -407,7 +435,7 @@ Run `sator run examples/vector.sator` to fill a vector and read it from a parall
 
 ### Binary kernel output
 
-A native CPU kernel with scalar inputs can return `Array(U32)`, `Array(U64)` or a length-indexed `Vec` of either word type. Save this as `words.sator`.
+A native CPU kernel with scalar inputs can return `Array(T)` or a length-indexed `Vec(T, n)` with elements of type `U32`, `U64`, `I32` or `I64`. Save this as `words.sator`.
 
 ```ruby
 kernel def sample(i : U32) : U32
