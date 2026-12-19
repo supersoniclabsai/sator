@@ -2,7 +2,7 @@
 
 SATOR is an experimental language for software and digital circuits. A pure function can produce a native executable, a WebAssembly module and combinational Verilog. You can specify a law separately and ask TENET to check it with Lean.
 
-[Quick start](#quick-start) · [Benchmarks](#cpu-benchmarks) · [Interaction nets](#interaction-nets) · [Parallel recursion](#parallel-recursion) · [Bit masks](#bit-masks-and-comparisons) · [Proofs and circuits](#proofs-and-circuits) · [CPU and GPU kernels](#parallel-kernels) · [Tensors](#tensors) · [Services and libraries](#services-and-libraries) · [Research](research/README.md)
+[Quick start](#quick-start) · [CPU benchmarks](#cpu-benchmarks) · [GPU benchmarks](#gpu-benchmarks) · [Interaction nets](#interaction-nets) · [Parallel recursion](#parallel-recursion) · [Bit masks](#bit-masks-and-comparisons) · [Proofs and circuits](#proofs-and-circuits) · [CPU and GPU kernels](#parallel-kernels) · [Tensors](#tensors) · [Services and libraries](#services-and-libraries) · [Research](research/README.md)
 
 ## Quick start
 
@@ -57,6 +57,16 @@ SATOR recorded the lowest median in all six configurations on this machine. The 
 SATOR compiles these CPU kernels through `rustc`. The other implementations use C with GCC and OpenMP, handwritten Rust and Go. These measurements cover three numerical workloads on one machine. Small differences can change between runs.
 
 [Reproduce the benchmark](benchmarks/README.md#reproduce) · [Read the measurement protocol](benchmarks/README.md#measurement-protocol) · [Inspect every sample](benchmarks/results.json)
+
+For a single recursive input, the [CPU recursion benchmark](research/recursive-parallel.md#reproducing-the-cpu-measurements) compares one and four workers. It measures whole processes and repeated evaluations separately.
+
+## GPU benchmarks
+
+How should a GPU worker add two 64-bit words? On a Tesla T4, [SATOR workers](benchmarks/word_width/workers.md) using `U64` ran the addition loop faster than workers using two `U32` values and an explicit comparison for carry. Shift and XOR took almost the same time either way.
+
+In a [second test](benchmarks/word_width/workers.md#control-with-explicit-ptx-carry), only the packed addition changed. With 513 iterations, the pair of PTX carry instructions took 27.3% and 27.6% longer than `add.u64` in two runs. A [separate CUDA C++ loop](benchmarks/word_width/README.md) favored the carry instructions. The result depends on the generated code around the operation.
+
+CUDA events measure batched launches, including stores and any gaps between launches. Compilation, context creation and host transfers are outside the timer. See the [memory layout measurements](benchmarks/word_width/README.md#copy-layout-and-alignment), [test protocol](research/gpu-word-width.md) and [reproduction commands](benchmarks/word_width/workers.md#reproduction).
 
 ## Projects and targets
 
