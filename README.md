@@ -2,7 +2,7 @@
 
 SATOR is an experimental language for software and digital circuits. A pure function can produce a native executable, a WebAssembly module and combinational Verilog. You can specify a law separately and ask TENET to check it with Lean.
 
-[Quick start](#quick-start) · [Benchmarks](#cpu-benchmarks) · [Interaction nets](#interaction-nets) · [Bit masks](#bit-masks-and-comparisons) · [Proofs and circuits](#proofs-and-circuits) · [CPU and GPU kernels](#parallel-kernels) · [Tensors](#tensors) · [Services and libraries](#services-and-libraries) · [Research](research/README.md)
+[Quick start](#quick-start) · [Benchmarks](#cpu-benchmarks) · [Interaction nets](#interaction-nets) · [Parallel recursion](#parallel-recursion) · [Bit masks](#bit-masks-and-comparisons) · [Proofs and circuits](#proofs-and-circuits) · [CPU and GPU kernels](#parallel-kernels) · [Tensors](#tensors) · [Services and libraries](#services-and-libraries) · [Research](research/README.md)
 
 ## Quick start
 
@@ -172,6 +172,31 @@ sator build factorial.sator --entry factorial -o fact
 
 Each execution returns `720`. The [recursive runtime](research/dynamic.md) supports unary word functions and closures. It schedules calls on a work queue. Exhausting the step or node budget returns an error. The defaults are 1,048,576 interactions and 8,192 nodes. The [standalone build](research/dynamic-aot.md) uses `rustc`.
 
+### Parallel recursion
+
+One input can expose parallel work. Save this as `fib.sator`. The two recursive calls take different arguments. Each can start before the other returns.
+
+```ruby
+net def main(n : U32) : U32
+  if n < 2
+    n
+  else
+    main(n - 1) + main(n - 2)
+  end
+end
+```
+
+```sh
+ROTAS_THREADS=4 ROTAS_NET_CPU_STATS=1 sator run fib.sator -- 17
+opera ptx fib.sator --nodes 65536 -o fib.ptx
+opera build fib.sator --target cuda --nodes 65536 -o fib-gpu
+ROTAS_NET_GPU_STATS=1 ./fib-gpu 22
+```
+
+The CPU command returns **1597**. ROTAS distributes independent subtrees among up to four workers, including the caller. Short calls can finish on one worker. The [GPU build](#direct-gpu-assembly) returns **17711** for input 22. On a Tesla T4 that single call produced 256 subtrees. Each GPU thread traversed one subtree on a private stack. The joins consumed the answers in the original argument order. The optional statistics go to standard error.
+
+The [CPU](research/recursive-parallel.md) and [GPU](research/recursive-gpu.md) share a check for independent calls on `U32` and `Bool`. A call that needs an earlier call's result in the same frame cannot run beside it. The CPU uses the graph reducer for these programs and for closures. Use `sator run --stats` or an explicit CPU budget to select that reducer. The GPU reports unsupported plans at compile time. Each schedule has its own peak storage requirement. The [CPU proof](proof/ForkExecution.lean) and [GPU proof](proof/RecursiveGpu.lean) cover traversal and accounting under the modeled operations.
+
 ### Memory and ownership
 
 The net runtimes reclaim storage without a tracing garbage collector. A [prepared scalar net](src/mir/net/prepared.rs) reuses a scratch slot after its last read. A recursive call graph lives in an [arena](src/arena.rs) owned by one execution. Handles carry a region and a generation, so a stale handle fails even after the runtime reuses its slot. See [ownership and reclamation](research/ownership.md) for the model and its limits.
@@ -277,7 +302,7 @@ sator build series.sator -o series
 ./series
 ```
 
-Both executions print **8390656**. The CPU backend translates kernels to Rust and invokes `rustc`. Use `par_map` for an array of results or `par_sum` for a wrapping `U32` sum. Workers own disjoint output chunks. The compiler can [group four independent inputs](proof/Dispatch.lean) while keeping the operations within each input in order.
+Both executions print **8390656**. The CPU backend translates kernels to Rust and invokes `rustc`. Use `par_map` for an array of results or `par_sum` for a wrapping `U32` or `U64` sum. Workers own disjoint output chunks. The compiler can [group independent inputs](proof/Dispatch.lean) while keeping the operations within each input in order.
 
 Set `ROTAS_THREADS` from 1 to 256 to cap the [CPU worker count](research/threading.md). By default the runtime uses available parallelism up to 256. Nested maps run locally, and small jobs like this sum can run on one worker.
 
@@ -316,6 +341,10 @@ end
 ```
 
 Run `sator run examples/vector.sator` to fill a vector and read it from a parallel reduction. Changing the index to `i + 1` is rejected. The current checker requires a direct bound, so it can also reject safe arithmetic that would need a stronger proof. The generated code keeps the ordinary runtime checks.
+
+### 64-bit words
+
+Kernels accept [64-bit words](research/kernel-wide.md) in scalars, tuples and vectors. Write `4294967296u64` for an explicit `U64` literal or use `U64(x)` for a numeric conversion. Counts and indices stay `U32`. Use `bits64(x)` to inspect the bits of an `F64` as one `U64`. The [CPU and GPU tests](tests/u64.rs) cover wide arithmetic, conversions and reductions.
 
 ### Binary64 and recursive sums
 
