@@ -1,0 +1,40 @@
+# Single-module OPERA. Preserve the original kernel ABI for self-hosting.
+# A colon cannot appear in a kernel identifier. The two prefixed entry
+# names select an application reader, and only that reader sees the name
+# after the colon. The host supplies bytes and receives Wasm in all modes.
+kernel def application_prefix(input: Array(U32)): U32
+  if input[0] > 7 && input[7] == ":"
+    if input[1] == "s" && input[2] == "c" && input[3] == "a" && input[4] == "l" && input[5] == "a" && input[6] == "r"
+      return 7
+    end
+  end
+  if input[0] > 9 && input[9] == ":"
+    if input[1] == "b" && input[2] == "i" && input[3] == "n" && input[4] == "a" && input[5] == "r" && input[6] == "y" && input[7] == "6" && input[8] == "4"
+      return 9
+    end
+  end
+  return 0
+end
+
+kernel def compile(input: Array(U32)): Array(U32)
+  if len(input) < 3 || len(input) > 131072 || input[0] == 0 || input[0] > 128 || input[0] + 1 >= len(input)
+    return buffer(0, 0)
+  end
+  skip = application_prefix(input)
+  if skip == 0
+    return kernel_wasm(input)
+  end
+  source = buffer(len(input) - skip, 0)
+  source[0] = input[0] - skip
+  for i in 1...len(source)
+    source[i] = input[i + skip]
+  end
+  if skip == 9
+    return lower64(source)
+  end
+  mir = lower_linked(source)
+  if len(mir) == 0
+    return buffer(0, 0)
+  end
+  return scalar_wasm(mir)
+end
