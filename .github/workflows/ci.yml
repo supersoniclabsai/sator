@@ -144,6 +144,19 @@ jobs:
       - name: Rebuild OPERA and all targets from sources only and execute the new compiler in Node
         run: python3 tools/check_source_build.py ${{ matrix.family }}
 
+  reference64:
+    name: F64 reference kernels and four-target substitution
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - *review-checkout
+      - *review-tools
+      - *review-build
+      - name: Check arithmetic trees against a separate kernel and execute synthetic inputs
+        run: python3 tools/check_reference64.py target/debug/tenet
+      - name: Check the total operation budget and reject reassociated expressions
+        run: python3 tools/check_reference_limits.py target/debug/tenet
+
   chain64:
     name: Universal F64 chains and source build limits
     runs-on: ubuntu-24.04
