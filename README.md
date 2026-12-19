@@ -520,6 +520,8 @@ Run `sator serve api.sator` and request `http://127.0.0.1:8080/sum?x=40&y=2`. Th
 
 Both `serve` and the built executable wait in a blocking `accept`. Set `--workers` on `serve` or `build` to choose 1 through 64 workers (default 4). The [pending queue](research/service-admission.md) holds `max(32, workers)` connections. When full, the server tries to return HTTP 503. The Rust library's `Service::serve` keeps one pending slot per worker and checks a stop flag even when idle.
 
+The [fleet example](examples/fleet/README.md) checks delivery distance, range and pricing with three HTTP routes and five source laws.
+
 To call SATOR from C or Rust, generate a header, Rust bindings and a shared library. These Linux commands export `st_soma_saturada`.
 
 ```sh
