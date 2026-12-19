@@ -18,7 +18,11 @@ module sator_rtl64 #(
   reg [10:0] sp;
   reg [9:0] base;
   reg [5:0] level;
-  reg [25:0] frames [0:63];
+  // Prefetch the return address during FETCH. A synchronous port lets
+  // synthesis use block RAM instead of a wide bank of flip-flops.
+  (* ram_style = "block" *) reg [25:0] frames [0:63];
+  reg [25:0] saved;
+  always @(posedge clk) saved <= frames[level-6'd1];
   reg [7:0] remaining;
   reg [20:0] fuel;
   wire [7:0] op = ins[71:64];
@@ -131,7 +135,7 @@ module sator_rtl64 #(
           if (level == 0) begin result <= x; done <= 1; state <= IDLE; end
           else begin
             store(base,x,FETCH); sp <= {1'b0,base}+1;
-            {base,pc} <= frames[level-1]; level <= level-1;
+            {base,pc} <= saved; level <= level-1;
           end
         end
         8'h45: replace_top(x == 0);
