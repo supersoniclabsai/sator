@@ -1,0 +1,112 @@
+# UCI Optical Recognition of Handwritten Digits, E. Alpaydin and C. Kaynak
+# (1998), CC BY 4.0, https://doi.org/10.24432/C50P49. See digits/model.json.
+# Bit 8*row + column is 1 for a pixel >= 8. Top left is bit 0.
+# Run the first image with sator run digits.sator -- 1744058969298844696
+
+# Six banks in digit order, one learned 64-bit prototype per row.
+kernel def weights(): Vec(U64, 60)
+  w = buffer(60, 0u64)
+  w[0] = 0x183c2c64642c3c18u64
+  w[1] = 0x10181c181c1c1818u64
+  w[2] = 0x7c1c181014141c0cu64
+  w[3] = 0x3c24603010303e3cu64
+  w[4] = 0x10103c7e2c0c1810u64
+  w[5] = 0x1c1810180c0c3c3cu64
+  w[6] = 0x386c6c3c040c0808u64
+  w[7] = 0x0808183c78303c3cu64
+  w[8] = 0x183c1c183c242c18u64
+  w[9] = 0x382020203c343c08u64
+
+  w[10] = 0x3824644444243c18u64
+  w[11] = 0x307030303c3c3010u64
+  w[12] = 0x7838102060263c18u64
+  w[13] = 0x1c30203010303c38u64
+  w[14] = 0x0808183c3e2c4c08u64
+  w[15] = 0x183820203e0c0c3cu64
+  w[16] = 0x707c7c1c0c0c1818u64
+  w[17] = 0x0808183870207838u64
+  w[18] = 0x3824241c1c3c3418u64
+  w[19] = 0x081810303c3c2c38u64
+
+  w[20] = 0x183c046624341c08u64
+  w[21] = 0xf87c10183c0c080cu64
+  w[22] = 0x3c7e0c0818180c1cu64
+  w[23] = 0x1c3870181830343cu64
+  w[24] = 0x1010307c7c2c1810u64
+  w[25] = 0x183020341c043c78u64
+  w[26] = 0x1c3c7e3604040400u64
+  w[27] = 0x1010301c70203e30u64
+  w[28] = 0x1834140c1c342c18u64
+  w[29] = 0x101030283c743870u64
+
+  w[30] = 0x3038644402262818u64
+  w[31] = 0x383c183c38383818u64
+  w[32] = 0x7c3c0c1810203c38u64
+  w[33] = 0x3864703010303c18u64
+  w[34] = 0x103c3e342c180810u64
+  w[35] = 0x0c18180e06043e38u64
+  w[36] = 0x386c046c1c0c0c10u64
+  w[37] = 0x040c283c10303c3cu64
+  w[38] = 0x0c14140c383c3c1cu64
+  w[39] = 0x18302060787c2c38u64
+
+  w[40] = 0x1834240444243c18u64
+  w[41] = 0x30181c1c1c1c1c19u64
+  w[42] = 0x787c181020301c18u64
+  w[43] = 0x3c20301808181c04u64
+  w[44] = 0x18183c34740c0818u64
+  w[45] = 0x1830300c0c041c3cu64
+  w[46] = 0x3c4c4c3e0604041bu64
+  w[47] = 0x0c08183c30303c38u64
+  w[48] = 0x38242c18382c3c18u64
+  w[49] = 0x38206078242c2c18u64
+
+  w[50] = 0x183c262222642c29u64
+  w[51] = 0x7830101c1c1c1800u64
+  w[52] = 0x7c3c0c0818121c1cu64
+  w[53] = 0x1c2c603018101e1cu64
+  w[54] = 0x30303c7c6c081010u64
+  w[55] = 0x38344060341c0c38u64
+  w[56] = 0x387c3c04040c1c19u64
+  w[57] = 0x101c3c206040dcf8u64
+  w[58] = 0x38283c183c243418u64
+  w[59] = 0x1c7420607c26341cu64
+  return w
+end
+
+kernel def matches(i: Fin(60), image: U64, w: Vec(U64, 60)): U32
+  equal = ~(image ^ w[i])
+  count = 0
+  for bit in 0...64
+    count = count + U32((equal >> bit) & 1u64)
+  end
+  return count
+end
+
+kernel def scores(image: U64): Vec(U32, 60)
+  w = weights()
+  return par_map(60, matches, image, w)
+end
+
+kernel def strongest(rows: Vec(U32, 60), digit: Fin(10)): U32
+  best = 0
+  for bank in 0...6
+    best = max(best, rows[bank * 10 + digit])
+  end
+  return best
+end
+
+kernel def main(image: U64): U32
+  rows = scores(image)
+  prediction = 0
+  best = 0
+  for digit in 0...10
+    value = strongest(rows, digit)
+    # Visit digits in ascending order so the first tied digit wins.
+    if value > best
+      best = value
+      prediction = digit
+    end
+  end
+  return prediction
+end
