@@ -61,7 +61,7 @@ def verifier(*, bootstrap=False, binary64=False):
         def verify(bundle, entry, sources, contracts, observation=None, *, wasm=None):
             paths = [str(Path(p).absolute()) for p in [*sources, *contracts]]
             if wasm is not None:
-                if not binary64 or observation is None:
+                if binary64 and observation is None:
                     raise ValueError("Wasm requires a binary64 observation")
                 paths[:0] = ["wasm", str(Path(wasm).absolute())]
             if observation is not None:
@@ -89,8 +89,6 @@ def main():
     parser.add_argument("--result")
     parser.add_argument("--arg", action="append", default=[])
     args = parser.parse_args()
-    if args.wasm is not None and not args.binary64:
-        parser.error("--wasm requires --binary64")
     if args.binary64 and args.result is None:
         parser.error("--binary64 requires --result")
     if args.arg and args.result is None:
@@ -99,6 +97,8 @@ def main():
     kind = "scalar" if obs is None else "observation"
     if args.binary64:
         kind = "binary64-wasm" if args.wasm is not None else "binary64"
+    elif args.wasm is not None:
+        kind += "-wasm"
     with verifier(binary64=args.binary64) as verify:
         result = verify(args.evidence, args.entry, args.sources, args.contract, obs, wasm=args.wasm)
     if result.returncode or not re.fullmatch(rf"TENET_ACCEPT {kind} [0-9]+\n", result.stdout):

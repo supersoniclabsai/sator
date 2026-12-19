@@ -250,6 +250,9 @@ def main (args : List String) : IO Unit := do
     return ← ReplayDriver.bootstrap lean src spec order masks file
   let lean :: dir :: entry :: count :: paths := args | throw (IO.userError "missing verifier arguments")
   let some n := count.toNat? | throw (IO.userError "invalid source count")
+  let (wasm,paths) := match paths with
+    | "wasm" :: file :: rest => (some file,rest)
+    | _ => (none,paths)
   -- Every file path passed by either launcher is absolute.
   let (paths,request) := paths.span (· != "observe")
   unless 0 < n && n ≤ paths.length && paths.length ≤ 64 do throw (IO.userError "invalid file count")
@@ -257,6 +260,11 @@ def main (args : List String) : IO Unit := do
   let contracts ← (paths.drop n).mapM ReplayDriver.sourceFile
   let data ← ReplayDriver.readData dir
   let c ← ReplayDriver.review ⟨sources,contracts,entry⟩ data
+  if let some file := wasm then
+    let image ← ReplayDriver.readBytes file 1048576
+    unless externalWasm data (image.data.toList.map UInt8.toNat) do
+      throw (IO.userError "external Wasm artifact mismatch")
   let kind ← ReplayDriver.observation c request
   ReplayDriver.checkProof lean c data
+  let kind := if wasm.isSome then kind ++ "-wasm" else kind
   IO.println s!"TENET_ACCEPT {kind} {c.book.laws.length}"

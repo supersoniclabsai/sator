@@ -213,5 +213,26 @@ theorem accepted_sound {i : Input} {d : Data} {c : Candidate} (ok : Accepted i d
     repeat split at origin <;> try contradiction
     all_goals cases origin; assumption
 
+/-- Bind a separately supplied image to the same bytes as the reviewed
+    bundle. The verifier reads the external file once, without executing it. -/
+def externalWasm (d : Data) (image : Octets) : Bool :=
+  d.outputs[4]? == some image
+
+theorem external_wasm_sound {i : Input} {d : Data} {c : Candidate} {image : Octets}
+    (ok : Accepted i d c) (same : externalWasm d image)
+    (ρ : Env) (args : Models (CAbi.context c.root.types) ρ) :
+    (WasmBytes.runModule (bytes c.root.name) c.root.types c.target.code.length
+      (WasmBytes.instructions c.target.code c.root.types.length c.target.output).length
+      ρ image).map Bytes.encode = some (Bytes.encode (result c.root.body ρ)) := by
+  obtain ⟨_,_,_,_,_,_,_,_,_,files,checked⟩ := accepted_sound ok
+  unfold externalWasm at same
+  rw [files] at same
+  have equal : (artifacts c d.x86).wasm = image := by
+    exact Option.some.inj (eq_of_beq same)
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,run⟩ := checked
+  rw [← equal]
+  exact (run ρ args).1
+
+#print axioms external_wasm_sound
 #print axioms accepted_sound
 end Sator.Verdict

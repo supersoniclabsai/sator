@@ -22,9 +22,6 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
             "expected tenet verify file.sator [--contract spec.sator] --evidence DIR".into(),
         );
     }
-    if o.wasm_file.is_some() && !o.binary64 {
-        return Err("--wasm FILE requires binary64 verification".into());
-    }
     if o.binary64 && o.observed.is_none() {
         return Err(
             "binary64 verification requires --result VALUE and the original arguments".into(),
@@ -51,10 +48,15 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
         ));
     }
     Ok(format!(
-        "verified scalar {} ({} {}, 9 artifacts){}",
+        "verified scalar {} ({} {}, 9 artifacts){}{}",
         o.entry,
         n,
         if n == 1 { "law" } else { "laws" },
+        if o.wasm_file.is_some() {
+            ", external Wasm matched"
+        } else {
+            ""
+        },
         o.observed
             .as_ref()
             .map(|v| format!(", result {v}"))
@@ -234,17 +236,18 @@ impl Reviewer {
         let kind = if let Some(answer) = &o.observed {
             args.extend(["observe", answer.as_str()]);
             args.extend(o.args.iter().map(String::as_str));
-            if wasm.is_some() {
-                "binary64-wasm"
-            } else if o.binary64 {
-                "binary64"
-            } else {
-                "observation"
+            match (o.binary64, wasm.is_some()) {
+                (true, true) => "binary64-wasm",
+                (true, false) => "binary64",
+                (false, true) => "observation-wasm",
+                (false, false) => "observation",
             }
         } else if o.binary64 {
             args.push("predict");
             args.extend(o.args.iter().map(String::as_str));
             "prediction"
+        } else if wasm.is_some() {
+            "scalar-wasm"
         } else {
             "scalar"
         };
