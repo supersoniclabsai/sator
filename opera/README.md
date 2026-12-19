@@ -189,6 +189,10 @@ to prove exact result laws for every input pair.
 For expressions such as `(x + y) * (x - y)`, you can also pass
 [`--reference reference.sator`](../research/independent-verification.md#checking-against-an-independent-f64-kernel)
 with `--all-targets`. TENET compares both ordered trees and checks all four outputs.
+For [immutable F64 locals](../research/independent-verification.md#reusing-immutable-f64-locals),
+supply an exact law or use a reference with joint review.
+The [example](../examples/locals64/main.sator) reuses a difference twice
+in an addition and again in a multiplication.
 See the [joint guarantee and trust boundary](../research/independent-verification.md#joint-portable-review).
 
 ## One compiler module for three Wasm targets

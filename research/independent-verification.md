@@ -539,7 +539,7 @@ compare outputs with Node and require rejection before publication.
 
 Use `--all-inputs` for an entry with two distinct F64 parameters and an
 F64 result. Write the parameters as `x` and `y` in declaration order.
-The body must be a single return. The checker recognizes `min(x, y)`,
+Without a contract or reference, use a single return. The checker recognizes `min(x, y)`,
 `max(x, y)` and arithmetic chains starting with `x`. Each step can
 negate the previous result, take its absolute value or square root,
 or combine it with `x`, `y` or a binary64 literal on the right using
@@ -656,10 +656,9 @@ zero. Two NaNs yield a canonical NaN on return. The
 synthetic module, runs it to observe the changed sign and requires
 the independent verifier to reject it.
 
-Universal mode excludes result observations. The application entry must
-be a single return without helper calls, nested min/max, local bindings,
-branches or recursion. Without an exact law or reference, it also rejects
-reversed inputs and computed right operands.
+Universal mode excludes result observations, helper calls, nested min/max,
+branches and recursion. Without an exact law or reference it also rejects
+local bindings, reversed inputs and computed right operands.
 The invocation checker below supports more source forms for one call.
 
 ### Proving an exact F64 contract for all inputs
@@ -723,6 +722,57 @@ fixes the bytes independently of the laws. The trusted reader, arithmetic
 model and execution limits above still apply. These rules cover exact
 arithmetic specifications only. General F64 propositions and recursive
 programs still require invocation checks within the supported subset.
+
+### Reusing immutable F64 locals
+
+The [local example](../examples/locals64/main.sator) computes a difference
+once, adds it to itself, and reuses both values. The
+[contract](../examples/locals64/spec.sator) and
+[reference](../examples/locals64/reference.sator) spell out the full expression.
+
+```sh
+export SATOR_LEAN="$(elan which lean)"
+src=examples/locals64/main.sator
+law=examples/locals64/spec.sator
+ref=examples/locals64/reference.sator
+python3 tools/compile_sator.py "$src" --binary64 --all-inputs --contract "$law" \
+  --reference "$ref" --all-targets --from-source -o locals64
+target/debug/tenet verify "$src" --binary64 --all-inputs --contract "$law" \
+  --reference "$ref" --unified-wasm locals64/portable.wasm --wasm locals64/app.wasm \
+  --all-targets locals64/app.elf locals64/app.ptx locals64/app.v
+```
+
+Direct review requires an exact contract for applications with locals.
+Joint review accepts a contract, a reference, or both. The application
+and reference can use different binding names and sharing patterns.
+For a contract, keep the expected value as one arithmetic expression.
+Use only F64 parameters, literals, negation, `abs`, `sqrt`, `+`, `-`,
+`*` and `/` in this path. A helper call, branch, min/max or unsupported
+operation in a discarded binding also fails review.
+
+[Substitution](../proof/FloatBindings.lean) tracks the interpreter cost
+separately from the expanded tree. Every binding and the return must
+expand to at most 120 operations. The entry may use at most 50,000
+evaluation steps. The [Wasm checker](../proof/FloatSlots.lean) independently
+recovers the tree from at most 512 arithmetic, load and store instructions
+before the fixed output sequence. It accepts at most 95 extra F64 slots.
+Stores consume a single result and initialize a fresh slot. Reads require
+an input or an initialized value. The checker also requires exact Wasm
+bytes rebuilt from the original source, including unused bindings.
+
+[Wasm execution](../proof/FloatSlotWasm.lean), the
+[ELF and ROM proofs](../proof/FloatSlotImages.lean) and
+[PTX lane execution](../proof/FloatSlotPtx.lean) use the same decoded
+operations. The PTX proof bounds the live stack at 256 registers.
+[reviewSlots_sound](../proof/OperaSlotLaws.lean) connects the entry,
+every law, the optional reference and the four models for every pair
+of F64 inputs. [reviewSlotReference_sound](../proof/OperaSlotReference.lean)
+covers a reference alone. [Rebuilding](../proof/OperaReproducible.lean)
+fixes the bytes from the reviewed compiler source, application, entry
+and RTL library. These theorems share the model and host assumptions
+above. [Adversarial tests](../tools/check_locals64.py) also run synthetic
+inputs through external engines and check a different valid compilation
+against the original specification.
 
 ### Checking against an independent F64 kernel
 
