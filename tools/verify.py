@@ -143,12 +143,19 @@ def verifier(
 
         def compile_source(source, entry, mode, contracts):
             artifact = Path(tmp, "candidate.bin")
+            intermediate = Path(tmp, "intermediate.wasm")
             artifact.unlink(missing_ok=True)
+            intermediate.unlink(missing_ok=True)
             result = run(*flags, "--run", driver, ROOT / "opera", mode,
                          str(Path(source).absolute()), entry, *contracts)
             if result.returncode:
                 raise SystemExit(result.stdout or "compilation failed")
             data = artifact.read_bytes()
+            if mode == "ptx64":
+                wasm = intermediate.read_bytes()
+                if not data or not wasm or result.stdout != f"OPERA_CANDIDATE {mode} {len(data)} {len(wasm)}\n":
+                    raise SystemExit("unexpected binary64 PTX compiler response")
+                return data, wasm
             if not data or result.stdout != f"OPERA_CANDIDATE {mode} {len(data)}\n":
                 raise SystemExit("unexpected compiler response")
             return data
