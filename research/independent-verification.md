@@ -132,6 +132,16 @@ argument `j` at word index `j * count + lane`.
 Verilog and PTX verdicts over identical sources, contracts and entry and
 relates their four little-endian result bytes.
 
+[OperaLanes.batch](../proof/OperaLanes.lean) accounts for the whole
+modeled PTX batch. A lane traps exactly when it is active and its input
+column violates a type check. The vector of results equals the linked
+answers on active lanes and preserves previous values elsewhere if and
+only if every active column is well typed. This includes zero-length
+batches. The [synthetic model checks](../proof/OperaLaneCases.lean) use
+512 active lanes, five Boolean inputs in two guard groups, malformed
+values in each row, 32 inactive lanes and an empty batch. The model
+represents a trap per lane. It makes no claim about CUDA error propagation.
+
 The [source-only launcher](../proof/OperaApplication.lean) also checks
 the entire MIR vector between the executed SATOR reader and writer.
 A direct file review alone cannot identify a producer, reconstruct its
