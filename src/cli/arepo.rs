@@ -165,7 +165,7 @@ fn basename(root: &str, declared: Option<&str>) -> Result<String> {
     Ok(name.into())
 }
 
-fn defaults(files: &Files) -> Product {
+fn defaults(files: &Files, output: Option<&str>) -> Product {
     let src: Vec<_> = files
         .iter()
         .map(|(n, s)| (n.as_str(), s.as_str()))
@@ -177,7 +177,11 @@ fn defaults(files: &Files) -> Product {
         .next();
     if first == Some("physics") {
         Product::Proof
-    } else if crate::cli::has_tensor(&src) {
+    } else if matches!(
+        output.and_then(|p| Path::new(p).extension()?.to_str()),
+        Some("so" | "dll" | "dylib")
+    ) && crate::cli::has_tensor(&src)
+    {
         Product::Library
     } else {
         Product::Binary
@@ -229,7 +233,7 @@ pub(super) fn execute(mut o: Options) -> Result<String> {
         return crate::cli::compile(o, &files, &mut session);
     }
     if plan.products.is_empty() {
-        plan.products.push(defaults(&files));
+        plan.products.push(defaults(&files, o.output.as_deref()));
     }
     session.certify_build = plan.products.contains(&Product::Certificate);
     if !o.links.is_empty()

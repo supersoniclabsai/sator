@@ -265,6 +265,14 @@ fn tensor_command(o: &Options, sources: &[(&str, &str)], session: &mut Session) 
     };
     match o.command.as_str() {
         "c" => return output(o, f.emit_c()?),
+        "build" if o.target.as_deref() == Some("cuda") => {
+            if o.no_opt {
+                return Err("CUDA does not support --no-opt".into());
+            }
+            let image = session.assemble(o, f.emit_ptx()?)?;
+            return opera::gpu_artifact(o, &f.emit_gpu_program(image)?);
+        }
+        "build" | "rust" => return opera::standalone(o, &f.emit_rust()?, false),
         "lib" | "obj" if opera::target(o) == "cuda" => {
             let image = session.assemble(o, f.emit_ptx()?)?;
             return opera::gpu_artifact(o, &f.emit_driver(image)?);
@@ -275,13 +283,17 @@ fn tensor_command(o: &Options, sources: &[(&str, &str)], session: &mut Session) 
         "run" | "tensor" => {}
         _ => {
             return Err(
-                "tensor modules support check, run, tensor, c, cuda, ptx, cubin, sass, obj and lib"
+                "tensor modules support check, run, tensor, build, rust, c, cuda, ptx, cubin, sass, obj and lib"
                     .into(),
             )
         }
     }
     if o.args.len() != f.inputs().len() {
-        return Err(format!("{} expects {} matrices", o.entry, f.inputs().len()));
+        return Err(format!(
+            "{} expects {} matrices",
+            f.name(),
+            f.inputs().len()
+        ));
     }
     match f.output().element {
         tensor::Element::F32 => tensor_values(o, f, |data| f.run(data)),
