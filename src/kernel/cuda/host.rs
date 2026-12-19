@@ -38,7 +38,9 @@ fn capture(args: &mut Vec<String>, path: &str, t: &Ty) -> Result<()> {
                 capture(args, &format!("{path}.f{i}"), item)?;
             }
         }
-        Ty::U32 | Ty::U64 | Ty::Bool | Ty::F32 | Ty::F64 => args.push(format!("&{path}")),
+        Ty::U32 | Ty::U64 | Ty::I32 | Ty::I64 | Ty::Bool | Ty::F32 | Ty::F64 => {
+            args.push(format!("&{path}"))
+        }
         _ => return Err("CUDA argument requires scalar fields".into()),
     }
     Ok(())
@@ -126,16 +128,13 @@ impl Module {
     /// including its reduction entry. Header validation cannot establish
     /// that a binary implements the selected source.
     pub fn gpu_host(&self, entry: &str, cubin: &[u8]) -> Result<String> {
-        self.device_trees().gpu_host_lowered(entry, cubin)
+        let id = self.gpu_entry(entry)?;
+        self.device_trees().gpu_host_lowered(id, cubin)
     }
 
-    fn gpu_host_lowered(&self, entry: &str, cubin: &[u8]) -> Result<String> {
+    fn gpu_host_lowered(&self, id: usize, cubin: &[u8]) -> Result<String> {
         validate_image(cubin)?;
-        let id = self.entry(entry)?;
         let f = &self.functions[id];
-        if !f.params.is_empty() || !matches!(f.ret, Ty::U32 | Ty::U64) {
-            return Err("CUDA entry must take no arguments and return U32 or U64".into());
-        }
         let mut plan = plan::build(self, id)?;
         for &i in &plan.host {
             plan.storage[i].resident = residence::direct(&self.functions[i]);
@@ -149,6 +148,9 @@ impl Module {
         if self.has_u64 {
             out.push_str(include_str!("wide.cuh"));
             out.push_str(include_str!("host64.cuh"));
+        }
+        if self.has_signed {
+            out.push_str(include_str!("signed.cuh"));
         }
         out.push('\n');
         // Uploaded tuples use the same consecutive 32-bit words as PTX,

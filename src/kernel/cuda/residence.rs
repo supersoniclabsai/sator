@@ -62,13 +62,11 @@ impl<'a> Uses<'a> {
                     self.declare(name);
                     if matches!(value.kind, Node::Parallel { sum: false, .. }) {
                         let view = match array(&value.ty) {
-                            Some(Ty::U32) => Some("flat"),
+                            Some(Ty::U32 | Ty::I32) => Some("flat"),
                             Some(Ty::Array(t)) if **t == Ty::U32 => Some("rows"),
-                            Some(Ty::Tuple(_) | Ty::U64 | Ty::F32 | Ty::F64 | Ty::Bool)
-                                if self.packed =>
-                            {
-                                Some("packed")
-                            }
+                            Some(
+                                Ty::Tuple(_) | Ty::U64 | Ty::I64 | Ty::F32 | Ty::F64 | Ty::Bool,
+                            ) if self.packed => Some("packed"),
                             _ => None,
                         };
                         if let Some(view) = view {

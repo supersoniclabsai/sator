@@ -9,6 +9,7 @@ mod compact;
 mod control;
 mod double;
 mod memory;
+mod signed;
 #[cfg(test)]
 mod tests;
 mod updates;
@@ -119,15 +120,11 @@ impl Module {
     /// described in research/worker-ptx.md. Includes the modular reducer.
     /// No CUDA C++ source compiler is invoked.
     pub fn ptx(&self, entry: &str) -> Result<String> {
-        self.device_trees().ptx_lowered(entry)
+        let id = self.gpu_entry(entry)?;
+        self.device_trees().ptx_lowered(id)
     }
 
-    fn ptx_lowered(&self, entry: &str) -> Result<String> {
-        let id = self.entry(entry)?;
-        let f = &self.functions[id];
-        if !f.params.is_empty() || !matches!(f.ret, Ty::U32 | Ty::U64) {
-            return Err("GPU entry must take no arguments and return U32 or U64".into());
-        }
+    fn ptx_lowered(&self, id: usize) -> Result<String> {
         let plan = plan::build(self, id)?;
         let mut text = String::from(".version 7.0\n.target sm_70\n.address_size 64\n");
         // Only re-emit workers with provably compact private buffers. Keep

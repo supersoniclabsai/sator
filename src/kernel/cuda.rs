@@ -29,8 +29,8 @@ fn bounded(out: &str) -> Result<()> {
 fn value_type(ty: &Ty) -> Result<String> {
     Ok(match ty {
         // A Boolean is stored in a word to avoid the host packed-bit vector.
-        Ty::U32 | Ty::Bool => "StWord".into(),
-        Ty::U64 => "uint64_t".into(),
+        Ty::U32 | Ty::I32 | Ty::Bool => "StWord".into(),
+        Ty::U64 | Ty::I64 => "uint64_t".into(),
         Ty::F32 => "float".into(),
         Ty::F64 => "double".into(),
         Ty::Tuple(fields) => {
@@ -50,8 +50,8 @@ fn array(ty: &Ty) -> Option<&Ty> {
 
 fn fields(ty: &Ty) -> Result<usize> {
     match ty {
-        Ty::U32 | Ty::Bool | Ty::F32 => Ok(1),
-        Ty::U64 | Ty::F64 => Ok(2),
+        Ty::U32 | Ty::I32 | Ty::Bool | Ty::F32 => Ok(1),
+        Ty::U64 | Ty::I64 | Ty::F64 => Ok(2),
         Ty::Tuple(ts) => ts.iter().map(fields).sum(),
         _ => Err("CUDA workers return a scalar or tuple of scalar fields".into()),
     }
@@ -169,24 +169,36 @@ fn tuples(out: &mut String) {
 }
 
 impl Module {
-    /// Emit a closed CUDA C++17 translation unit for a zero-argument unsigned
+    fn gpu_entry(&self, entry: &str) -> Result<usize> {
+        if self.has_nat {
+            return Err("Nat is outside the fixed-width GPU profile".into());
+        }
+        let id = self.entry(entry)?;
+        let f = &self.functions[id];
+        if !f.params.is_empty() || !matches!(f.ret, Ty::U32 | Ty::U64 | Ty::I32 | Ty::I64) {
+            return Err("GPU entry must take no arguments and return U32, U64, I32 or I64".into());
+        }
+        Ok(id)
+    }
+
+    /// Emit a closed CUDA C++17 translation unit for a zero-argument integer
     /// entry. Parallel workers use 128 threads per block. Rejected device
     /// features are diagnosed instead of silently falling back to CPU work.
     pub fn cuda(&self, entry: &str) -> Result<String> {
-        self.device_trees().cuda_lowered(entry)
+        let id = self.gpu_entry(entry)?;
+        self.device_trees().cuda_lowered(id)
     }
 
-    fn cuda_lowered(&self, entry: &str) -> Result<String> {
-        let id = self.entry(entry)?;
+    fn cuda_lowered(&self, id: usize) -> Result<String> {
         let f = &self.functions[id];
-        if !f.params.is_empty() || !matches!(f.ret, Ty::U32 | Ty::U64) {
-            return Err("CUDA entry must take no arguments and return U32 or U64".into());
-        }
         let plan = plan::build(self, id)?;
         let mut out = String::from(include_str!("cuda/runtime.cuh"));
         if self.has_u64 {
             out.push_str(include_str!("cuda/wide.cuh"));
             out.push_str(include_str!("cuda/reduce64.cuh"));
+        }
+        if self.has_signed {
+            out.push_str(include_str!("cuda/signed.cuh"));
         }
         out.push('\n');
         tuples(&mut out);
@@ -219,7 +231,13 @@ impl Module {
 }
 
 fn driver(out: &mut String, ty: &Ty) {
-    if ty == &Ty::U64 {
+    if ty.signed() {
+        // Even the magnitude of the most negative value fits an unsigned word.
+        out.push_str(&DRIVER.replace("StWord answer", "auto answer").replace(
+            r#""%u\n", static_cast<unsigned>(answer)"#,
+            r#""%s%llu\n", st_negative(answer) ? "-" : "", static_cast<unsigned long long>(st_magnitude(answer))"#,
+        ));
+    } else if ty == &Ty::U64 {
         out.push_str(
             &DRIVER
                 .replace("StWord answer", "uint64_t answer")

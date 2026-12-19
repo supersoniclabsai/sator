@@ -205,15 +205,25 @@ impl Writer<'_> {
             }
         }
         match op {
-            "<<" | ">>" if a.ty == Ty::U64 => {
+            ">>" if a.ty.signed() => {
+                self.temporary(t, format_args!("st_sshr({x}, static_cast<StWord>({y}))"))
+            }
+            "<<" | ">>" if matches!(a.ty, Ty::U64 | Ty::I64) => {
                 self.temporary(t, format_args!("{x} {op} ({y} & 63u)"))
             }
             "<<" | ">>" => self.temporary(t, format_args!("{x} {op} ({y} & 31u)")),
             "/" | "%" => {
                 self.fail(format_args!("{y} == 0u"), 2)?;
+                if a.ty.signed() {
+                    let call = if op == "/" { "st_sdiv" } else { "st_srem" };
+                    return self.temporary(t, format_args!("{call}({x}, {y})"));
+                }
                 // The guard is semantic. Keep the divisor syntactically
                 // nonzero even when both inputs were compile-time literals.
                 self.temporary(t, format_args!("{x} {op} ({y} == 0u ? 1u : {y})"))
+            }
+            "<" | "<=" | ">" | ">=" if a.ty.signed() => {
+                self.temporary(t, format_args!("st_key({x}) {op} st_key({y})"))
             }
             "+" | "-" | "*" | "|" | "&" | "^" | "==" | "!=" | "<" | "<=" | ">" | ">=" => {
                 self.temporary(t, format_args!("{x} {op} {y}"))
@@ -272,21 +282,34 @@ impl Writer<'_> {
         }
         let params = self.args(args)?.join(", ");
         match name {
-            "U32" | "U64" | "F32" | "F64" if args[0].ty == *t => self.temporary(t, params),
+            "U32" | "U64" | "I32" | "I64" | "F32" | "F64" if args[0].ty == *t => {
+                self.temporary(t, params)
+            }
+            "I32" | "I64" if matches!(args[0].ty, Ty::F32 | Ty::F64) => self.temporary(
+                t,
+                format_args!("st_from_float<{}>({params})", value_type(t)?),
+            ),
+            "I64" | "U64" if args[0].ty == Ty::I32 => {
+                self.temporary(t, format_args!("st_extend({params})"))
+            }
             "U32" if matches!(args[0].ty, Ty::F32 | Ty::F64) => {
                 self.temporary(t, format_args!("st_word({params})"))
             }
             "U64" if matches!(args[0].ty, Ty::F32 | Ty::F64) => {
                 self.temporary(t, format_args!("st_word64({params})"))
             }
-            "U32" | "U64" => {
+            "U32" | "U64" | "I32" | "I64" => {
                 self.temporary(t, format_args!("static_cast<{}>({params})", value_type(t)?))
             }
+            "F32" if args[0].ty.signed() => self.temporary(t, format_args!("st_sfloat({params})")),
+            "F64" if args[0].ty.signed() => self.temporary(t, format_args!("st_sdouble({params})")),
             "F32" => self.temporary(t, format_args!("st_float({params})")),
             "F64" => self.temporary(t, format_args!("st_double({params})")),
             "pack" => self.temporary(t, format_args!("{}{{{params}}}", value_type(t)?)),
             "len" if self.device => self.temporary(t, format_args!("{params}.n")),
             "len" => self.temporary(t, format_args!("static_cast<StWord>({params}.size())")),
+            "abs" if t.signed() => self.temporary(t, format_args!("st_magnitude({params})")),
+            "min" | "max" if t.signed() => self.temporary(t, format_args!("st_s{name}({params})")),
             "abs" if *t == Ty::F64 => self.temporary(t, format_args!("fabs({params})")),
             "abs" => self.temporary(t, format_args!("fabsf({params})")),
             "bits64" | "bits_lo" | "bits_hi" | "double" | "as_double" | "bits" | "as_float"
@@ -387,7 +410,7 @@ impl Writer<'_> {
             let name = format!("t{}", self.fresh());
             self.line(format_args!("auto {name} = {launch};"))?;
             name
-        } else if *sum && e.ty == Ty::U64 {
+        } else if *sum && matches!(e.ty, Ty::U64 | Ty::I64) {
             self.temporary(&e.ty, format_args!("st_sum64({launch})"))?
         } else if *sum {
             self.temporary(&e.ty, format_args!("st_sum({launch})"))?
@@ -411,7 +434,7 @@ impl Writer<'_> {
             return None;
         }
         let view = match array(&value.ty)? {
-            Ty::U32 => "flat",
+            Ty::U32 | Ty::I32 => "flat",
             Ty::Array(t) if **t == Ty::U32 => "rows",
             _ => return None,
         };
