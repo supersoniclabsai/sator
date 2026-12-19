@@ -183,3 +183,6 @@ for (const row of [[0n, 1n], [1n, 2n], [1n << 32n, 1n]]) {
   assert.throws(() => simulate(checked, [row]), /PTX trap/);
 }
 console.log('synthetic simulated traps: division by zero, non-Boolean, high word');
+
+const locals = readFileSync(new URL('../examples/locals64/main.sator', import.meta.url));
+compare('reused F64 locals', locals, rows.filter(r => r[4]).map(r => r.slice(0, 2)), 'dd', 'd');
