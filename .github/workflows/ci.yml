@@ -111,6 +111,9 @@ jobs:
       - name: Reject a portable compiler that changes only the device input
         if: matrix.family == 'bootstrap'
         run: python3 tools/check_portable_fault.py target/debug/opera
+      - name: Compare the extracted OPERA archive with standalone writers
+        if: matrix.family == 'bootstrap'
+        run: python3 tools/check_package.py target/debug/opera
       - name: Verify four arithmetic translations for every F64 input pair
         if: matrix.family == 'binary64'
         run: python3 tools/check_all_inputs.py target/debug/tenet
