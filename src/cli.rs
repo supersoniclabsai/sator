@@ -265,6 +265,13 @@ fn tensor_command(o: &Options, sources: &[(&str, &str)], session: &mut Session) 
     };
     match o.command.as_str() {
         "c" => return output(o, f.emit_c()?),
+        "build" if o.target.as_deref() == Some("wasm") => {
+            if o.no_opt {
+                return Err("tensor Wasm does not support --no-opt".into());
+            }
+            let out = o.output.as_deref().ok_or("Wasm build needs an output path")?;
+            return write_file(out, &f.emit_wasm()?, false);
+        }
         "build" if o.target.as_deref() == Some("cuda") => {
             if o.no_opt {
                 return Err("CUDA does not support --no-opt".into());
