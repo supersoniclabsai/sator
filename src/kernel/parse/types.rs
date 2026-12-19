@@ -1,5 +1,6 @@
 //! Bounded source and inferred kernel types.
 
+use super::super::dependent::Size;
 use super::{Cursor, Result, Token, Ty};
 
 pub(super) const MAX_FIELDS: usize = 12;
@@ -149,10 +150,38 @@ fn read(input: &mut Cursor<'_>, depth: usize) -> Result<Ty> {
     }
 }
 
-pub(super) fn annotation(input: &mut Cursor<'_>, result: bool) -> Result<Ty> {
+pub(super) fn annotation(input: &mut Cursor<'_>, result: bool) -> Result<(Ty, Option<Size>)> {
     input.require(":")?;
     let pos = input.peek().pos;
-    let ty = read(input, 0)?;
+    let constructor = input.peek().text;
+    let (ty, bound) = if matches!(constructor, "Fin" | "Vec" | "MutVec") {
+        input.next();
+        input.require("(")?;
+        let ty = if constructor == "Fin" {
+            Ty::U32
+        } else {
+            let item = read(input, 1)?;
+            if !copyable(&item) {
+                return input.fail("vector elements must be copyable");
+            }
+            input.require(",")?;
+            if constructor == "Vec" {
+                Ty::Array(Box::new(item))
+            } else {
+                Ty::Mut(Box::new(item))
+            }
+        };
+        let bound = if let Ok(n) = input.peek().text.parse::<u32>() {
+            input.next();
+            Size::Literal(n)
+        } else {
+            Size::Parameter(name(input)?.text.into())
+        };
+        input.require(")")?;
+        (ty, Some(bound))
+    } else {
+        (read(input, 0)?, None)
+    };
     if result && matches!(ty, Ty::Mut(_)) {
         return Err(input.source.error(pos, "cannot return a mutable slice"));
     }
@@ -160,7 +189,7 @@ pub(super) fn annotation(input: &mut Cursor<'_>, result: bool) -> Result<Ty> {
         return Err(input.source.error(pos, "Unit is only a result type"));
     }
     weight(&ty).map_err(|e| input.source.error(pos, e))?;
-    Ok(ty)
+    Ok((ty, bound))
 }
 
 pub(super) fn precedence(op: &str) -> Option<u8> {

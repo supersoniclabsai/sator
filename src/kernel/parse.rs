@@ -63,9 +63,19 @@ pub fn parse(sources: &[(&str, &str)]) -> Result<Module> {
     if module.is_empty() {
         return Err("expected at least one kernel method".into());
     }
-    for (id, input) in bodies.into_iter().enumerate() {
+    for (id, input) in bodies.iter().copied().enumerate() {
         let body = Parser::method(input, &module, id, &mut budget)?;
         module.functions[id].body = body;
+    }
+    if super::dependent::active(&module) {
+        for (id, input) in bodies.iter().enumerate() {
+            let f = &module.functions[id];
+            super::dependent::check(&module, f).map_err(|e| {
+                input
+                    .source
+                    .error(input.peek().pos, format_args!("in {}: {e}", f.name))
+            })?;
+        }
     }
     super::recursive::lower(&mut module);
     Ok(module)
@@ -85,6 +95,7 @@ fn signature(input: &mut Cursor<'_>, module: &mut Module) -> Result<Function> {
     }
     input.require("(")?;
     let mut params = Vec::new();
+    let mut signature = super::dependent::Signature::default();
     let mut used = HashSet::new();
     if !input.take(")") {
         loop {
@@ -95,16 +106,23 @@ fn signature(input: &mut Cursor<'_>, module: &mut Module) -> Result<Function> {
             if !used.insert(param.text) {
                 return Err(input.source.error(param.pos, "duplicate parameter"));
             }
-            params.push((param.text.to_string(), annotation(input, false)?));
+            let (t, bound) = annotation(input, false)?;
+            params.push((param.text.to_string(), t));
+            signature.params.push(bound);
             if input.take(")") {
                 break;
             }
             input.require(",")?;
         }
     }
-    let ret = annotation(input, true)?;
+    let (ret, bound) = annotation(input, true)?;
+    signature.result = bound;
+    signature
+        .validate(&params)
+        .map_err(|e| input.source.error(id.pos, e))?;
     input.newline()?;
     Ok(Function {
+        signature,
         name: id.text.into(),
         params,
         ret,

@@ -268,6 +268,18 @@ Both executions print **8390656**. The CPU backend translates kernels to Rust an
 
 Set `ROTAS_THREADS` from 1 to 256 to cap the [CPU worker count](research/threading.md). By default the runtime uses available parallelism up to 256. Nested maps run locally, and small jobs like this sum can run on one worker.
 
+### Length-indexed vectors
+
+A kernel parameter or result can use `Fin(n)` for an index below `n`, `Vec(T, n)` for an immutable vector of exactly `n` elements or `MutVec(T, n)` for a mutable parameter. A size is a decimal literal or a plain `U32` parameter. The checker tracks stable sizes, bounds from counted loops, the output lengths of buffers and parallel maps, and sizes substituted through calls. The CLI checks incoming scalar indices before invoking the entry point.
+
+```ruby
+kernel def read(i: Fin(n), n: U32, a: Vec(F64, n)): U32
+  return word(a[i])
+end
+```
+
+Run `sator run examples/vector.sator` to fill a vector and read it from a parallel reduction. Changing the index to `i + 1` is rejected. The current checker requires a direct bound, so it can also reject safe arithmetic that would need a stronger proof. The generated code keeps the ordinary runtime checks.
+
 ### Binary64 and recursive sums
 
 Use `F64` in kernel parameters, results, tuples and buffers. Write `1.0000000000000002f64` to parse directly at binary64 precision. Unsuffixed decimal literals are `F32`. Use `double(x)` to widen a `U32` or `F32`, `float(x)` to narrow and `word(x)` for a saturating conversion to `U32`. Mixed-width arithmetic requires an explicit conversion. `as_double(lo, hi)` reconstructs a value from two words. `bits_lo` and `bits_hi` expose its bits, with NaNs normalized to `0x7ff8000000000000`. GPU workers store two words per double. Floating-point remainder is CPU-only. The tensor dialect still uses `F32`.

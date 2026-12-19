@@ -357,6 +357,28 @@ fn driver(out: &mut String, entry: &Function, id: usize) -> Result<()> {
         };
         let _ = writeln!(out, "let a{i} = {arg};");
     }
+    // The outer command-line caller is untyped. Check its dependent
+    // scalar preconditions before entering the statically checked call graph.
+    for (i, bound) in entry.signature.params.iter().enumerate() {
+        use super::dependent::Size;
+        let limit = match bound {
+            None => continue,
+            Some(Size::Literal(n)) => format!("{n}u32"),
+            Some(Size::Parameter(k)) => format!(
+                "a{}",
+                entry
+                    .params
+                    .iter()
+                    .position(|(name, _)| name == k)
+                    .ok_or("invalid size parameter")?
+            ),
+            Some(Size::Length(_)) => return Err("invalid entry bound".into()),
+        };
+        let _ = writeln!(
+            out,
+            "if a{i} >= {limit} {{ return Err(\"input outside Fin bound\"); }}"
+        );
+    }
     out.push_str("if input.next().is_some() {return Err(\"extra kernel input\");}\nlet _=WORKERS.set(workers()?);\n");
     let args = (0..entry.params.len())
         .map(|i| format!("a{i}"))

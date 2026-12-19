@@ -124,6 +124,7 @@ pub(super) fn lower(module: &mut Module) {
         }))));
         let name = format!("range_leaf_{id}");
         module.functions.push(Function {
+            signature: Default::default(),
             name,
             params,
             ret: Ty::U32,

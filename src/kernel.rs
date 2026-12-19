@@ -4,6 +4,7 @@ use std::collections::HashMap;
 type Result<T> = std::result::Result<T, String>;
 
 mod cuda;
+mod dependent;
 mod parse;
 mod recursive;
 mod rust;
@@ -64,6 +65,7 @@ enum Stmt {
 
 #[derive(Clone, Debug)]
 struct Function {
+    signature: dependent::Signature,
     name: String,
     params: Vec<(String, Ty)>,
     ret: Ty,

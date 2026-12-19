@@ -1,0 +1,16 @@
+kernel def read(i: Fin(n), n: U32, a: Vec(F64, n)): U32
+  return word(a[i])
+end
+
+kernel def fill(n: U32, a: MutVec(F64, n)): Unit
+  for i in 0...n
+    a[i] = double(i) + 1.0f64
+  end
+end
+
+kernel def main(): U32
+  n = 4096
+  data = buffer(n, 0.0f64)
+  fill(n, data)
+  return par_sum(n, read, n, data)
+end
