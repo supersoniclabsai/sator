@@ -8,6 +8,8 @@ use crate::ir::{Id, Op, Ty};
 use std::collections::HashMap;
 
 mod aot;
+mod fork;
+mod gpu;
 mod machine;
 mod parse;
 mod runtime;
@@ -83,5 +85,15 @@ impl Module {
     pub fn run(&self, entry: &str, args: &[u32], limits: Limits) -> Result<(u32, Stats)> {
         let id = self.entry(entry, limits)?;
         machine::run(self, id, args, limits)
+    }
+
+    /// Evaluate one scalar-facing request without collecting graph statistics.
+    pub fn run_auto(&self, entry: &str, args: &[u32], limits: Limits) -> Result<u32> {
+        self.run(entry, args, limits).map(|r| r.0)
+    }
+
+    /// Emit the native implementation selected for one scalar-facing entry.
+    pub fn rust_auto(&self, entry: &str, limits: Limits) -> Result<String> {
+        self.rust(entry, limits)
     }
 }
