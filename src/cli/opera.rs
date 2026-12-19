@@ -178,16 +178,21 @@ fn standalone_output(o: &Options, source: &str, cuda: bool, checked: bool) -> Re
     }
     let mut run = Command::new(&dst);
     run.args(&o.args);
-    if checked {
-        // Forward the binary streams without UTF-8 decoding, buffering
-        // another complete response, or appending a line terminator.
-        if o.args == ["--raw"] {
-            let status = run.status().map_err(|e| e.to_string())?;
-            if !status.success() {
-                return Err(format!("checked procedure failed ({status})"));
-            }
-            return Ok(String::new());
+    // Word arrays and raw checked procedures own stdout. Let the child
+    // write bytes directly, including an empty stream or a final newline.
+    if o.word_output || (checked && o.args == ["--raw"]) {
+        let status = run.status().map_err(|e| e.to_string())?;
+        if !status.success() {
+            let kind = if checked {
+                "checked procedure"
+            } else {
+                "kernel"
+            };
+            return Err(format!("{kind} failed ({status})"));
         }
+        return Ok(String::new());
+    }
+    if checked {
         run.stderr(std::process::Stdio::inherit());
     }
     let result = run.output().map_err(|e| e.to_string())?;
