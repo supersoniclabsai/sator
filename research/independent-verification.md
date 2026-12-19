@@ -160,8 +160,13 @@ Keep the original inputs and the verifier under independent control.
   with supported binary expressions, calls, returns and terminal two-way
   conditionals. The Rust producer routes the typed tree through the scalar
   emitters. Lean parses the original kernel, including its distinct operator
-  precedence. Contracts use separate scalar law files. This verdict covers
-  those scalar artifacts only.
+  precedence. Contracts use separate scalar law files. For these kernels
+  `sator run --verified --contract spec.sator` also checks the observed
+  output of the native CPU program. The command compiles and executes the
+  kernel locally and withholds its answer until Lean accepts. Trust the
+  local execution environment to run this program safely. This checks one
+  returned word against the original kernel and certifies the scalar
+  artifacts. The Rust executable itself is outside the artifact theorem.
 * Unsupported constructs include imports and project discovery, FFI,
   recursion, induction, mutation, loops, arrays, dependent signatures,
   tensors, F32/F64, parallel operators and general kernel code generation.

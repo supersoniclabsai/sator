@@ -374,11 +374,45 @@ fn net_command(
     }
 }
 
+/// Keep the observed word private until the independent verifier accepts
+/// both the complete translation and this invocation of the source.
+fn check_observation(
+    o: &Options,
+    sources: &[(&str, &str)],
+    session: &Session,
+    p: &crate::ir::Program,
+    f: &crate::ir::Function,
+    value: String,
+) -> Result<String> {
+    let checked = tenet::backends_with_registers(p, f, !o.no_opt)?;
+    let mut run = o.clone();
+    run.observed = Some(value.clone());
+    opera::verdict::check_build(&run, sources, &session.contracts, p, f, &checked)?;
+    Ok(value)
+}
+
 fn kernel_command(o: &Options, sources: &[(&str, &str)], session: &mut Session) -> Result<String> {
-    if o.verified || !o.contracts.is_empty() || o.stats {
-        return Err("kernels do not support net statistics or scalar proof contracts".into());
+    if o.stats {
+        return Err("kernels do not support net statistics".into());
     }
     let mut m = kernel::parse(sources)?;
+    if o.verified || !o.contracts.is_empty() {
+        if o.command != "run" || session.contracts.is_empty() {
+            return Err("verified pure kernels require run and a separate --contract".into());
+        }
+        let scalar = m.scalar_source()?;
+        let specs: Vec<_> = session
+            .contracts
+            .iter()
+            .map(|(n, s)| (n.as_str(), s.as_str()))
+            .collect();
+        let p = hir::parse_contract(&[("pure kernel", &scalar)], &specs)?;
+        let f = mir::lower(&p, p.function(&o.entry)?, !o.no_opt)?;
+        // Run the actual native kernel. Its stdout is the claim, and Lean
+        // reads the original kernel, including its own expression precedence.
+        let value = opera::standalone(o, &m.rust(&o.entry)?, false)?;
+        return check_observation(o, sources, session, &p, &f, value);
+    }
     let count = m.induction_count();
     match o.command.as_str() {
         "lean" => return output(o, m.induction()?.script().into()),
@@ -898,19 +932,18 @@ fn compile(o: Options, files: &[(String, String)], session: &mut Session) -> Res
         return output(&o, mir::dump(&f)?);
     }
     let (v, stats) = mir::reduce_with_stats(&f, &o.words()?)?;
-    if o.verified || !o.contracts.is_empty() {
+    let value = if o.verified || !o.contracts.is_empty() {
         if is_asm {
             return Err("independent scalar verification requires .sator source".into());
         }
-        let checked = tenet::backends_with_registers(&p, &f, !o.no_opt)?;
-        let mut run = o.clone();
-        run.observed = Some(v.to_string());
-        opera::verdict::check_build(&run, &sources, &session.contracts, &p, &f, &checked)?;
-    }
+        check_observation(&o, &sources, session, &p, &f, v.to_string())?
+    } else {
+        v.to_string()
+    };
     if o.stats {
         eprintln!("{stats:?}");
     }
-    Ok(v.to_string())
+    Ok(value)
 }
 
 pub fn main(tool: Tool) -> ExitCode {

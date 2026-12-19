@@ -225,8 +225,8 @@ tenet verify examples/soma.sator --evidence soma-evidence --result 42
 sator run examples/soma.sator --verified
 ```
 
-Use `--contract spec.sator` on both commands for an independently reviewed
-specification. See [accepted syntax, guarantees and trust assumptions](research/independent-verification.md).
+For a separate specification, pass `--contract spec.sator` to the producer,
+verifier and runner. See [accepted syntax, guarantees and trust assumptions](research/independent-verification.md).
 
 ### What Lean checks
 
@@ -236,7 +236,7 @@ specification. See [accepted syntax, guarantees and trust assumptions](research/
 | `sator prove` | Prove declared laws and scalar fusion obligations, or the obligations of a physical theory. |
 | `sator equiv` | Check the [scalar translation certificate](research/byte-equivalence.md) for the selected method. |
 | `sator certificate` | Write the certificate for inspection without checking it. |
-| `sator run --verified` | Check a scalar evaluation against the source in Lean before printing its result. |
+| `sator run --verified` | Check a scalar evaluation or a pure U32/Bool kernel result in Lean before printing it. Pure kernels require a separate contract. |
 | `sator build --verified` | Check scalar source, laws, translation certificate and exact output buffers in Lean before publication. |
 
 Run `sator equiv infer.sator -o infer.lean` to check the optimization above and save the proof. The [certificate](proof/Artifacts.lean) starts from a linked, call-free scalar method and checks two distinct claims.
