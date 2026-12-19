@@ -428,6 +428,10 @@ cmp direct.bin built.bin
 
 Pass `--raw` before the scalar arguments. Both commands write the words 1, 2 and 3 as twelve little-endian bytes. The [output stream](research/kernel-output.md) contains no length prefix or trailing newline. An empty vector produces zero bytes. Check the exit status before using the file because a failed write can leave a partial result.
 
+[Meridian](examples/meridian/README.md) traces a scene of rotating brass rings over a tidal sea. Each pixel is a packed RGBA word returned by a CPU kernel.
+
+[![Frame 63 of Meridian, with illuminated rings reflected in the sea](examples/meridian/meridian.webp)](examples/meridian/README.md)
+
 ### 64-bit words
 
 Kernels accept [64-bit words](research/kernel-wide.md) in scalars, tuples and vectors. Write `4294967296u64` for an explicit `U64` literal or use `U64(x)` for a numeric conversion. Counts and indices stay `U32`. Use `bits64(x)` to inspect the bits of an `F64` as one `U64`. The [CPU and GPU tests](tests/u64.rs) cover wide arithmetic, conversions and reductions.
