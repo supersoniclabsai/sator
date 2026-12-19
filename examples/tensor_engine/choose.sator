@@ -1,0 +1,49 @@
+# Each packed measurement has minimum kilohertz in its high word and
+# maximum occupied logic cells in its low word. Mask 16 means no fit.
+kernel def latency(mask: U32): U32
+  clocks = 1
+  for level in 0...4
+    clocks = clocks + ((mask >> level) & 1)
+  end
+  return clocks
+end
+
+kernel def main(area: U32, cycles: U32, p0: U64, p1: U64, p2: U64, p3: U64, p4: U64, p5: U64, p6: U64, p7: U64, p8: U64, p9: U64, p10: U64, p11: U64, p12: U64, p13: U64, p14: U64, p15: U64): U32
+  measurements = buffer(16, 0u64)
+  measurements[0] = p0
+  measurements[1] = p1
+  measurements[2] = p2
+  measurements[3] = p3
+  measurements[4] = p4
+  measurements[5] = p5
+  measurements[6] = p6
+  measurements[7] = p7
+  measurements[8] = p8
+  measurements[9] = p9
+  measurements[10] = p10
+  measurements[11] = p11
+  measurements[12] = p12
+  measurements[13] = p13
+  measurements[14] = p14
+  measurements[15] = p15
+
+  best = 16
+  speed = 0
+  size = 0
+  depth = 0
+  for mask in 0...16
+    khz = U32(measurements[mask] >> 32)
+    cells = U32(measurements[mask])
+    clocks = latency(mask)
+    if khz > 0 && cells > 0 && cells <= area && clocks <= cycles
+      smaller = cells < size || (cells == size && clocks < depth)
+      if khz > speed || (khz == speed && smaller)
+        best = mask
+        speed = khz
+        size = cells
+        depth = clocks
+      end
+    end
+  end
+  return best
+end
