@@ -46,7 +46,7 @@ pub enum PortKind {
 pub const WORD: PortKind = PortKind::Scalar(Ty::U32);
 pub const BIT: PortKind = PortKind::Scalar(Ty::Bool);
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rule {
     Literal(Ty, u32),
     Binary(Op),
