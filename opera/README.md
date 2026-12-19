@@ -1,5 +1,53 @@
 # Compiling OPERA with SATOR
 
+## Standalone compiler
+
+[compiler.sator](compiler.sator) reads its own source, collects signatures,
+checks names, types and array access, and emits a complete Wasm module.
+The initial `opera bootstrap` compiles the bundled compiler through Rust
+and feeds that executable its original SATOR text. After this step the
+[Node driver](../tools/opera.mjs) passes bytes to the Wasm compiler.
+The module imports nothing. Output paths must be new.
+
+```sh
+cargo build --locked --bins
+target/debug/opera bootstrap -o compiler.wasm
+node tools/opera.mjs compiler.wasm opera/compiler.sator -o second.wasm
+node tools/opera.mjs second.wasm opera/compiler.sator -o third.wasm
+cmp compiler.wasm second.wasm
+cmp second.wasm third.wasm
+node tools/opera.mjs third.wasm opera/wasm.sator -o backend.wasm
+python3 tools/check_self_host.py target/debug/tenet
+```
+
+Use `--entry NAME` before `-o` to select a function other than `compile`.
+This dialect accepts `kernel def` with U32, Bool, Unit returns, Array(U32),
+Mut(U32), named array arguments, buffers, calls, recursion, indexing,
+assignment, if, while, for, len and scalar select. It rejects unsupported
+syntax including laws, floating point, tuples and parallel operators.
+The host uses a fresh instance per request. A vector is a byte pointer
+to a little-endian word count followed by U32 elements. At pointer zero,
+the input vector contains the entry byte count, entry bytes and source
+bytes, one byte per word. The result vector holds Wasm bytes. An empty
+result signals rejection. Array accesses check bounds. Invalid Boolean
+parameters, zero divisors, exhausted heap or stack can trap. The caller
+must supply valid, disjoint array storage and respect the borrowing rules.
+
+Limits include 131072 request words, 256 functions, 64 parameters,
+1024 live bindings, nesting depth 48 and output below 1 MiB. Linear memory
+is 32 MiB, including 2 MiB reserved for input. Storage lasts for the
+instance lifetime. Use trusted compiler images and limit execution
+externally when running arbitrary programs.
+
+The [CI check](../tools/check_self_host.py) compares all three compiler
+images byte for byte, exercises synthetic programs and uses generation
+three to compile the scalar writer. It gives that writer the Rust-linked
+adder schedule, checks its exact output with Lean against the original
+source and contract, then runs all 512 inputs. Reproducibility cannot
+exclude shared bugs. The Lean verdict covers the adder artifact. The
+kernel compiler, seed toolchain, Wasm runtime and host remain trusted
+for self-compilation. The bootstrap command rejects `--verified`.
+
 ## Scalar Wasm backend
 
 [wasm.sator](wasm.sator) writes the complete binary module used in a
@@ -54,9 +102,9 @@ result or rejects invalid Bool inputs. The signed LEB128 proof covers all
 32-bit patterns. The model starts with typed MIR and uses the existing
 unsigned encoder. It abstracts away mutable buffers, the serialization
 bridge and the compilation of the writer itself. The equality check protects
-each published translation against a faulty writer. The parser, linker,
-optimizer infrastructure and bootstrap host still need Rust. OPERA cannot
-yet rebuild itself from SATOR alone.
+each published translation against a faulty writer. The production scalar parser, linker,
+optimizer infrastructure and bootstrap host still need Rust. The standalone
+compiler rebuilds only the subset described above.
 
 ## Compiling part of the compiler
 

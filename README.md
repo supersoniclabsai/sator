@@ -27,6 +27,8 @@ opera build
 | [ROTAS](src/kernel/rotas.rs) | Parallel kernel runtime | `ROTAS_THREADS=4 sator run examples/recursive_sum.sator` |
 | [AREPO](src/cli/arepo.rs) | Local package manager | `arepo list` |
 
+A [standalone subset of OPERA](opera/README.md) can compile its own SATOR source to WebAssembly. Run `opera bootstrap -o compiler.wasm` to build the first generation. Subsequent generations need only Node and the SATOR source.
+
 Create a local package with `arepo new demo`. Run `arepo list demo` to see its resolved sources, then `arepo check demo` and `arepo build demo`. AREPO resolves local `require` declarations inside the package root. There is no remote registry yet.
 
 On macOS, OPERA compiles ordinary scalar executables through Clang. For a verified executable choose `--target linux-x64` or `--target windows-x64`. The macOS toolchain falls outside the native proof.
