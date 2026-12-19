@@ -22,6 +22,11 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
             "expected tenet verify file.sator [--contract spec.sator] --evidence DIR".into(),
         );
     }
+    if o.binary64 && o.observed.is_none() {
+        return Err(
+            "binary64 verification requires --result VALUE and the original arguments".into(),
+        );
+    }
     let dir = absolute(o.evidence.as_deref().ok_or("expected --evidence DIR")?)?;
     let files = o
         .inputs
@@ -29,7 +34,14 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
         .chain(&o.contracts)
         .map(|p| absolute(p))
         .collect::<Result<Vec<_>>>()?;
-    let n = verify(&dir, o, o.inputs.len(), &files)?;
+    let n = Reviewer::new(o.binary64)?.verify(&dir, o, o.inputs.len(), &files)?;
+    if o.binary64 {
+        return Ok(format!(
+            "checked binary64 {} for this invocation ({n} {}, Rust source)",
+            o.entry,
+            if n == 1 { "contract" } else { "contracts" }
+        ));
+    }
     Ok(format!(
         "verified scalar {} ({} {}, 9 artifacts){}",
         o.entry,
@@ -53,6 +65,25 @@ pub(in crate::cli) fn check_build(
     outputs: &tenet::Translations,
 ) -> Result<()> {
     let stage = Stage::new()?;
+    let (dir, files) = snapshot(&stage, sources, contracts)?;
+    let specs: Vec<_> = contracts
+        .iter()
+        .map(|(n, s)| (n.as_str(), s.as_str()))
+        .collect();
+    evidence::bundle(&dir, sources, &specs, p, f, !o.no_opt, Some(outputs))?;
+    let path = absolute(dir.to_str().ok_or("invalid evidence path")?)?;
+    let n = Reviewer::new(false)?.verify(&path, o, sources.len(), &files)?;
+    if n == 0 || n != p.laws.len() {
+        return Err("verified build requires matching scalar laws".into());
+    }
+    Ok(())
+}
+
+fn snapshot(
+    stage: &Stage,
+    sources: &[(&str, &str)],
+    contracts: &[(String, String)],
+) -> Result<(std::path::PathBuf, Vec<String>)> {
     let root = stage.0.join("review");
     fs::create_dir(&root).map_err(|e| e.to_string())?;
     let specs: Vec<_> = contracts
@@ -67,28 +98,44 @@ pub(in crate::cli) fn check_build(
             path.to_str().ok_or("invalid source snapshot path")?,
         )?);
     }
-    let dir = root.join("evidence");
-    evidence::bundle(&dir, sources, &specs, p, f, !o.no_opt, Some(outputs))?;
-    let path = absolute(dir.to_str().ok_or("invalid evidence path")?)?;
-    let n = verify(&path, o, sources.len(), &files)?;
-    if n == 0 || n != p.laws.len() {
-        return Err("verified build requires matching scalar laws".into());
-    }
-    Ok(())
+    Ok((root.join("evidence"), files))
 }
 
-fn verify(dir: &str, o: &Options, inputs: usize, files: &[String]) -> Result<usize> {
-    let lean = env::var("SATOR_LEAN").unwrap_or_else(|_| "lean".into());
-    let lean = if Path::new(&lean).components().count() > 1 {
-        absolute(&lean)?
-    } else {
-        lean
-    };
+pub(in crate::cli) fn run_float(
+    o: &Options,
+    sources: &[(&str, &str)],
+    contracts: &[(String, String)],
+    m: &crate::kernel::Module,
+) -> Result<String> {
     let stage = Stage::new()?;
-    let invoke = |args: &[&str]| -> Result<String> {
-        let out = Command::new(&lean)
-            .current_dir(&stage.0)
-            .env("LEAN_PATH", &stage.0)
+    let (dir, files) = snapshot(&stage, sources, contracts)?;
+    let specs: Vec<_> = contracts
+        .iter()
+        .map(|(n, s)| (n.as_str(), s.as_str()))
+        .collect();
+    let rust = evidence::float_bundle(&dir, sources, &specs, m, &o.entry)?;
+    let path = absolute(dir.to_str().ok_or("invalid binary64 evidence path")?)?;
+    // Check the exact translation and bounded evaluation before launching rustc.
+    let review = Reviewer::new(true)?;
+    review.verify(&path, o, sources.len(), &files)?;
+    let value = super::standalone(o, &rust, false)?;
+    let mut observed = o.clone();
+    observed.observed = Some(value.clone());
+    review.verify(&path, &observed, sources.len(), &files)?;
+    Ok(value)
+}
+
+/// One isolated model per review, shared by preflight and the observation.
+struct Reviewer {
+    stage: Stage,
+    lean: String,
+}
+
+impl Reviewer {
+    fn invoke(&self, args: &[&str]) -> Result<String> {
+        let out = Command::new(&self.lean)
+            .current_dir(&self.stage.0)
+            .env("LEAN_PATH", &self.stage.0)
             .env(
                 "ELAN_TOOLCHAIN",
                 include_str!("../../../lean-toolchain").trim(),
@@ -108,58 +155,96 @@ fn verify(dir: &str, o: &Options, inputs: usize, files: &[String]) -> Result<usi
             ));
         }
         String::from_utf8(out.stdout).map_err(|_| "invalid Lean response".into())
-    };
-    if !invoke(&["--version"])?.starts_with("Lean (version 4.36.0,") {
-        return Err("verification requires Lean 4.36.0".into());
     }
-    fs::write(stage.0.join("Verdict.lean"), tenet::verdict_model())
-        .and_then(|()| {
+
+    fn new(binary64: bool) -> Result<Self> {
+        let lean = env::var("SATOR_LEAN").unwrap_or_else(|_| "lean".into());
+        let lean = if Path::new(&lean).components().count() > 1 {
+            absolute(&lean)?
+        } else {
+            lean
+        };
+        let stage = Stage::new()?;
+        let checker = Self { stage, lean };
+        if !checker
+            .invoke(&["--version"])?
+            .starts_with("Lean (version 4.36.0,")
+        {
+            return Err("verification requires Lean 4.36.0".into());
+        }
+        let (model, driver) = if binary64 {
             fs::write(
-                stage.0.join("Main.lean"),
+                checker.stage.0.join("rotas.rs"),
+                include_str!("../../kernel/rotas.rs"),
+            )
+            .map_err(|e| e.to_string())?;
+            (
+                tenet::float_model(),
+                include_str!("../../../verifier/FloatMain.lean"),
+            )
+        } else {
+            (
+                tenet::verdict_model(),
                 include_str!("../../../verifier/Main.lean"),
             )
-        })
-        .map_err(|e| e.to_string())?;
-    if !invoke(&[
-        "-M4096",
-        "-DwarningAsError=true",
-        "-o",
-        "Verdict.olean",
-        "Verdict.lean",
-    ])?
-    .is_empty()
-    {
-        return Err("unexpected verifier build output".into());
+        };
+        fs::write(checker.stage.0.join("Verdict.lean"), model)
+            .and_then(|()| fs::write(checker.stage.0.join("Main.lean"), driver))
+            .map_err(|e| e.to_string())?;
+        if !checker
+            .invoke(&[
+                "-M4096",
+                "-DwarningAsError=true",
+                "-o",
+                "Verdict.olean",
+                "Verdict.lean",
+            ])?
+            .is_empty()
+        {
+            return Err("unexpected verifier build output".into());
+        }
+        Ok(checker)
     }
-    let count = inputs.to_string();
-    let mut args = vec![
-        "-M4096",
-        "-DwarningAsError=true",
-        "--run",
-        "Main.lean",
-        &lean,
-        dir,
-        &o.entry,
-        &count,
-    ];
-    args.extend(files.iter().map(String::as_str));
-    let kind = if let Some(answer) = &o.observed {
-        args.extend(["observe", answer.as_str()]);
-        args.extend(o.args.iter().map(String::as_str));
-        "observation"
-    } else {
-        "scalar"
-    };
-    let log = invoke(&args)?;
-    let result = log.trim_end_matches(['\r', '\n']);
-    let n = result
-        .strip_prefix(&format!("TENET_ACCEPT {kind} "))
-        .and_then(|s| s.parse::<usize>().ok())
-        .ok_or("missing independent verdict")?;
-    if result != format!("TENET_ACCEPT {kind} {n}") || (files.len() > inputs && n == 0) {
-        return Err("invalid independent verdict".into());
+
+    fn verify(&self, dir: &str, o: &Options, inputs: usize, files: &[String]) -> Result<usize> {
+        let count = inputs.to_string();
+        let mut args = vec![
+            "-M4096",
+            "-DwarningAsError=true",
+            "--run",
+            "Main.lean",
+            &self.lean,
+            dir,
+            &o.entry,
+            &count,
+        ];
+        args.extend(files.iter().map(String::as_str));
+        let kind = if let Some(answer) = &o.observed {
+            args.extend(["observe", answer.as_str()]);
+            args.extend(o.args.iter().map(String::as_str));
+            if o.binary64 {
+                "binary64"
+            } else {
+                "observation"
+            }
+        } else if o.binary64 {
+            args.push("predict");
+            args.extend(o.args.iter().map(String::as_str));
+            "prediction"
+        } else {
+            "scalar"
+        };
+        let log = self.invoke(&args)?;
+        let result = log.trim_end_matches(['\r', '\n']);
+        let n = result
+            .strip_prefix(&format!("TENET_ACCEPT {kind} "))
+            .and_then(|s| s.parse::<usize>().ok())
+            .ok_or("missing independent verdict")?;
+        if result != format!("TENET_ACCEPT {kind} {n}") || (files.len() > inputs && n == 0) {
+            return Err("invalid independent verdict".into());
+        }
+        Ok(n)
     }
-    Ok(n)
 }
 
 #[cfg(test)]

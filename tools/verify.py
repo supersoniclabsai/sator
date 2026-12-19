@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @contextmanager
-def verifier(*, bootstrap=False):
+def verifier(*, bootstrap=False, binary64=False):
     lean = os.environ.get("SATOR_LEAN", "lean")
     if os.path.dirname(lean):
         lean = str(Path(lean).resolve(strict=True))
@@ -42,10 +42,16 @@ def verifier(*, bootstrap=False):
                 visit(dep)
             modules.append(re.sub(r"^(import |#print ).*$", "", source, flags=re.M))
 
-        visit("Bootstrap")
-        visit("Observation")
-        visit("ArithmeticRewrite")
-        visit("TruthTable")
+        if binary64:
+            visit("FloatVerdict")
+            Path(tmp, "rotas.rs").write_bytes((ROOT / "src/kernel/rotas.rs").read_bytes())
+            driver = ROOT / "verifier/FloatMain.lean"
+        else:
+            visit("Bootstrap")
+            visit("Observation")
+            visit("ArithmeticRewrite")
+            visit("TruthTable")
+            driver = ROOT / "verifier/Main.lean"
         Path(tmp, "Verdict.lean").write_text("\n".join(modules), encoding="utf8")
         flags = ["-M4096", "-DwarningAsError=true"]
         build = run(*flags, "-o", "Verdict.olean", "Verdict.lean")
@@ -57,7 +63,7 @@ def verifier(*, bootstrap=False):
             if observation is not None:
                 result, args = observation
                 paths.extend(["observe", str(result), *map(str, args)])
-            return run(*flags, "--run", ROOT / "verifier/Main.lean", lean,
+            return run(*flags, "--run", driver, lean,
                        Path(bundle).absolute(), entry, str(len(sources)), *paths)
 
         def check_module(src, contract, order, masks, module):
@@ -74,14 +80,19 @@ def main():
     parser.add_argument("--entry", default="main")
     parser.add_argument("--contract", action="append", default=[])
     parser.add_argument("--evidence", required=True)
+    parser.add_argument("--binary64", action="store_true")
     parser.add_argument("--result")
     parser.add_argument("--arg", action="append", default=[])
     args = parser.parse_args()
+    if args.binary64 and args.result is None:
+        parser.error("--binary64 requires --result")
     if args.arg and args.result is None:
         parser.error("--arg requires --result")
     obs = None if args.result is None else (args.result, args.arg)
     kind = "scalar" if obs is None else "observation"
-    with verifier() as verify:
+    if args.binary64:
+        kind = "binary64"
+    with verifier(binary64=args.binary64) as verify:
         result = verify(args.evidence, args.entry, args.sources, args.contract, obs)
     if result.returncode or not re.fullmatch(rf"TENET_ACCEPT {kind} [0-9]+\n", result.stdout):
         raise SystemExit(result.stdout or "missing verdict")

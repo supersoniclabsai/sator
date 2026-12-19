@@ -52,6 +52,17 @@ pub(super) fn write(o: &Options) -> Result<String> {
         load(&o.contracts, "sator")?
     };
     let (sources, specs) = (borrow(&sources), borrow(&specs));
+    if o.binary64 {
+        if o.no_opt {
+            return Err("--no-opt does not apply to a binary64 kernel tree".into());
+        }
+        let m = crate::kernel::parse(&sources)?;
+        float_bundle(dir, &sources, &specs, &m, &o.entry)?;
+        return Ok(format!(
+            "wrote unchecked binary64 evidence to {}",
+            dir.display()
+        ));
+    }
     let first = sources
         .iter()
         .flat_map(|(_, s)| s.lines())
@@ -157,4 +168,33 @@ pub(super) fn bundle(
         )?;
     }
     Ok(())
+}
+
+pub(super) fn float_bundle(
+    dir: &Path,
+    sources: &[(&str, &str)],
+    specs: &[(&str, &str)],
+    m: &crate::kernel::Module,
+    entry: &str,
+) -> Result<String> {
+    let tree = m.float_tree(entry)?;
+    let rust = m.rust(entry)?;
+    let source = frame(sources);
+    let contract = frame(specs);
+    std::fs::create_dir(dir).map_err(|e| format!("{} ({e})", dir.display()))?;
+    for (name, data) in [
+        ("sources", &source),
+        ("contracts", &contract),
+        ("source.ir", &tree),
+        ("module.rs", &rust),
+    ] {
+        write_file(
+            dir.join(name)
+                .to_str()
+                .ok_or("invalid binary64 evidence path")?,
+            data.as_bytes(),
+            false,
+        )?;
+    }
+    Ok(rust)
 }

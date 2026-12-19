@@ -170,7 +170,7 @@ Keep the original inputs and the verifier under independent control.
   local execution environment to run this program safely. This checks one
   returned word against the original kernel and certifies the scalar
   artifacts. The Rust executable itself is outside the artifact theorem.
-* Unsupported constructs include imports and project discovery, FFI,
+* The scalar certificate excludes imports and project discovery, FFI,
   recursion, induction, mutation, loops, arrays, dependent signatures,
   tensors, F32/F64, parallel operators and general kernel code generation.
   There is no fallback to a weaker verdict.
@@ -191,10 +191,66 @@ Keep the original inputs and the verifier under independent control.
   linkers, GPU drivers, FPGA synthesis, timing or the correctness of the
   models relative to those external systems.
 
+## Binary64 kernels
+
+Use this separate protocol to check one call. Supply the original files,
+entry, arguments and result independently of the evidence directory.
+
+```sh
+src=examples/checked64/tree.sator
+law=examples/checked64/spec.sator
+dir=$(mktemp -d)/bundle
+target/debug/tenet evidence "$src" --binary64 --contract "$law" -o "$dir"
+target/debug/tenet verify "$src" --binary64 --contract "$law" --evidence "$dir" --result 33153 -- 257 1.0000000000000002
+python3 tools/verify.py "$src" --binary64 --contract "$law" --evidence "$dir" --result 33153 --arg 257 --arg 1.0000000000000002
+ROTAS_THREADS=4 target/debug/sator run "$src" --check-f64 --contract "$law" -- 257 1.0000000000000002
+```
+
+The [reader](../proof/FloatSource.lean) accepts immutable `kernel def`
+functions over F64, U32 and Bool, local bindings, terminal two-way branches,
+calls and bounded recursion. Use explicit decimal fractions with `f64` or
+`F64(1.25)`. The [interpreter](../proof/FloatEval.lean) includes arithmetic,
+comparisons, short-circuit logic, select, min, max, abs, sqrt, conversions
+and word splitting and joining. The [integer model](binary64.md) preserves
+signed zero and normalizes observed NaNs. F32, buffers, dependent types,
+loops, assignments to existing bindings, explicit parallel operators and
+tensors are outside this protocol. A run exceeding 128 nested calls, 128
+expression levels during evaluation or 100,000 evaluation steps per entry
+or law fails. Reader limits can reject programs sooner.
+
+Contracts are optional separate `law` files. Each law takes the entry's
+parameter types in order. Its final expression is a Bool in the same
+kernel grammar. Include a call to the entry to constrain its result.
+A successful review with zero laws makes no contract claim.
+
+The directory holds exactly four regular UTF-8 files of at most 4 MiB each.
+`sources` and `contracts` frame each original as a decimal byte count, LF
+and the exact contents. `source.ir` is the typed tree of all functions,
+including the selected entry name. `module.rs` is the actual CPU translation
+unit. Lean [reconstructs](../proof/FloatArtifact.lean) both texts from the
+original files, including recursive fork/join sites, using the reviewer's
+own ROTAS prelude. Both verification commands treat every file as data.
+Neither imports a proof nor executes a bundle.
+
+[accepted_sound](../proof/FloatVerdict.lean) proves that acceptance implies
+successful independent reading, matching snapshots, tree and Rust text,
+evaluation to the observed value after decoding, and a true result for
+each supplied law on the same arguments. The checked runner preflights
+the translation and laws, compiles the matched Rust text locally and
+withholds output until the observation passes. Keep the original files
+stable. Trust the reader, numeric model, Rust template and runtime prelude,
+Lean and the I/O boundary described above. The integrated runner also
+relies on project resolution, rustc and the local execution environment.
+Use the standalone Python launcher from a reviewed checkout to avoid
+relying on the producer executable. The theorem gives no universal law,
+termination guarantee for other inputs, native machine-code equivalence
+or hardware execution guarantee. This mode is separate from `--verified`.
+
 ## Regression checks
 
 ```sh
 python3 tools/check_verdict.py target/debug/tenet
+python3 tools/check_float_verdict.py target/debug/tenet
 python3 tools/check_observation.py target/debug/tenet
 python3 tools/check_execution.py target/debug/tenet
 python3 tools/proofs.py --core

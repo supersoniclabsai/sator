@@ -1,0 +1,6 @@
+# This invocation must give the triangular number. For n > 0 this
+# distinguishes a one-ulp increment at 1 from the exact value 1.
+law triangular(n: U32, step: F64)
+  count = double(n)
+  main(n, step) == count * (count + 1.0f64) / 2.0f64
+end

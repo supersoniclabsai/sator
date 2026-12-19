@@ -237,6 +237,7 @@ verifier and runner. See [accepted syntax, guarantees and trust assumptions](res
 | `sator equiv` | Check the [scalar translation certificate](research/byte-equivalence.md) for the selected method. |
 | `sator certificate` | Write the certificate for inspection without checking it. |
 | `sator run --verified` | Check a scalar evaluation or a pure U32/Bool kernel result in Lean before printing it. Pure kernels require a separate contract. |
+| `sator run --check-f64` | Compare a pure kernel's typed tree, Rust source and one observed CPU result with Lean. Any supplied laws are checked on those arguments only. |
 | `sator build --verified` | Check scalar source, laws, translation certificate and exact output buffers in Lean before publication. |
 
 Run `sator equiv infer.sator -o infer.lean` to check the optimization above and save the proof. The [certificate](proof/Artifacts.lean) starts from a linked, call-free scalar method and checks two distinct claims.
@@ -328,6 +329,14 @@ Use `F64` in kernel parameters, results, tuples and buffers. Write `1.0000000000
 sator run examples/f64.sator
 opera ptx examples/f64.sator -o f64.ptx
 sator run examples/recursive_sum.sator
+```
+
+To check a recursive CPU call, supply the [triangular number contract](examples/checked64/spec.sator).
+The result is `33153`. Lean replays this invocation using integer arithmetic.
+See [binary64 evidence](research/independent-verification.md#binary64-kernels) for independent review and limits.
+
+```sh
+sator run examples/checked64/tree.sator --check-f64 --contract examples/checked64/spec.sator -- 257 1.0000000000000002
 ```
 
 The [precision example](examples/f64.sator) returns 65537. The [recursive example](examples/recursive_sum.sator) returns 2147778563. OPERA recognizes a balanced sum over a wrapping `U32` interval, preserves the original base case and dispatches independent leaves with ROTAS. The [Lean proof](proof/RecursiveSum.lean) covers the split and reordered modular sum for total leaf functions. The [compiler pass](src/kernel/recursive.rs) only matches the exact split, addition and unchanged read-only captures.

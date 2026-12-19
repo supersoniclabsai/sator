@@ -5,6 +5,7 @@ type Result<T> = std::result::Result<T, String>;
 
 mod cuda;
 mod dependent;
+mod float_evidence;
 mod induction;
 mod parse;
 mod recursive;

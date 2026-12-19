@@ -39,3 +39,13 @@ Run `python3 tools/check_soft64.py` to compare 5,704 synthetic rows with
 host arithmetic. The corpus includes boundary encodings, signed NaNs, exact
 decimal midpoints and seeded random words. Comparisons use canonical NaNs
 and preserve the sign of zero.
+
+## Independent replay
+
+The [binary64 checker](independent-verification.md#binary64-kernels) uses
+the integer reference for both source evaluation and decimal observations.
+The [regression suite](../tools/check_float_verdict.py) runs a recursive
+kernel with one and four ROTAS threads. Synthetic mutations include a
+different program with the same output at the chosen input, edited
+snapshots, a false law, changed Rust text, a one-ulp error and a zero with
+the wrong sign.

@@ -14,6 +14,7 @@ const HELP: &str = "\
 SATOR
   sator build [file.sator | directory]
   sator run [file.sator] [--verified] [-- values...]
+  sator run kernel.sator --check-f64 [--contract spec.sator] [-- values...]
 
 Use sator.sator for project settings or start with a single main.sator.
 Build products go under build/. Use require \"math\" for local modules.
@@ -69,6 +70,7 @@ struct Options {
     output: Option<String>,
     evidence: Option<String>,
     observed: Option<String>,
+    binary64: bool,
     target: Option<String>,
     gpu: Option<u8>,
     bind: Option<String>,
@@ -103,6 +105,10 @@ impl Options {
                 "--contract" => options
                     .contracts
                     .push(it.next().ok_or("missing contract file")?),
+                "--binary64" if matches!(options.command.as_str(), "evidence" | "verify") => {
+                    options.binary64 = true
+                }
+                "--check-f64" if options.command == "run" => options.binary64 = true,
                 "--result" if options.command == "verify" && options.observed.is_none() => {
                     options.observed = Some(it.next().ok_or("missing observed result")?)
                 }
@@ -396,6 +402,9 @@ fn kernel_command(o: &Options, sources: &[(&str, &str)], session: &mut Session) 
         return Err("kernels do not support net statistics".into());
     }
     let mut m = kernel::parse(sources)?;
+    if o.binary64 {
+        return opera::verdict::run_float(o, sources, &session.contracts, &m);
+    }
     if o.verified || !o.contracts.is_empty() {
         if o.command != "run" || session.contracts.is_empty() {
             return Err("verified pure kernels require run and a separate --contract".into());
@@ -497,7 +506,7 @@ impl Tool {
         match self {
             Self::Sator=>HELP,
             Self::Opera=>"OPERA · SATOR compiler\n  opera build [file.sator | directory]\n  opera check [file.sator]\n  opera help tools",
-            Self::Tenet=>"TENET · SATOR proof checker\n  tenet verify file.sator ... [--contract spec.sator] [--entry name] --evidence DIR [--result N -- values...]\n  tenet evidence file.sator ... [--contract spec.sator] [--entry name] [--no-opt] -o DIR\n  tenet prove [file.sator | directory] [--contract spec.sator]\n  tenet equiv [file.sator] [--entry name]\n  tenet fpga [file.sator] [--entry name] [-o ice40.v]\n  tenet certificate file.sator [-o proof.lean]",
+            Self::Tenet=>"TENET · SATOR proof checker\n  tenet verify file.sator ... [--binary64] [--contract spec.sator] [--entry name] --evidence DIR [--result N -- values...]\n  tenet evidence file.sator ... [--binary64] [--contract spec.sator] [--entry name] [--no-opt] -o DIR\n  tenet prove [file.sator | directory] [--contract spec.sator]\n  tenet equiv [file.sator] [--entry name]\n  tenet fpga [file.sator] [--entry name] [-o ice40.v]\n  tenet certificate file.sator [-o proof.lean]",
             Self::Arepo=>"AREPO · SATOR local package manager\n  arepo new NAME\n  arepo list [directory]\n  arepo check [directory]\n  arepo build [directory]"
         }
     }
@@ -636,6 +645,9 @@ fn compile(o: Options, files: &[(String, String)], session: &mut Session) -> Res
     }
     if !o.links.is_empty() && !foreign {
         return Err("--link requires explicit extern declarations".into());
+    }
+    if o.binary64 && (is_asm || first != Some("kernel") || o.verified) {
+        return Err("--check-f64 requires a kernel and checks one invocation only".into());
     }
     let dynamic_source = (!is_asm && first == Some("net"))
         || (is_asm && first_line.split_whitespace().eq(["sator", "net", "1"]));
