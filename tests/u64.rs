@@ -381,8 +381,8 @@ fn checked_errors_and_lazy_arms() {
     assert!(m.cuda("main").unwrap_err().contains("65536 words"));
 }
 
+#[cfg(feature = "cuda-tests")]
 #[test]
-#[ignore = "requires a CUDA toolkit and a device compatible with sm_75"]
 fn device_observations_match_cpu() {
     for (i, src) in [
         MIXED, VECTORS, BOUNDS, SAMPLES, RANGE, TREE, TAIL, SCRATCH, DIVIDE,
