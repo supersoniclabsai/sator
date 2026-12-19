@@ -94,6 +94,21 @@ jobs:
       - name: Compare every target with Node and reject a defective compiler
         run: python3 tools/check_rebuild.py target/debug/opera ${{ matrix.family }}
 
+  scalar-targets:
+    name: Verify unified scalar targets and reject swapped outputs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - *review-checkout
+      - *review-tools
+      - *review-build
+      - name: Check scalar ELF files
+        run: python3 tools/check_scalar_targets.py target/debug/tenet elf
+      - name: Check scalar PTX files
+        run: python3 tools/check_scalar_targets.py target/debug/tenet ptx
+      - name: Check scalar Verilog files
+        run: python3 tools/check_scalar_targets.py target/debug/tenet verilog
+
   unified-targets:
     name: Verify unified F64 targets and reject altered files
     runs-on: ubuntu-24.04
