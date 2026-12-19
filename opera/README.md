@@ -1,4 +1,51 @@
-# Compiling OPERA's comparison rules
+# Compiling OPERA with SATOR
+
+## Scalar Wasm backend
+
+[wasm.sator](wasm.sator) writes the complete binary module used in a
+certified scalar Wasm build. It chooses instructions and local indices,
+encodes signed constants and unsigned lengths, inserts Bool guards and
+constructs the type, function, export and code sections. It consumes
+linked MIR for one U32 or Bool function. The separate F64 kernel backend
+uses a different representation.
+
+```sh
+cargo build --locked --bins
+target/debug/sator build examples/adder/ripple.sator --entry ripple --target wasm --verified --contract examples/adder/spec.sator -o ripple.wasm
+python3 tools/check_wasm_bootstrap.py target/debug/tenet
+```
+
+The [host](../src/cli/opera/bootstrap.rs) validates operand types and
+references, then serializes little-endian U32 words. Four header words
+give name length, arity, instruction count and result ID. Name bytes and
+parameter tags follow, one per word. Every instruction has a tag and
+three payload words. The tags 0, 1 and 2 represent word, Bool and select.
+The remaining tags denote MIR operators. Only the embedded SATOR source
+is compiled with OPERA's kernel frontend and host `rustc` (or
+`SATOR_RUSTC`). User MIR travels in a separate file as data. This adds
+a host compilation to certified scalar Wasm builds. Ordinary uncertified
+scalar builds still use the Rust emitter directly.
+
+The output must equal every byte of the Rust reference module checked
+by the translation certificate. A compilation failure, malformed output
+or mismatch stops the build before the output file is created. With
+`--verified`, Lean also checks the original program and contract. The
+[CI test](../tools/check_wasm_bootstrap.py) takes the published module,
+submits it to the standalone reviewer and exercises all 512 input rows
+of the example in Node.
+
+[OperaWasm.stage_correct](../proof/OperaWasm.lean) proves that the functional
+model of the writer produces the same complete image as the scalar Wasm
+specification and that decoding and running it yields the checked schedule's
+result or rejects invalid Bool inputs. The signed LEB128 proof covers all
+32-bit patterns. The model starts with typed MIR and uses the existing
+unsigned encoder. It abstracts away mutable buffers, the serialization
+bridge and the compilation of the writer itself. The equality check protects
+each published translation against a faulty writer. The parser, linker,
+optimizer infrastructure and bootstrap host still need Rust. OPERA cannot
+yet rebuild itself from SATOR alone.
+
+## Comparison rules
 
 [comparison.sator](comparison.sator) implements two decisions used in the scalar [optimizer](../src/mir/fuse.rs).
 
@@ -32,4 +79,4 @@ The [bootstrap check](../tools/check_bootstrap.py) asks the compiler for two dat
 
 [Bootstrap.module_sound](../proof/Bootstrap.lean) proves that acceptance gives a pair of blocks whose printed text matches the file and whose modeled results on typed inputs agree with both source functions. It carries the source laws through the independent verdict. The module check uses fixed function signatures and law names. The reviewer must choose the intended contract and check that the caller supplies sound bounds.
 
-Only these two OPERA decisions are compiled from SATOR here. The proof assumes the meaning of the printed Rust subset, the independent source reader and the verifier's trust boundary. Rust compilation, actual machine execution and the optimizer's surrounding control flow remain outside the proof.
+The comparison proof assumes the meaning of the printed Rust subset, the independent source reader and the verifier's trust boundary. Rust compilation, actual machine execution and the optimizer's surrounding control flow remain outside the proof.

@@ -72,6 +72,8 @@ jobs:
         run: |
           cargo +stable run --locked --example bootstrap
           python3 tools/check_bootstrap.py target/debug/tenet
+      - name: Compile and independently review the SATOR scalar Wasm backend output
+        run: python3 tools/check_wasm_bootstrap.py target/debug/tenet
       - name: Check observed scalar results and argument boundaries
         run: python3 tools/check_observation.py target/debug/tenet
       - name: Execute accepted register and stack bundles across backends

@@ -340,6 +340,36 @@ impl Emitter<'_> {
 impl Module {
     /// Emit a standalone Rust translation unit for the native host.
     pub fn rust(&self, entry: &str) -> Result<String> {
+        self.with_driver(entry, driver)
+    }
+
+    /// ABI used only by the bundled compiler stage. Input is linked MIR
+    /// as little-endian words. Only a byte-valued array may leave the stage.
+    pub(crate) fn compiler_stage(&self) -> Result<String> {
+        self.with_driver("compile", |out, f, id| {
+            let array = Ty::Array(Box::new(Ty::U32));
+            if f.params.len() != 1
+                || f.params[0].1 != array
+                || f.ret != array
+                || f.signature.active()
+            {
+                return Err("expected compile(Array(U32)): Array(U32)".into());
+            }
+            writeln!(
+                out,
+                "fn compile_stage(data: &[u32]) -> Vec<u32> {{ f{id}(data) }}"
+            )
+            .unwrap();
+            out.push_str(include_str!("stage.rs"));
+            Ok(())
+        })
+    }
+
+    fn with_driver(
+        &self,
+        entry: &str,
+        write_driver: fn(&mut String, &Function, usize) -> Result<()>,
+    ) -> Result<String> {
         let id = self.entry(entry)?;
         let modes: Vec<_> = (0..self.functions.len()).map(|_| OnceCell::new()).collect();
         let readers: Vec<_> = self.functions.iter().map(tiles::reader).collect();
@@ -375,7 +405,7 @@ impl Module {
             out.push_str("}\n");
         }
         emitter.emit_packed(&mut out)?;
-        driver(&mut out, &self.functions[id], id)?;
+        write_driver(&mut out, &self.functions[id], id)?;
         Ok(emitter.order_workers(out, bodies))
     }
 }

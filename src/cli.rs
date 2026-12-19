@@ -485,7 +485,6 @@ fn verified_output(o: &Options, checked: &tenet::Translations) -> Result<String>
         ("x86", _) => (&checked.x86, false),
         ("obj", "windows-x64") => (&checked.coff_object, false),
         ("obj", "linux-x64") => (&checked.elf_object, false),
-        ("build", "wasm") => (&checked.wasm, false),
         ("build", "linux-x64") => (&checked.elf, true),
         ("build", "windows-x64") => (&checked.pe, true),
         _ => return Err("no checked artifact for this target".into()),
@@ -886,6 +885,11 @@ fn compile(o: Options, files: &[(String, String)], session: &mut Session) -> Res
             return session.gpu_output(&o, checked.ptx.clone());
         }
         if !batch {
+            if o.command == "build" && opera::target(&o) == "wasm" {
+                let path = o.output.as_deref().ok_or("expected -o output file")?;
+                let bytes = opera::bootstrap::compile(&f, &checked.wasm)?;
+                return write_file(path, &bytes, false);
+            }
             return verified_output(&o, checked);
         }
     }

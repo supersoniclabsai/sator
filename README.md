@@ -245,6 +245,10 @@ Run `sator equiv infer.sator -o infer.lean` to check the optimization above and 
 - **Same result for every valid input.** The original and optimized methods agree with the modeled backends on four result bytes in little-endian order. A Boolean encodes as zero or one. For x86-64, Lean [decodes the instructions](proof/RegisterBytes.lean) after [register allocation](research/registers.md), including stack spills. It checks the scalar body, the [private frame](proof/FrameSafety.lean) and the modeled [System V and Windows calling conventions](proof/Calling.lean).
 - **Exact bytes within each format.** A second emitter in Lean reconstructs complete ELF and COFF [objects](proof/ObjectBytes.lean) (`.o` and `.obj`), Linux ELF and Windows PE [executables](proof/Startup.lean), the [WebAssembly module](proof/WasmBytes.lean) and the [C, PTX and Verilog text](proof/TextBytes.lean). It compares every byte with the compiler output for that same format, including file headers and padding.
 
+For certified scalar Wasm builds, [OPERA’s SATOR backend](opera/README.md)
+emits the complete module. Publication requires byte agreement with the
+verified reference. This step requires a host Rust compiler.
+
 The byte checks include startup and I/O code. The native execution proof stops at the scalar body and its modeled ABI. The loader, OS calls and actual I/O remain outside that proof. So do the source parser, external compilers and assemblers, linkers, drivers and physical hardware.
 
 The current [proof generator](src/tenet/backends.rs) rejects a method if its parameter count plus the instruction counts of both schedules exceeds 512. The scalar certificate gives no general guarantee for foreign code, recursive nets, services or floating-point kernels. See the [evidence policy](research/README.md#evidence-policy).

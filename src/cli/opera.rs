@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 pub(super) mod batch;
+pub(super) mod bootstrap;
 mod gpu;
 pub(super) mod ice40;
 pub(super) mod verdict;
@@ -38,6 +39,8 @@ impl Stage {
 impl Drop for Stage {
     fn drop(&mut self) {
         for name in [
+            "input.mir",
+            "output.wasm",
             "rotas.rs",
             "Verdict.lean",
             "Verdict.olean",
