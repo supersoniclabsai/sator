@@ -699,6 +699,10 @@ The [source proof](../proof/FloatFormula.lean) counts each subtree.
 [x86 and ROM proof](../proof/FloatFormulaStack.lean) accounts for the
 1024-word stack and applies separately checked instruction rules.
 
+[reference_independent](../proof/OperaReproducible.lean) proves that
+two accepted references for the same reviewed compiler, application,
+entry and library yield identical compiler and output bytes.
+
 The reviewer must select and protect the reference. Reusing the source
 as its own reference only checks translation. A matching pair of faulty
 specifications can pass. The same trusted reader, Soft64 and device-model
