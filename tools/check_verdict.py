@@ -145,6 +145,17 @@ end
 end
 """)
         check("mutable kernel", sources=[mutable], error="duplicate binding")
+        dot = fixture("dot", """def main(x: U8, y: U8, z: U8, w: U8): U17
+  U17(x) * U17(y) + U17(z) * U17(w)
+end
+law widened(x: U8, y: U8, z: U8, w: U8)
+  U32(main(x, y, z, w)) == U32(x) * U32(y) + U32(z) * U32(w)
+end
+law product_bound(x: U8, y: U8)
+  U32(x) * U32(y) < 65536
+end
+""")
+        check("widened products and masks", emit("dot", [dot], []), [dot], [], laws=2)
         ripple = ROOT / "examples/adder/ripple.sator"
         contract = ROOT / "examples/adder/spec.sator"
         check("512 adder rows", emit("adder", [ripple], [contract], "--entry", "ripple"),

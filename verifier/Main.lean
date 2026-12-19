@@ -122,19 +122,30 @@ def byTable (ts : List Ty) (name : String) (b : Body) (target : Option Body) :
   return (defs ++ table ++ " := by decide +kernel\n",
     s!"by\n  intro ρ good\n  rw [{name}Covered ρ good{rewrite}]\n  exact beq_iff_eq.mp {proof}\n")
 
-def solve (ts : List Ty) (defs : String) : String := Id.run do
+def solve (ts : List Ty) (defs : String) (source : Body) : String := Id.run do
   let mut s := "by\n  intro ρ good\n"
   for (t,n) in ts.zipIdx do
     if t == .bit then
       s := s ++ s!"  have _h{n} : ρ {n} = 0 ∨ ρ {n} = 1 := good {n} .bit rfl\n"
-  return s ++ "  first | rfl | simp [result," ++ defs ++ ",execute,put,run,Op.eval,bit] <;> grind\n"
+  let masks := source.code.any fun
+    | .binary .band .. | .binary .bor .. => true
+    | _ => false
+  let common := "[result," ++ defs ++ ",execute,put,run,Op.eval,bit"
+  if masks then
+    let rules := ["mask","mask_zero","or_covered","or_covering","or_left","or_right",
+                  "xor_left","xor_right","lt_right","le_right","ne_right","ne_left",
+                  "not_lt_left","not_le_left"]
+    let lemmas := String.join (rules.map (",Sator.ArithmeticRewrite." ++ ·))
+    s := s ++ "  first\n  | rfl\n  | simp (disch := decide) " ++ common ++ lemmas ++ "] <;> grind\n  | "
+  else s := s ++ "  first | rfl | "
+  return s ++ "simp " ++ common ++ "] <;> grind\n"
 
 def replay (c : Candidate) (raw : Octets) : String := Id.run do
-  let mut s := "import Verdict\nimport Lean\nopen Sator Sator.Core Sator.Laws Sator.Verdict\nset_option maxRecDepth 16384\nset_option maxHeartbeats 10000000\nset_option linter.unusedSimpArgs false\n"
+  let mut s := "import Verdict\nimport Lean\nopen Sator Sator.Core Sator.Laws Sator.Verdict\nopen scoped Sator.ArithmeticRewrite\nset_option maxRecDepth 16384\nset_option maxHeartbeats 10000000\nset_option linter.unusedSimpArgs false\n"
   s := s ++ s!"def ts : List Ty := {quoteTypes c.root.types}\ndef src : Body := {quoteBody c.root.body}\ndef dst : Body := {quoteBody c.target}\n"
   s := s ++ s!"def plan : Native.Plan := {quotePlan c.plan}\ndef raw : Octets := {quoteList toString raw}\n"
   let (defs,proof) := (byTable c.root.types "src" c.root.body (some c.target)).getD
-    ("",solve c.root.types "src,dst")
+    ("",solve c.root.types "src,dst" c.root.body)
   s := s ++ defs ++ "theorem preservation : Refines (Models (CAbi.context ts)) src dst := " ++ proof
   s := s ++ "theorem payload : Native.Certified plan dst raw := " ++
     (match c.plan with | .stack => "rfl\n" | .registers _ => "by intro ops args initial; rfl\n")
@@ -143,7 +154,7 @@ def replay (c : Candidate) (raw : Octets) : String := Id.run do
   for (m,n) in c.book.laws.zipIdx.reverse do
     let id := s!"lawBody{n}"
     let goal := s!"Holds (Models (CAbi.context {quoteTypes m.types})) {id}"
-    let (defs,proof) := (byTable m.types id m.body none).getD ("",solve m.types id)
+    let (defs,proof) := (byTable m.types id m.body none).getD ("",solve m.types id m.body)
     s := s ++ s!"def {id} : Body := {quoteBody m.body}\n" ++ defs ++ s!"theorem checked{n} : {goal} := " ++ proof
     claims := goal :: claims
     evidence := s!"(Evidence.cons checked{n} {evidence})"
