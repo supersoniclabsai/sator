@@ -117,6 +117,10 @@ end
 """)
         check("stack, separate files, masks, shifts, shared calls, Bool, two laws",
               emit("multi", [caller, helper], [laws], "--no-opt"), [caller, helper], [laws], laws=2)
+        ripple = ROOT / "examples/adder/ripple.sator"
+        contract = ROOT / "examples/adder/spec.sator"
+        check("512 adder rows", emit("adder", [ripple], [contract], "--entry", "ripple"),
+              [ripple], [contract], entry="ripple")
         print(f"{count} independent checks and 2 CLI checks passed")
 
 

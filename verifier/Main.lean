@@ -26,6 +26,102 @@ def quotePlan : Native.Plan → String
 
 def quoteTypes := quoteList (fun t : Ty => if t == .bit then ".bit" else ".word")
 
+/- For small projected domains, build a circuit over exactly the masked
+   reads. Kernel equality connects it to the schedule on arbitrary words.
+   Every representative row is then reduced by the kernel. -/
+structure Circuit where
+  args : Array (Nat × Option (Nat × Bool)) := #[]
+  locals : String := ""
+  masks : Array Nat
+
+def circuit (ts : List Ty) (b : Body) : Option Circuit := do
+  let raw := fun i => ts[i]? == some Ty.word
+  guard (!raw b.output)
+  let mut masks := Array.replicate ts.length 0
+  let mut args := #[]
+  let mut locals := ""
+  for (t,i) in ts.zipIdx do
+    if t == .bit then
+      masks := masks.set! i 1
+      locals := locals ++ s!"  let _v{i} : W := _x{args.size}\n"
+      args := args.push (i,none)
+  let code := b.code.toArray
+  for (inst,k) in b.code.zipIdx do
+    locals := locals ++ s!"  let _v{ts.length+k} : W := "
+    match inst with
+    | .word v => locals := locals ++ toString v.toNat
+    | .boolean v => locals := locals ++ s!"bit {v}"
+    | .binary op a d =>
+      if raw a || raw d then
+        guard (op == .band)
+        let (i,j,left) := if raw a then (a,d,false) else (d,a,true)
+        guard (ts.length ≤ j)
+        let some (.word m) := code[j-ts.length]? | none
+        masks := masks.set! i (masks[i]! ||| m.toNat)
+        locals := locals ++ s!"_x{args.size}"
+        args := args.push (i,some (m.toNat,left))
+      else locals := locals ++ s!"Op.{opName op}.eval _v{a} _v{d}"
+    | .select a y n =>
+      guard (!(raw a || raw y || raw n))
+      locals := locals ++ s!"if _v{a} = 1 then _v{y} else _v{n}"
+    | .call .. => none
+    locals := locals ++ "\n"
+  return ⟨args,locals ++ s!"  _v{b.output}\n",masks⟩
+
+def circuitProof (ts : List Ty) (name : String) (c : Circuit) (masks : List Nat) : String := Id.run do
+  let mut s := s!"def {name}Circuit"
+  let mut linked := ""
+  let mut projected := ""
+  let mut lemmas := #[]
+  for ((i,obs),k) in c.args.toList.zipIdx do
+    s := s ++ s!" (_x{k} : W)"
+    let x := s!"ρ {i}"
+    let y := s!"TruthTable.word _i{i}"
+    match obs with
+    | none =>
+      linked := linked ++ s!" ({x})"
+      projected := projected ++ s!" ({y})"
+      lemmas := lemmas.push s!"TruthTable.bool ({x}) (_good {i} .bit rfl)"
+    | some (m,left) =>
+      let arg := fun z => if left then s!" ({m} &&& {z})" else s!" ({z} &&& {m})"
+      let lemma := if left then "read_left" else "read"
+      linked := linked ++ arg x
+      projected := projected ++ arg y
+      lemmas := lemmas.push s!"TruthTable.{lemma} {masks[i]!} {m} ({x}) rfl"
+  s := s ++ " : W :=\n" ++ c.locals ++
+    s!"theorem {name}Linked (ρ : Env) : result {name} ρ = {name}Circuit{linked} := by rfl\n"
+  s := s ++ s!"def {name}Eval"
+  let mut indices := ""
+  for (mask,i) in masks.zipIdx do
+    s := s ++ s!" (_i{i} : Nat)"
+    indices := indices ++ s!" (TruthTable.project {mask} (ρ {i})).val"
+  s := s ++ s!" : W := {name}Circuit{projected}\ntheorem {name}Covered (ρ : Env) (_good : Models (CAbi.context {quoteTypes ts}) ρ) : result {name} ρ = {name}Eval{indices} := by\n  rw [{name}Linked]\n"
+  if lemmas.isEmpty then return s ++ "  rfl\n"
+  return s ++ s!"  unfold {name}Eval\n  simp only [" ++ String.intercalate "," lemmas.toList ++ "]\n"
+
+def byTable (ts : List Ty) (name : String) (b : Body) (target : Option Body) :
+    Option (String × String) := do
+  guard (!ts.isEmpty && ts.length ≤ 9)
+  let a ← circuit ts b
+  let d ← match target with | some t => circuit ts t | none => some a
+  let masks := (a.masks.toList.zip d.masks.toList).map fun (x,y) => x ||| y
+  guard ((masks.map (· + 1)).prod ≤ 512)
+  let mut defs := circuitProof ts name a masks
+  if target.isSome then defs := defs ++ circuitProof ts "dst" d masks
+  let mut table := s!"theorem {name}Rows : "
+  let mut args := ""
+  let mut proof := name ++ "Rows"
+  for (mask,i) in masks.zipIdx do
+    table := table ++ s!"TruthTable.every (fun i{i} => "
+    args := args ++ s!" i{i}"
+    proof := s!"(TruthTable.complete {proof} (TruthTable.project {mask} (ρ {i})))"
+  let rhs := if target.isSome then s!"(dstEval{args})" else "1"
+  table := table ++ s!"TruthTable.same ({name}Eval{args}) {rhs}"
+  for m in masks.reverse do table := table ++ s!") {m+1}"
+  let rewrite := if target.isSome then ",dstCovered ρ good" else ""
+  return (defs ++ table ++ " := by decide +kernel\n",
+    s!"by\n  intro ρ good\n  rw [{name}Covered ρ good{rewrite}]\n  exact beq_iff_eq.mp {proof}\n")
+
 def solve (ts : List Ty) (defs : String) : String := Id.run do
   let mut s := "by\n  intro ρ good\n"
   for (t,n) in ts.zipIdx do
@@ -37,8 +133,9 @@ def replay (c : Candidate) (raw : Octets) : String := Id.run do
   let mut s := "import Verdict\nimport Lean\nopen Sator Sator.Core Sator.Laws Sator.Verdict\nset_option maxRecDepth 16384\nset_option maxHeartbeats 10000000\nset_option linter.unusedSimpArgs false\n"
   s := s ++ s!"def ts : List Ty := {quoteTypes c.root.types}\ndef src : Body := {quoteBody c.root.body}\ndef dst : Body := {quoteBody c.target}\n"
   s := s ++ s!"def plan : Native.Plan := {quotePlan c.plan}\ndef raw : Octets := {quoteList toString raw}\n"
-  s := s ++ "theorem preservation : Refines (Models (CAbi.context ts)) src dst := " ++
-    solve c.root.types "src,dst"
+  let (defs,proof) := (byTable c.root.types "src" c.root.body (some c.target)).getD
+    ("",solve c.root.types "src,dst")
+  s := s ++ defs ++ "theorem preservation : Refines (Models (CAbi.context ts)) src dst := " ++ proof
   s := s ++ "theorem payload : Native.Certified plan dst raw := " ++
     (match c.plan with | .stack => "rfl\n" | .registers _ => "by intro ops args initial; rfl\n")
   let mut evidence := "Evidence.nil"
@@ -46,7 +143,8 @@ def replay (c : Candidate) (raw : Octets) : String := Id.run do
   for (m,n) in c.book.laws.zipIdx.reverse do
     let id := s!"lawBody{n}"
     let goal := s!"Holds (Models (CAbi.context {quoteTypes m.types})) {id}"
-    s := s ++ s!"def {id} : Body := {quoteBody m.body}\ntheorem checked{n} : {goal} := " ++ solve m.types id
+    let (defs,proof) := (byTable m.types id m.body none).getD ("",solve m.types id)
+    s := s ++ s!"def {id} : Body := {quoteBody m.body}\n" ++ defs ++ s!"theorem checked{n} : {goal} := " ++ proof
     claims := goal :: claims
     evidence := s!"(Evidence.cons checked{n} {evidence})"
   s := s ++ "theorem replayed : Replay ts src dst plan raw " ++ quoteList id claims ++

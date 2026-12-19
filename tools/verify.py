@@ -44,6 +44,7 @@ def verifier():
 
         visit("Verdict")
         visit("ArithmeticRewrite")
+        visit("TruthTable")
         Path(tmp, "Verdict.lean").write_text("\n".join(modules), encoding="utf8")
         flags = ["-M4096", "-DwarningAsError=true"]
         build = run(*flags, "-o", "Verdict.olean", "Verdict.lean")

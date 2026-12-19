@@ -287,6 +287,7 @@ pub(crate) fn verdict_model() -> String {
         append_module(&mut model, module);
     }
     arithmetic_modules(&mut model);
+    append_module(&mut model, laws::MODEL);
     append_module(&mut model, include_str!("../proof/VerifySource.lean"));
     append_module(&mut model, include_str!("../proof/Verdict.lean"));
     model
