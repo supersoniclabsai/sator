@@ -1,0 +1,176 @@
+require "dataset"
+
+# Stored ZIP with fixed timestamps. z[0] is the file count (65 = failure).
+# Then 64 slots [name length, size, CRC, 16 name bytes] and packed payloads.
+# Capacity includes all local headers, directory entries and the end record.
+kernel def zipBegin(capacity: U32): Array(U32)
+  if capacity < 101 || capacity > 33554432
+    return buffer(0, 0)
+  end
+  return buffer(1217 + capacity, 0)
+end
+
+kernel def zipAllowed(ch: U32): Bool
+  letter = (ch >= "A" && ch <= "Z") || (ch >= "a" && ch <= "z")
+  return letter || (ch >= "0" && ch <= "9") || ch == "-" || ch == "_" || ch == "."
+end
+
+kernel def zipName(a: U32, b: U32, c: U32, d: U32): Array(U32)
+  words = buffer(4, 0)
+  words[0] = a
+  words[1] = b
+  words[2] = c
+  words[3] = d
+  name = buffer(17, 0)
+  n = 0
+  for j in 0...16
+    ch = (words[j / 4] >> (24 - 8 * (j % 4))) & 255
+    if ch != 0
+      if !zipAllowed(ch)
+        return buffer(0, 0)
+      end
+      n = n + 1
+      name[n] = ch
+    end
+  end
+  if n == 0 || (n == 1 && name[1] == ".") || (n == 2 && name[1] == "." && name[2] == ".")
+    return buffer(0, 0)
+  end
+  name[0] = n
+  return name
+end
+
+# Recompute offsets from the bounded slot table. Only advance the count
+# after the whole new file and its directory entry are known to fit.
+kernel def zipFile(z: Mut(U32), data: Array(U32), a: U32, b: U32, c: U32, d: U32): Unit
+  if len(z) < 1318 || len(z) > 1217 + 33554432
+    return
+  end
+  count = z[0]
+  z[0] = 65
+  if count >= 64 || len(data) == 0 || len(data) > 33554432
+    return
+  end
+  name = zipName(a, b, c, d)
+  if len(name) == 0
+    return
+  end
+  total = 22
+  payload = 1217
+  for i in 0...count
+    p = 1 + 19 * i
+    n = z[p]
+    size = z[p + 1]
+    if n == 0 || n > 16 || size == 0 || size > 33554432
+      return
+    end
+    total = total + 76 + 2 * n + size
+    if total > len(z) - 1217
+      return
+    end
+    payload = payload + size
+    if n == name[0]
+      same = true
+      for j in 0...n
+        if name[j + 1] != z[p + 3 + j]
+          same = false
+        end
+      end
+      if same
+        return
+      end
+    end
+  end
+  if total + 76 + 2 * name[0] + len(data) > len(z) - 1217
+    return
+  end
+  for j in 0...len(data)
+    if data[j] > 255
+      return
+    end
+    z[payload + j] = data[j]
+  end
+  slot = 1 + 19 * count
+  z[slot] = name[0]
+  z[slot + 1] = len(data)
+  z[slot + 2] = dsCrc(data)
+  for j in 0...name[0]
+    z[slot + 3 + j] = name[j + 1]
+  end
+  z[0] = count + 1
+end
+
+kernel def zip16(out: Mut(U32), p: U32, value: U32): Unit
+  out[p] = value & 255
+  out[p + 1] = (value >> 8) & 255
+end
+
+kernel def zip32(out: Mut(U32), p: U32, value: U32): Unit
+  zip16(out, p, value)
+  zip16(out, p + 2, value >> 16)
+end
+
+# Fields common to local and central entries start at the version needed.
+# Flags, method, time, extra lengths and attributes are zero by construction.
+kernel def zipFields(out: Mut(U32), p: U32, n: U32, size: U32, crc: U32): Unit
+  zip16(out, p, 20)
+  zip16(out, p + 8, 0x5c21)
+  zip32(out, p + 10, crc)
+  zip32(out, p + 14, size)
+  zip32(out, p + 18, size)
+  zip16(out, p + 22, n)
+end
+
+kernel def zipEnd(z: Array(U32)): Array(U32)
+  if len(z) < 1318 || len(z) > 1217 + 33554432 || z[0] == 0 || z[0] > 64
+    return buffer(0, 0)
+  end
+  body = 0
+  directory = 0
+  for i in 0...z[0]
+    p = 1 + 19 * i
+    n = z[p]
+    size = z[p + 1]
+    if n == 0 || n > 16 || size == 0 || size > 33554432
+      return buffer(0, 0)
+    end
+    body = body + 30 + n + size
+    directory = directory + 46 + n
+    if body + directory + 22 > len(z) - 1217
+      return buffer(0, 0)
+    end
+  end
+  out = buffer(body + directory + 22, 0)
+  local = 0
+  central = body
+  payload = 1217
+  for i in 0...z[0]
+    p = 1 + 19 * i
+    n = z[p]
+    size = z[p + 1]
+    crc = z[p + 2]
+    zip32(out, local, 0x04034b50)
+    zipFields(out, local + 4, n, size, crc)
+    zip32(out, central, 0x02014b50)
+    zip16(out, central + 4, 20)
+    zipFields(out, central + 6, n, size, crc)
+    zip32(out, central + 42, local)
+    for j in 0...n
+      out[local + 30 + j] = z[p + 3 + j]
+      out[central + 46 + j] = z[p + 3 + j]
+    end
+    local = local + 30 + n
+    for j in 0...size
+      out[local + j] = z[payload + j]
+    end
+    local = local + size
+    payload = payload + size
+    central = central + 46 + n
+  end
+  zip32(out, central, 0x06054b50)
+  zip16(out, central + 8, z[0])
+  zip16(out, central + 10, z[0])
+  zip32(out, central + 12, directory)
+  zip32(out, central + 16, body)
+  return out
+end
