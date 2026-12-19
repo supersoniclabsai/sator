@@ -1,0 +1,6 @@
+# Two observations, two features and two output scores per observation.
+# Keep weights and biases as inputs so a caller can replace them at runtime.
+def classify(x : Tensor(F32, 2, 2), w : Tensor(F32, 2, 5), b : Tensor(F32, 1, 5), v : Tensor(F32, 5, 2), c : Tensor(F32, 1, 2)) : Tensor(F32, 2, 2)
+  hidden = relu(add(matmul(x, w), b))
+  add(matmul(hidden, v), c)
+end

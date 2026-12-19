@@ -21,6 +21,7 @@ These documents describe design decisions and the evidence required to support t
 | [CUDA workers](kernel-cuda.md) | [Worker PTX](worker-ptx.md) · [Native host](worker-host.md) · [Private memory](private-ptx.md) · [Independent updates](private-updates.md) |
 | [CUDA storage](compact-buffers.md) | [Packed worker buffers](../proof/CompactBuffers.lean) · [Direct host downloads](host-download.md) · [Host loop bounds](host-ranges.md) |
 | [Tensors](tensors.md) | [Binary32 results](tensor-bytes.md) · [Dense PTX](tensor-ptx.md) · [Host library](tensor-driver.md) |
+| [Tensor programs](tensor-native.md) | [CPU measurements](tensor-native.md#cpu-measurements) · [CUDA executables](tensor-program.md) · [WebAssembly](tensor-wasm.md) · [Agreement under strict arithmetic](../proof/TensorPortable.lean) |
 | [Applications](services.md) | [HTTP boundary](backend.md) · [Standalone services](service-build.md) · [C and Rust interoperability](interop.md) |
 
 ## Evidence policy

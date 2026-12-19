@@ -14,8 +14,7 @@ inductive Kind where | ordinary | tensor | physics
 
 def products (kind : Kind) : List Product → List Product
   | [] => [match kind with
-    | .ordinary => .binary
-    | .tensor => .library
+    | .ordinary | .tensor => .binary
     | .physics => .proof]
   | x :: xs => x :: xs
 
@@ -24,6 +23,16 @@ theorem nonempty (k : Kind) (xs : List Product) : products k xs ≠ [] := by
 
 theorem selected {k : Kind} {xs : List Product} (h : xs ≠ []) :
     products k xs = xs := by cases xs <;> simp_all [products]
+
+def withOutput (k : Kind) (shared : Bool) (requested : List Product) : List Product :=
+  if k = .tensor ∧ shared ∧ requested = [] then [.library] else products k requested
+
+theorem tensor_default :
+    withOutput .tensor false [] = [.binary] ∧ withOutput .tensor true [] = [.library] := by
+  decide
+
+theorem explicit_priority (k : Kind) (shared : Bool) (xs : List Product) (h : xs ≠ []) :
+    withOutput k shared xs = xs := by simp [withOutput, h, selected h]
 
 structure Request where
   entry : Option String
@@ -99,6 +108,8 @@ theorem complete (old next : Dir) (k : String) (bs : Data) (h : next k = some bs
     publish old (some next) k = some bs := by simp [publish,h]
 
 #print axioms nonempty
+#print axioms tensor_default
+#print axioms explicit_priority
 #print axioms preserves_verification
 #print axioms preserves_contracts
 #print axioms cycle

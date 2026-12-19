@@ -463,19 +463,37 @@ end
 
 ```sh
 sator tensor layer.sator -- 2,-1 3,1,2,4 1,0
+```
+
+Each argument is one row-major matrix. The output is **`5,0`**. [Tensor methods](research/tensors.md) support fixed two-dimensional shapes, broadcasting, transpose and row or column sums. Use either `F32` or `F64` throughout a method.
+
+Build the [double-precision example](examples/tensor64.sator) as a [native executable](research/tensor-native.md) with `rustc`. The first element of `x` differs from 1 by one binary64 step. Multiplication by 2⁵² and cancellation yield `1` in the first row and `0` in the second.
+
+```sh
+sator build examples/tensor64.sator
+./examples/build/tensor64 1.0000000000000002,1,1,2 4503599627370496,-4503599627370496 0
+```
+
+On Windows, run `.\examples\build\tensor64.exe`. Both CPU and [GPU executables](research/tensor-program.md) accept comma-separated arguments or `--raw`. In raw mode they read packed little-endian values from standard input in declaration order and write only the result to standard output. This example reads 56 bytes and writes 16.
+
+The [PTX backend](research/tensor-ptx.md) can fuse the layer while rounding multiplication and addition separately. Build a GPU executable with an embedded device image, inspect the PTX or export a [CUDA library](research/tensor-driver.md) with a host C interface.
+
+```sh
+sator build examples/tensor64.sator --target cuda -o layer-gpu
 sator ptx layer.sator -o layer.ptx
 sator lib layer.sator --target cuda -o liblayer.so
 ```
 
-Each argument is one row-major tensor. The output is **`5,0`**. [Tensor methods](research/tensors.md) support fixed two-dimensional `F32` and `F64` shapes, broadcasting, transpose and row or column sums. The [PTX backend](research/tensor-ptx.md) can fuse this layer while rounding multiplication and addition separately. The [CUDA library](research/tensor-driver.md) exposes a host C interface.
-
-Use one element type throughout each method. The [double-precision example](examples/tensor64.sator) keeps a difference of one binary64 step at 1. Multiplication by 2⁵² and cancellation yield `1` in the first row and `0` in the second.
+With Lean installed, build a verified [WebAssembly module](research/tensor-wasm.md). The optional second command checks an existing module directly against a single source file without a build header.
 
 ```sh
-sator tensor examples/tensor64.sator -- 1.0000000000000002,1,1,2 4503599627370496,-4503599627370496 0
+sator build examples/tensor64.sator --target wasm --verified -o layer.wasm
+tenet verify examples/tensor64.sator --tensor --wasm layer.wasm
 ```
 
-See the [binary64 guarantees](research/binary64.md) for the arithmetic assumptions behind the Lean proofs.
+Copy the same 56 input bytes to offset zero in the exported memory. Call `run(56)` to get the byte offset of the result. To produce a native executable, Wasm module and Lean proof together, put `emit :binary, :wasm, :proof` and `verify` on separate lines in the [manifest](research/build.md).
+
+Lean reconstructs the plan and compares every Wasm byte with a [second encoder](proof/TensorWasm.lean). The [agreement proof](proof/TensorPortable.lean) covers the result bytes of the CPU, CUDA and Wasm models under strict [binary32](research/tensor-bytes.md) or [binary64](research/binary64.md) arithmetic and successful device operations. Native compilers, Wasm engines and physical hardware remain outside the proof.
 
 ## Services and libraries
 

@@ -11,7 +11,17 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @contextmanager
-def verifier(*, bootstrap=False, binary64=False, kernel=False, seed=False, pipeline=False):
+def verifier(
+    *,
+    bootstrap=False,
+    binary64=False,
+    kernel=False,
+    seed=False,
+    pipeline=False,
+    tensor=False,
+):
+    if sum((bootstrap, binary64, kernel, seed, pipeline, tensor)) > 1:
+        raise ValueError("choose only one verifier model")
     lean = os.environ.get("SATOR_LEAN", "lean")
     if os.path.dirname(lean):
         lean = str(Path(lean).resolve(strict=True))
@@ -51,6 +61,9 @@ def verifier(*, bootstrap=False, binary64=False, kernel=False, seed=False, pipel
         elif kernel:
             visit("KernelReplay")
             driver = ROOT / "verifier/KernelMain.lean"
+        elif tensor:
+            visit("TensorPortable")
+            driver = ROOT / "verifier/TensorMain.lean"
         elif binary64:
             visit("FloatMachine")
             driver = ROOT / "verifier/FloatMain.lean"
@@ -69,7 +82,7 @@ def verifier(*, bootstrap=False, binary64=False, kernel=False, seed=False, pipel
         def verify(bundle, entry, sources, contracts, observation=None, *,
                    wasm=None, elf=None, verilog=None, ptx=None, self_host=False):
             files = [(k, f) for k, f in (("elf", elf), ("verilog", verilog), ("ptx", ptx)) if f is not None]
-            if files and (len(files) != 1 or kernel or binary64 or wasm is not None or bundle is not None
+            if files and (len(files) != 1 or kernel or tensor or binary64 or wasm is not None or bundle is not None
                           or observation is not None or self_host):
                 raise ValueError("standalone artifact requires only scalar sources, contracts and an entry")
             if self_host and (not kernel or len(sources) != 1 or entry != "compile"):
@@ -77,6 +90,10 @@ def verifier(*, bootstrap=False, binary64=False, kernel=False, seed=False, pipel
             if kernel and (binary64 or contracts or bundle is not None or observation is not None or wasm is None):
                 raise ValueError("kernel review requires only sources, entry and Wasm")
             paths = [str(Path(p).absolute()) for p in [*sources, *contracts]]
+            if tensor:
+                if bundle is not None or contracts or observation is not None or wasm is None:
+                    raise ValueError("expected tensor sources and a standalone Wasm file")
+                return run(*flags, "--run", driver, entry, str(Path(wasm).absolute()), *paths)
             if self_host:
                 paths.append("self-host")
             if wasm is not None:
@@ -148,6 +165,8 @@ def main():
     parser.add_argument("--binary64", action="store_true")
     parser.add_argument("--kernel", action="store_true")
     parser.add_argument("--self-host", action="store_true")
+    parser.add_argument("--tensor", action="store_true",
+                        help="check resolved tensor sources against an entire Wasm module")
     parser.add_argument("--wasm")
     standalone = parser.add_mutually_exclusive_group()
     standalone.add_argument("--elf", help="standalone Linux x86-64 stack executable")
@@ -162,11 +181,16 @@ def main():
         args.kernel = True
         if len(args.sources) != 1 or args.entry != "compile":
             parser.error("--self-host requires one compiler source and the compile entry")
+    if args.tensor and args.kernel:
+        parser.error("--tensor cannot be combined with --kernel or --self-host")
     if args.kernel and (args.binary64 or args.contract or args.evidence is not None or
                         args.result is not None or args.arg or args.wasm is None):
         parser.error("--kernel requires only sources, entry and --wasm")
+    if args.tensor and (not args.wasm or args.binary64 or args.result is not None or args.arg
+                        or args.contract or args.evidence is not None):
+        parser.error("--tensor expects --wasm FILE, optional --entry and resolved sources only")
     target = next((k for k in ("elf", "ptx", "verilog") if getattr(args, k) is not None), None)
-    if target and (args.binary64 or args.kernel or args.evidence is not None or
+    if target and (args.binary64 or args.kernel or args.tensor or args.evidence is not None or
                    args.result is not None or args.arg or args.wasm is not None):
         parser.error(f"--{target} requires only scalar sources, contracts and an entry")
     if target is None and args.evidence is None and (args.wasm is None or (not args.binary64 and args.result is not None)):
@@ -179,6 +203,8 @@ def main():
     kind = "scalar" if obs is None else "observation"
     if args.kernel:
         kind = "self-host" if args.self_host else "kernel-wasm"
+    elif args.tensor:
+        kind = "tensor-wasm"
     elif args.binary64:
         kind = "binary64-wasm" if args.wasm is not None else "binary64"
         if args.evidence is None:
@@ -187,7 +213,7 @@ def main():
         kind = "direct-" + (target or "wasm")
     elif args.wasm is not None:
         kind += "-wasm"
-    with verifier(binary64=args.binary64, kernel=args.kernel) as verify:
+    with verifier(binary64=args.binary64, kernel=args.kernel, tensor=args.tensor) as verify:
         result = verify(args.evidence, args.entry, args.sources, args.contract, obs,
                         wasm=args.wasm, elf=args.elf, verilog=args.verilog, ptx=args.ptx, self_host=args.self_host)
     if result.returncode or not re.fullmatch(rf"TENET_ACCEPT {kind} [0-9]+\n", result.stdout):

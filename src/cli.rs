@@ -35,6 +35,7 @@ SATOR tools
   sator build foreign.sator ... --link file.o [--entry name] -o program
   sator c|header|rust file.sator ... [-o file]
   sator tensor file.sator --entry name -- row-major-values ...
+  sator build tensor.sator [--target host|cuda|wasm] [--entry name] [--verified] [-o file]
   sator cuda file.sator --entry name [-o file.cu]
   sator lean file.sator ... [--contract reviewed.sator]
   sator run file.sator ... [--entry name] [--stats] [--no-opt] [-- values...]
@@ -60,7 +61,8 @@ equiv checks the scalar backend certificate in Lean. certificate only emits it.
 --verified on scalar build or obj checks source, laws and emitted bytes in Lean.
 --verified on parallel nets checks the fork schedule for every reachable definition.
 Integer arguments are unsigned decimal words. Boolean arguments are 0 or 1.
-Tensor inputs use one comma-separated list of floats per argument.
+Tensor inputs use one comma-separated list per argument or --raw on built programs.
+Tensor verification checks the plan and portable Wasm bytes. Native code is outside the proof.
 Output files must be new. Use --contract file.sator for independent proof obligations.";
 
 type Result<T> = std::result::Result<T, String>;
@@ -102,6 +104,7 @@ struct Options {
     binary64: bool,
     kernel_wasm: bool,
     self_host: bool,
+    tensor_wasm: bool,
     wasm_file: Option<String>,
     standalone: Option<(Standalone, String)>,
     target: Option<String>,
@@ -143,9 +146,13 @@ impl Options {
                 }
                 "--self-host" if options.command == "verify" => {
                     options.self_host = true;
-                    options.kernel_wasm = true;
                 }
-                "--kernel" if options.command == "verify" => options.kernel_wasm = true,
+                "--kernel" if options.command == "verify" && !options.kernel_wasm => {
+                    options.kernel_wasm = true
+                }
+                "--tensor" if options.command == "verify" && !options.tensor_wasm => {
+                    options.tensor_wasm = true
+                }
                 "--elf" | "--verilog" | "--ptx" if options.command == "verify" => {
                     if options.standalone.is_some() {
                         return Err("expected one standalone artifact".into());
@@ -213,6 +220,8 @@ impl Options {
                 _ => options.inputs.push(arg),
             }
         }
+        // Resolve the implied kernel mode after parsing either flag order.
+        options.kernel_wasm |= options.self_host;
         if options.self_host && !options.explicit_entry {
             options.entry = "compile".into();
         }
@@ -305,11 +314,11 @@ fn output(o: &Options, text: String) -> Result<String> {
 }
 
 fn tensor_command(o: &Options, sources: &[(&str, &str)], session: &mut Session) -> Result<String> {
-    if o.verified || !o.contracts.is_empty() {
+    if !o.contracts.is_empty() {
         return Err("tensor methods do not support scalar proof contracts".into());
     }
     let m = tensor::parse(sources)?;
-    if o.command == "check" {
+    if o.command == "check" && !o.verified {
         return Ok(format!("checked {} tensor methods", m.functions().len()));
     }
     let f = if !o.explicit_entry && m.functions().len() == 1 {
@@ -317,8 +326,46 @@ fn tensor_command(o: &Options, sources: &[(&str, &str)], session: &mut Session) 
     } else {
         m.function(&o.entry)?
     };
+    let wasm = o.command == "build" && o.target.as_deref() == Some("wasm");
+    let prove = o.verified
+        || session.certify_build
+        || session.tensor_proof
+        || matches!(o.command.as_str(), "prove" | "equiv");
+    if o.no_opt && (wasm || prove || matches!(o.command.as_str(), "lean" | "certificate")) {
+        return Err("portable tensor verification and Wasm require the optimized schedule".into());
+    }
+    if prove && session.tensor.is_none() {
+        let review = f.review(sources)?;
+        review.proof.verify()?;
+        session.tensor = Some(review);
+    }
     match o.command.as_str() {
+        "prove" | "check" | "equiv" if o.output.is_none() => {
+            return Ok(format!("Lean verified the tensor plan, conditional output agreement and Wasm bytes for {}", f.name()))
+        }
+        "lean" | "certificate" | "equiv" => {
+            let review = match &session.tensor {
+                Some(review) => review,
+                None => &f.review(sources)?,
+            };
+            return output(o, review.proof.script().to_owned());
+        }
         "c" => return output(o, f.emit_c()?),
+        "build" if wasm => {
+            let out = o.output.as_deref().ok_or("Wasm build needs an output path")?;
+            return match &session.tensor {
+                Some(review) => write_file(out, &review.wasm, false),
+                None => write_file(out, &f.emit_wasm()?, false),
+            };
+        }
+        "build" if o.target.as_deref() == Some("cuda") => {
+            if o.no_opt {
+                return Err("CUDA does not support --no-opt".into());
+            }
+            let image = session.assemble(o, f.emit_ptx()?)?;
+            return opera::gpu_artifact(o, &f.emit_gpu_program(image)?);
+        }
+        "build" | "rust" => return opera::standalone(o, &f.emit_rust()?, false),
         "lib" | "obj" if opera::target(o) == "cuda" => {
             let image = session.assemble(o, f.emit_ptx()?)?;
             return opera::gpu_artifact(o, &f.emit_driver(image)?);
@@ -329,13 +376,17 @@ fn tensor_command(o: &Options, sources: &[(&str, &str)], session: &mut Session) 
         "run" | "tensor" => {}
         _ => {
             return Err(
-                "tensor modules support check, run, tensor, c, cuda, ptx, cubin, sass, obj and lib"
+                "tensor modules support check, run, tensor, build, prove, lean, certificate, equiv, rust, c, cuda, ptx, cubin, sass, obj and lib"
                     .into(),
             )
         }
     }
     if o.args.len() != f.inputs().len() {
-        return Err(format!("{} expects {} matrices", o.entry, f.inputs().len()));
+        return Err(format!(
+            "{} expects {} matrices",
+            f.name(),
+            f.inputs().len()
+        ));
     }
     match f.output().element {
         tensor::Element::F32 => tensor_values(o, f, |data| f.run(data)),
@@ -667,7 +718,7 @@ impl Tool {
         match self {
             Self::Sator=>HELP,
             Self::Opera=>"OPERA · SATOR compiler\n  opera build [file.sator | directory]\n  opera check [file.sator]\n  opera bootstrap [--verified opera/compiler.sator] -o compiler.wasm\n  opera help tools",
-            Self::Tenet=>"TENET · SATOR proof checker\n  tenet verify compiler.sator --self-host --wasm FILE\n  tenet verify file.sator ... --kernel --wasm FILE [--entry name]\n  tenet verify file.sator (--elf FILE | --verilog FILE | --ptx FILE) [--entry name] [--contract spec.sator]\n  tenet verify file.sator --wasm FILE [--entry name] [--contract spec.sator] [--binary64 --result N -- values...]\n  tenet verify file.sator ... [--binary64] [--wasm FILE] [--contract spec.sator] [--entry name] --evidence DIR [--result N -- values...]\n  tenet evidence file.sator ... [--binary64] [--contract spec.sator] [--entry name] [--no-opt] -o DIR\n  tenet prove [file.sator | directory] [--contract spec.sator]\n  tenet antt file.sator [--contract spec.sator] [-o checked.antt]\n  tenet equiv [file.sator] [--entry name]\n  tenet fpga [file.sator] [--entry name] [-o ice40.v]\n  tenet certificate file.sator [-o proof.lean]",
+            Self::Tenet=>"TENET · SATOR proof checker\n  tenet verify compiler.sator --self-host --wasm FILE\n  tenet verify file.sator ... --tensor --wasm FILE [--entry name]\n  tenet verify file.sator ... --kernel --wasm FILE [--entry name]\n  tenet verify file.sator (--elf FILE | --verilog FILE | --ptx FILE) [--entry name] [--contract spec.sator]\n  tenet verify file.sator --wasm FILE [--entry name] [--contract spec.sator] [--binary64 --result N -- values...]\n  tenet verify file.sator ... [--binary64] [--wasm FILE] [--contract spec.sator] [--entry name] --evidence DIR [--result N -- values...]\n  tenet evidence file.sator ... [--binary64] [--contract spec.sator] [--entry name] [--no-opt] -o DIR\n  tenet prove [file.sator | directory] [--contract spec.sator]\n  tenet antt file.sator [--contract spec.sator] [-o checked.antt]\n  tenet equiv [file.sator] [--entry name]\n  tenet fpga [file.sator] [--entry name] [-o ice40.v]\n  tenet certificate file.sator [-o proof.lean]",
             Self::Arepo=>"AREPO · SATOR local package manager\n  arepo new NAME\n  arepo list [directory]\n  arepo check [directory]\n  arepo build [directory]"
         }
     }
@@ -710,6 +761,8 @@ struct Session {
     laws: Option<tenet::Obligations>,
     checked: Option<tenet::Translations>,
     indexed: Option<tenet::indexed::Procedure>,
+    tensor: Option<tensor::Review>,
+    tensor_proof: bool,
     use_antt: bool,
     verified_antt: Option<String>,
     certify_build: bool,
@@ -726,6 +779,8 @@ impl Session {
             laws: None,
             checked: None,
             indexed: None,
+            tensor: None,
+            tensor_proof: false,
             use_antt: false,
             verified_antt: None,
             certify_build: false,
