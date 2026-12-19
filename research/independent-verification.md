@@ -25,8 +25,16 @@ means no verdict of acceptance. An unsupported feature, an exhausted budget
 or a failed proof search does not establish a counterexample.
 
 To separate the reviewer from the producer executable, run the same Lean
-driver from a separately reviewed checkout. Python stages the trusted modules
-in a fresh directory. This path requires no Rust binary.
+driver from a separately reviewed checkout. Python stages the trusted modules,
+the selected Lean driver and, when requested, the candidate emitter in a
+fresh directory before compiling the model. Repeated reviews in that
+context use those copies. This path requires no Rust binary.
+
+Keep the checkout trusted throughout the run. Staging reads files
+sequentially. OPERA sources, runtime and hardware templates may still be
+read from the checkout during a review. The snapshot prevents reloading a
+changed Lean driver after the model was built. It does not authenticate a
+checkout or lock all inputs.
 
 ```sh
 python3 tools/verify.py examples/adder/ripple.sator \
@@ -1006,6 +1014,32 @@ checks both against Lean. It also substitutes a different valid binary
 with the same output on one input. The [isolated test](../tools/check_direct64.py)
 rebuilds the compiler and checks its output with an empty PATH after
 creating the initial compiler.
+
+### U32 shifts in binary64 kernels
+
+[FloatShift.lean](../proof/FloatShift.lean) relates the source word
+operation to the Wasm opcode and stack step, the decoded x86 integer
+group, the PTX lane operation and one ROM instruction. For every pair of
+U32 operands, the low five bits of the count determine the shift.
+`masked_text` fixes the register conversions, mask and PTX spelling.
+`masked_lane` shows that masking before a clamping shift agrees with the
+lane model. The `rotation` theorem proves the word identity used by
+[the example](../examples/shifts64/main.sator) for every low word, high
+word and count, including wrapped subtraction.
+
+These lemmas concern individual operations and a word expression. The
+full mixed F64/U32 program and contract still require a concrete invocation.
+The PTX assembler, driver, physical processors and FPGA toolchain remain
+outside the proof. The reviewer trusts its own Verilog library. It checks
+the emitted text and executes the ROM model without executing supplied code.
+
+`python3 tools/check_shift64.py target/debug/tenet` on x86-64 Linux
+rebuilds OPERA twice, compares the Wasm to Rust's output, runs synthetic
+vectors on Wasm and ELF, simulates RTL and synthesized iCE40 cells, and
+checks independent mutations. With count 32, an alternate program passes
+the same law on the same input. TENET must reject even its valid evidence
+when paired with the original source. The PTX simulator separately checks
+that removing the mask changes results.
 
 ### Checking binary64 Linux executables
 
