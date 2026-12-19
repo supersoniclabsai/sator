@@ -165,7 +165,7 @@ def replay (c : Candidate) (raw : Octets) : String := Id.run do
   s := s ++ "theorem replayed : Replay ts src dst plan raw " ++ quoteList id claims ++
     " := ⟨preservation,payload," ++ evidence ++ "⟩\n"
   return s ++ "open Lean\nrun_cmd do
-  for decl in [`replayed, `Sator.Verdict.accepted_sound, `Sator.Bootstrap.module_sound, `Sator.Observation.observation_sound] do
+  for decl in [`replayed, `Sator.Verdict.accepted_sound, `Sator.Bootstrap.module_sound, `Sator.Observation.observation_sound, `Sator.Observation.backend_bytes] do
     unless (← getEnv).contains decl do throwError \"missing theorem\"
     for ax in ← Lean.collectAxioms decl do
       unless [`propext, `Classical.choice, `Quot.sound].contains ax do

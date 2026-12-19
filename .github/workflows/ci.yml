@@ -68,6 +68,8 @@ jobs:
           python3 tools/check_bootstrap.py target/debug/tenet
       - name: Check observed scalar results and argument boundaries
         run: python3 tools/check_observation.py target/debug/tenet
+      - name: Execute accepted register and stack bundles across backends
+        run: python3 tools/check_execution.py target/debug/tenet
       - name: Check induction and reject invalid proofs
         run: python3 tools/check_induction.py
       - name: Check WebAssembly, RTL and simulated iCE40 cells

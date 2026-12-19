@@ -90,8 +90,11 @@ for narrow unsigned types and applies the source masks in the method.
 
 [Observation.observation_sound](../proof/Observation.lean) proves that an
 accepted word is well typed and equals both the independently elaborated
-source result and the target schedule result on those arguments. This
-checks the value of one completed invocation. It does not attest that a
+source result and the target schedule result on those arguments.
+`Observation.backend_bytes` specializes the artifact agreement proof to
+that word, including the native body, net, Wasm decoder, C ABI, RTL
+and an active PTX lane with the corresponding inputs. The answer is
+encoded as four little-endian bytes. This checks one completed invocation. It does not attest that a
 particular CPU or GPU executed the code, check execution traces, establish
 termination of the runtime, or validate the reported runtime counters.
 
@@ -193,6 +196,7 @@ Keep the original inputs and the verifier under independent control.
 ```sh
 python3 tools/check_verdict.py target/debug/tenet
 python3 tools/check_observation.py target/debug/tenet
+python3 tools/check_execution.py target/debug/tenet
 python3 tools/proofs.py --core
 ```
 
@@ -202,3 +206,15 @@ contract, swaps their evidence, forges the source snapshot, then rebinds the
 proof to force a semantic comparison. It also changes each artifact, each IR,
 the original source, contract and proof separately, and tests unsupported
 features. The CI verification job runs these commands.
+
+The [execution test](../tools/check_execution.py) builds two fresh bundles
+for the ripple adder. One uses register allocation and the other uses
+the stack emitter. After a successful independent verdict, it checks the
+actual ELF executable, linked ELF object, compiled C, WebAssembly and RTL
+simulation from that same bundle on all 512 combinations of narrow inputs.
+The CI command requires Linux x86-64, Python 3, Node, a C compiler and
+Icarus Verilog. Cross-host runs can use `--linux-container python:3.12-slim`
+with a local Docker image supporting x86-64 execution and Zig installed
+on the host. The execution test runs code and is intended for the trusted
+repository example. A reviewer checking untrusted evidence should use
+`tools/verify.py` alone.
