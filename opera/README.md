@@ -142,6 +142,37 @@ keeps only the three Wasm paths in the module and rebuilds device writers
 from separate sources. Both require a reviewed checkout or embedded
 reviewer. See [what remains trusted](../research/independent-verification.md#unified-device-review).
 
+## Checked four-target builds
+
+Use the [portable compiler](#portable-compiler-with-device-writers)
+to build a fresh directory. The build needs Python, Lean and a reviewed
+checkout. OPERA runs inside the Lean machine. The command writes
+`app.wasm`, `app.elf`, `app.ptx` and `app.v` only after a joint verdict.
+
+```sh
+export SATOR_LEAN="$(elan which lean)"
+python3 tools/compile_sator.py examples/linked/main.sator --contract examples/linked/spec.sator \
+  --unified-wasm portable.wasm --all-targets -o linked
+target/debug/tenet verify examples/linked/main.sator --contract examples/linked/spec.sator \
+  --unified-wasm portable.wasm --wasm linked/app.wasm --all-targets linked/app.elf linked/app.ptx linked/app.v
+```
+
+Scalar laws are proved for all modeled inputs. To check one recursive
+F64 invocation, provide its arguments and expected result. The second
+command repeats the review without the Rust launcher.
+
+```sh
+python3 tools/compile_sator.py examples/checked64/tree.sator --binary64 --contract examples/checked64/spec.sator \
+  --result 33153 --arg 257 --arg 1.0000000000000002 --unified-wasm portable.wasm --all-targets -o tree
+python3 tools/verify.py examples/checked64/tree.sator --binary64 --contract examples/checked64/spec.sator \
+  --result 33153 --arg 257 --arg 1.0000000000000002 --unified-wasm portable.wasm \
+  --wasm tree/app.wasm --all-targets tree/app.elf tree/app.ptx tree/app.v
+```
+
+For [universal F64 arithmetic](../research/independent-verification.md#universal-binary64-arithmetic-translations)
+use `--binary64 --all-inputs` without contracts, observations or arguments.
+See the [joint guarantee and trust boundary](../research/independent-verification.md#joint-portable-review).
+
 ## One compiler module for three Wasm targets
 
 The [SATOR driver](driver.sator) joins the bootstrap compiler, linked

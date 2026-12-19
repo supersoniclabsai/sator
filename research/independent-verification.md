@@ -423,14 +423,14 @@ show that both invocations reproduce the expected outputs, including
 the reader input, reader return, writer input and writer return of the
 device invocation. The second execution can reuse the first fixed-point
 check because both the compiler source and its bytes are identical.
-`observe` alone is insufficient. Both launchers require the full first
+`observe` alone is insufficient. Single-device requests require the full first
 verdict and still check the separate writer and the direct artifact.
 The [synthetic fault test](../tools/check_portable_fault.py) changes a
 comment before the scalar reader only during device compilation. The
 mutant reproduces itself and both application files remain unchanged.
 
-[Portable.scalar_artifacts and Portable.binary64_artifacts](../proof/OperaPortableTargets.lean)
-combine the three device reviews with a common application Wasm and
+[Portable.scalar_artifacts](../proof/OperaPortableScalar.lean) and
+[Portable.binary64_artifacts](../proof/OperaPortableFloat.lean) combine the three device reviews with a common application Wasm and
 compiler. Each device execution must observe the same linked MIR or the
 same F64 Wasm at its writer input. The scalar theorem relates modeled
 results on typed inputs for an active lane with matching input columns.
@@ -471,6 +471,51 @@ x86-64 results, PTX register execution and the circuit ROM model.
 Only the supplied invocation is covered. This leaves OS loading,
 the host floating-point environment, a GPU driver, HDL synthesis,
 physical routing and actual devices outside the theorem.
+
+### Joint portable review
+
+[Checked four-target builds](../opera/README.md#checked-four-target-builds)
+and `tenet verify --all-targets ELF PTX VERILOG` use the same joint checks.
+The caller supplies one source, the complete portable compiler, an entry
+and optionally up to 63 contract files. Verification additionally requires
+the application Wasm and all three device files in the indicated order.
+Both launchers use a single read of each input and one compiler identity.
+
+* [reviewScalar_sound](../proof/OperaScalarReview.lean) ties the compiler's
+  four observed MIR transfers to one independently read entry. Its
+  `Evidence` hypothesis covers precisely the laws in the returned book.
+  The [driver](../verifier/PortableScalarMain.lean) requires the same
+  [kernel proof replay](../proof/ScalarReplay.lean) as ordinary scalar
+  verification. No compiler-supplied tactic, identifier or proof script
+  is interpolated. On typed inputs, the native stack payload, decoded
+  Wasm, PTX active lane with matching columns and combinational RTL model
+  agree on the encoded result.
+* [reviewCall_sound](../proof/OperaCallReview.lean) binds the original
+  arguments and result to the same decoded Wasm, ELF, PTX schedule and
+  circuit ROM. Every F64 contract holds **at this invocation**. The
+  independent reader rejects unsupported methods. The separate
+  `--all-inputs` mode below is restricted to six direct operations.
+
+For a build, [candidate_sound](../proof/OperaCandidate.lean) checks
+the portable module against the reviewed compiler before running its
+decoded instructions. It proves the private bytes preserve each compiler
+result plus the supplied suffix, which is empty except for the F64 RTL
+library. The [emitter](../verifier/PortableEmit.lean) cannot authorize
+publication. Each candidate goes back through the same joint review,
+including self-reproduction, the embedded writer transfers and exact
+artifact checks. The separate writer rebuild used for single-device
+reviews is outside this path.
+
+Trust the reviewed language readers, arithmetic and target models,
+compiler source assembly, law quotation and proof launcher, Lean
+execution and kernel, fixed RTL files, private storage and host file I/O.
+The files are published in a new directory after acceptance. Publication
+does not guarantee crash atomicity or prevent subsequent replacement.
+The proof excludes unrelated compiler inputs, native OS startup and I/O,
+GPU drivers, assembly of PTX, HDL synthesis and physical hardware.
+[Substitution tests](../tools/check_joint_contracts.py) use synthetic
+changes to each input. [Build tests](../tools/check_joint_build.py)
+compare outputs with Node and require rejection before publication.
 
 ## Universal binary64 arithmetic translations
 

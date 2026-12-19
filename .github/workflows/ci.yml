@@ -124,6 +124,24 @@ jobs:
         if: matrix.family == 'binary64'
         run: python3 tools/check_ptx_all_inputs.py target/debug/tenet
 
+  joint-contracts:
+    name: Portable contracts and publication / ${{ matrix.family }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [scalar, binary64, universal]
+    steps:
+      - *review-checkout
+      - *review-tools
+      - *review-build
+      - name: Reject wrong sources, contracts, invocations and artifact substitutions
+        if: matrix.family != 'universal'
+        run: python3 tools/check_joint_contracts.py target/debug/tenet ${{ matrix.family }}
+      - name: Compare checked publication without Node on PATH to standalone Node output
+        run: python3 tools/check_joint_build.py target/debug/tenet ${{ matrix.family }}
+
   universal-targets:
     name: All F64 inputs / ${{ matrix.target }}
     runs-on: ubuntu-24.04

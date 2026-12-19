@@ -288,8 +288,11 @@ checks direct F64 addition, subtraction, multiplication, division,
 minimum and maximum for every input pair. It checks Wasm alone or with
 a matching Linux x86-64 ELF, PTX or Verilog file. With the
 [portable compiler](opera/README.md#portable-compiler-with-device-writers),
-`--all-targets ELF PTX VERILOG` checks all four outputs and the compiler
-traces together in Lean.
+[`--all-targets ELF PTX VERILOG`](opera/README.md#checked-four-target-builds)
+checks all four outputs and the compiler traces together in Lean. The
+same option also supports linked scalar laws and a concrete binary64
+invocation with contracts. Use `compile_sator.py --all-targets` to build
+a checked directory with all four files.
 
 ### What Lean checks
 
