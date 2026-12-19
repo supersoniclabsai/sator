@@ -1,5 +1,6 @@
-"""Run OPERA in Lean and publish only a TENET-checked Wasm module."""
+"""Run OPERA in Lean and publish only a TENET-checked Wasm module or Linux x86-64 executable."""
 import argparse
+import os
 from pathlib import Path
 import re
 import tempfile
@@ -12,7 +13,9 @@ def main():
     parser.add_argument("source", type=Path)
     parser.add_argument("--entry", default="main")
     parser.add_argument("--contract", type=Path, action="append", default=[])
-    parser.add_argument("--binary64", action="store_true")
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument("--binary64", action="store_true")
+    target.add_argument("--elf", action="store_true", help="emit a scalar Linux x86-64 executable")
     parser.add_argument("--result")
     parser.add_argument("--arg", action="append", default=[])
     parser.add_argument("-o", required=True, type=Path, dest="output")
@@ -23,7 +26,7 @@ def main():
         parser.error("provide --result and any --arg values only with --binary64, which requires --result")
     if len(args.contract) >= 64:
         parser.error("expected at most 63 contracts")
-    mode = "binary64" if args.binary64 else "linked"
+    mode = "elf" if args.elf else "binary64" if args.binary64 else "linked"
     observation = (args.result, args.arg) if args.binary64 else None
     with tempfile.TemporaryDirectory(prefix="opera-") as tmp:
         # Both readers see identical bytes even if the original path changes.
@@ -41,16 +44,23 @@ def main():
         program, *contracts = paths
         with verifier(pipeline=True) as compile_source:
             data = compile_source(program, args.entry, mode, contracts)
-        candidate = Path(tmp, "program.wasm")
+        candidate = Path(tmp, "program.elf" if args.elf else "program.wasm")
         candidate.write_bytes(data)
         with verifier(binary64=args.binary64) as check:
-            result = check(None, args.entry, [program], contracts, observation, wasm=candidate)
-        kind = "direct-binary64-wasm" if args.binary64 else "direct-wasm"
+            if args.elf:
+                result = check(None, args.entry, [program], contracts, elf=candidate)
+                kind = "direct-elf"
+            else:
+                result = check(None, args.entry, [program], contracts, observation, wasm=candidate)
+                kind = "direct-binary64-wasm" if args.binary64 else "direct-wasm"
         if result.returncode or not re.fullmatch(rf"TENET_ACCEPT {kind} [0-9]+\n", result.stdout):
             raise SystemExit(result.stdout or "missing TENET verdict")
     try:
         with args.output.open("xb") as output:
             output.write(data)
+            if args.elf and os.name == "posix":
+                output.flush()
+                os.fchmod(output.fileno(), 0o700)
     except OSError as error:
         raise SystemExit(str(error)) from error
     print(result.stdout, end="")

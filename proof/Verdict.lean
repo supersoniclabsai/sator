@@ -267,6 +267,45 @@ theorem direct_sound {i : Input} {book : Book} {root : Method} {image : Octets}
   exact WasmBytes.concrete_result image (bytes root.name) root.types root.body.code
     root.body.output ρ file name params slots checked out args
 
+/-- Flat Linux x86-64 image. Reconstruct the stack schedule, all argument
+    checks, the terminal write/exit stub and the complete ELF headers. -/
+def elfGate (book : Book) (root : Method) (image : Octets) : Bool :=
+  let raw := machineBytes root.body
+  let slots := root.types.length + root.body.code.length
+  (book.defs ++ book.laws).all wellTyped && wellTyped root &&
+  ready root.body && decide (slots ≤ 1008) && decide (root.types.length ≤ 127) &&
+  decide (raw.length < 2^30) && image == Startup.file false root.types slots raw
+
+def DirectElf (i : Input) (book : Book) (root : Method) (image : Octets) : Prop :=
+  VerifySource.read i.sources i.contracts = .ok book ∧
+  book.defs.find? (·.name == i.entry) = some root ∧
+  elfGate book root image ∧ Evidence (book.laws.map claim)
+
+def LinuxImage (m : Method) (file : Octets) : Prop :=
+  let slots := m.types.length + m.body.code.length
+  let raw := machineBytes m.body
+  file = Startup.file false m.types slots raw ∧
+  4 * slots ≤ Startup.frame false slots ∧ Startup.frame false slots < 4096 ∧
+  Artifacts.RunsImage false m.types m.body m.body .stack raw file
+
+theorem elf_sound {i : Input} {book : Book} {root : Method} {image : Octets}
+    (ok : DirectElf i book root image) :
+    VerifySource.read i.sources i.contracts = .ok book ∧
+    book.defs.find? (·.name == i.entry) = some root ∧
+    (∀ m ∈ book.laws, Holds (Models (CAbi.context m.types)) m.body) ∧
+    LinuxImage root image := by
+  obtain ⟨origin,entry,gateOK,laws⟩ := ok
+  simp only [elfGate,Bool.and_eq_true,beq_iff_eq,decide_eq_true_eq] at gateOK
+  obtain ⟨⟨⟨⟨⟨⟨_,typedRoot⟩,frame⟩,slots⟩,arity⟩,size⟩,file⟩ := gateOK
+  have valid : Valid root.types root.out root.body root.body :=
+    ⟨typedRoot,typedRoot,frame,fun _ _ => rfl⟩
+  obtain ⟨_,lower,upper,_⟩ := Startup.frame_ok false _ slots
+  refine ⟨origin,entry,fun m hm => law_sound laws (claim m) (List.mem_map.mpr ⟨m,hm,rfl⟩),
+          file,lower,upper,?_⟩
+  exact Artifacts.image valid (plan := .stack) rfl size arity file.symm
+
+#print axioms elf_sound
+
 #print axioms direct_sound
 
 #print axioms external_wasm_sound
