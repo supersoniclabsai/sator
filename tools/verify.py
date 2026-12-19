@@ -27,9 +27,10 @@ def verifier(
     kernel=False,
     seed=False,
     pipeline=False,
+    portable=False,
     tensor=False,
 ):
-    if sum((bootstrap, binary64, kernel, seed, pipeline, tensor)) > 1:
+    if sum((bootstrap, binary64, kernel, seed, pipeline, portable, tensor)) > 1:
         raise ValueError("choose only one verifier model")
     lean = os.environ.get("SATOR_LEAN", "lean")
     if os.path.dirname(lean):
@@ -61,7 +62,12 @@ def verifier(
                 visit(dep)
             modules.append(re.sub(r"^(import |#print ).*$", "", source, flags=re.M))
 
-        if pipeline:
+        if portable:
+            visit("OperaFiles")
+            visit("OperaReview")
+            driver = ROOT / "verifier/PortableMain.lean"
+        elif pipeline:
+            visit("OperaFiles")
             visit("OperaPortable")
             driver = ROOT / "verifier/CompileMain.lean"
         elif seed:
@@ -237,7 +243,13 @@ def verifier(
                 raise SystemExit("unexpected compiler response")
             return data
 
-        if pipeline:
+        def review_portable(source, entry, compiler, wasm, elf, ptx, verilog):
+            files = [str(Path(p).absolute()) for p in (compiler, wasm, elf, ptx, verilog)]
+            return run(*flags, "--run", driver, ROOT / "opera", str(Path(source).absolute()), entry, *files)
+
+        if portable:
+            yield review_portable
+        elif pipeline:
             yield compile_source
         elif seed:
             yield make_seed
@@ -262,6 +274,8 @@ def main():
                         help="check resolved tensor sources against an entire Wasm module")
     parser.add_argument("--wasm")
     standalone = parser.add_mutually_exclusive_group()
+    standalone.add_argument("--all-targets", nargs=3, metavar=("ELF", "PTX", "VERILOG"),
+                            help="check all four portable F64 outputs in a single Lean verdict")
     standalone.add_argument("--elf", help="standalone Linux x86-64 stack executable")
     standalone.add_argument("--verilog", help="combinational scalar or sequential binary64 Verilog")
     standalone.add_argument("--ptx", help="integer or binary64 PTX batch kernel")
@@ -307,6 +321,15 @@ def main():
         parser.error("--binary64 requires --result")
     if args.arg and args.result is None:
         parser.error("--arg requires --result")
+    if args.all_targets:
+        if not args.all_inputs or not args.unified_wasm:
+            parser.error("--all-targets requires --all-inputs and --unified-wasm")
+        with verifier(portable=True) as review:
+            result = review(args.sources[0], args.entry, args.unified_wasm, args.wasm, *args.all_targets)
+        if result.returncode or result.stdout != "TENET_ACCEPT portable-binary64-all-inputs 0\n":
+            raise SystemExit(result.stdout or "missing joint portable verdict")
+        print(result.stdout, end="")
+        return
     obs = None if args.result is None else (args.result, args.arg)
     kind = "scalar" if obs is None else "observation"
     if args.kernel:

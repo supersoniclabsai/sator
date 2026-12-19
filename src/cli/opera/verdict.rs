@@ -20,10 +20,17 @@ fn absolute(path: &str) -> Result<String> {
 /// and supplied application it matched into the private review directory.
 /// The ordinary direct verifier then reads just those copies.
 fn unified(o: &Options, compiler: &str, wasm: &str, files: &[String]) -> Result<usize> {
-    let reviewer = Reviewer::with_model(
-        tenet::unified_model(),
-        include_str!("../../../verifier/CompileMain.lean"),
-    )?;
+    let reviewer = if o.all_targets.is_some() {
+        Reviewer::with_model(
+            tenet::portable_model(),
+            include_str!("../../../verifier/PortableMain.lean"),
+        )?
+    } else {
+        Reviewer::with_model(
+            tenet::unified_model(),
+            include_str!("../../../verifier/CompileMain.lean"),
+        )?
+    };
     let root = reviewer.stage.0.join("review");
     fs::create_dir(&root).map_err(|e| e.to_string())?;
     macro_rules! stage_sources {
@@ -47,6 +54,29 @@ fn unified(o: &Options, compiler: &str, wasm: &str, files: &[String]) -> Result<
         "elf64.sator",
         "rtl64.sator",
     );
+    let seed = absolute(compiler)?;
+    let module = absolute(wasm)?;
+    if let Some([elf, ptx, verilog]) = &o.all_targets {
+        stage_sources!("fpu64.v", "rtl64.v");
+        let response = reviewer.invoke(&[
+            "-M4096",
+            "-DwarningAsError=true",
+            "--run",
+            "Main.lean",
+            "review",
+            &files[0],
+            &o.entry,
+            &seed,
+            &module,
+            &absolute(elf)?,
+            &absolute(ptx)?,
+            &absolute(verilog)?,
+        ])?;
+        if response.replace("\r\n", "\n") != "TENET_ACCEPT portable-binary64-all-inputs 0\n" {
+            return Err("missing joint portable verdict".into());
+        }
+        return Ok(0);
+    }
     let mode = if let Some((target, _)) = o.standalone {
         use crate::cli::Standalone;
         if o.binary64 && matches!(target, Standalone::Verilog) {
@@ -65,8 +95,6 @@ fn unified(o: &Options, compiler: &str, wasm: &str, files: &[String]) -> Result<
     } else {
         "linked"
     };
-    let seed = absolute(compiler)?;
-    let module = absolute(wasm)?;
     let mut args = vec![
         "-M4096",
         "-DwarningAsError=true",
@@ -128,6 +156,11 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
         return Err(
             "expected tenet verify file.sator [--contract spec.sator] --evidence DIR".into(),
         );
+    }
+    if o.all_targets.is_some()
+        && (!o.all_inputs || o.unified_wasm.is_none() || o.standalone.is_some())
+    {
+        return Err("--all-targets ELF PTX VERILOG requires --all-inputs and --unified-wasm without a separate target".into());
     }
     if o.all_inputs
         && (!o.binary64
@@ -255,6 +288,12 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
         ));
     }
     if o.all_inputs {
+        if o.all_targets.is_some() {
+            return Ok(format!(
+                "verified binary64 {} for all pairs of F64 input bits (portable OPERA, Wasm, modeled ELF, PTX lanes and Verilog ROM)",
+                o.entry
+            ));
+        }
         let scope = match o.standalone {
             Some((crate::cli::Standalone::Ptx, _)) => "direct Wasm and modeled PTX batch lanes",
             Some((crate::cli::Standalone::Verilog, _)) => "direct Wasm and modeled Verilog ROM",
