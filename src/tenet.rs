@@ -16,7 +16,7 @@ pub struct Obligations {
     pub(crate) audits: Vec<String>,
 }
 
-fn op_name(op: Op) -> &'static str {
+pub(crate) fn op_name(op: Op) -> &'static str {
     match op {
         Op::Add => "add",
         Op::Sub => "sub",
