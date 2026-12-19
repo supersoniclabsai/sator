@@ -515,6 +515,15 @@ is preserved and unrelated words are unchanged. The zero-fill fast path
 assumes the new cells were zero, as in fresh Wasm memory with a bump
 allocator. The model assumes aligned, writable word storage and uses
 the fixed block structure and instruction subset of these helpers.
+
+[KernelAllocations](../proof/KernelAllocations.lean) extends this result
+to finite sequences of calls with no intervening stores. Given an aligned
+cursor and a zeroed free region, `sequence_ok` proves that every checked
+read of every earlier vector still sees its original fill value in bounds
+and traps out of bounds. The remaining free region stays zeroed.
+`sequence_overflow` proves failure when the total including length words
+exceeds capacity. It makes no rollback claim about earlier allocations.
+
 The [engine test](../tools/check_kernel_memory.mjs) reads every element
 of synthetic vectors including exact-capacity allocations and checks
 overflow traps.
