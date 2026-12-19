@@ -30,19 +30,19 @@ theorem group_bound {actions : List Charge}
   omega
 
 theorem work_bound {n cost : Nat} (rows : n ≤ 1048576) (units : cost ≤ 65536) :
-    n * cost ≤ 2^36 ∧ n * cost < 2^64 ∧ n * cost / 262144 ≤ 262144 := by
+    n * cost ≤ 2^36 ∧ n * cost < 2^64 ∧ n * cost / 1500000 ≤ 45812 := by
   have := Nat.mul_le_mul rows units
   omega
 
 theorem work_u64 {n cost : UInt64} (rows : n.toNat ≤ 1048576) (units : cost.toNat ≤ 65536) :
-    (n * cost / 262144).toNat = n.toNat * cost.toNat / 262144 := by
+    (n * cost / 1500000).toNat = n.toNat * cost.toNat / 1500000 := by
   rw [UInt64.toNat_div, UInt64.toNat_mul, Nat.mod_eq_of_lt (work_bound rows units).2.1,
-      show (262144 : UInt64).toNat = 262144 by decide]
+      show (1500000 : UInt64).toNat = 1500000 by decide]
 
 /-- On an empty input the caller returns directly. On a nonempty input,
     slots include the caller. The actual block count may be smaller. -/
 def team (limit n cost : Nat) :=
-  if n = 0 then 1 else min limit (min n (max 1 (n * cost / 262144)))
+  if n = 0 then 1 else min limit (min n (max 1 (n * cost / 1500000)))
 
 def grain (limit n cost : Nat) :=
   if n = 0 then 0 else Threading.ceilDiv n (team limit n cost)
@@ -93,7 +93,7 @@ theorem slots (valid : 0 < limit) (live : 0 < n) :
   omega
 
 theorem parallel_iff (limit n cost : Nat) :
-    1 < team limit n cost ↔ 1 < limit ∧ 1 < n ∧ 524288 ≤ n * cost := by
+    1 < team limit n cost ↔ 1 < limit ∧ 1 < n ∧ 3000000 ≤ n * cost := by
   unfold team
   split
   · subst n
@@ -101,7 +101,7 @@ theorem parallel_iff (limit n cost : Nat) :
   · omega
 
 theorem work_per_slot (many : 1 < team limit n cost) :
-    team limit n cost * 262144 ≤ n * cost := by
+    team limit n cost * 1500000 ≤ n * cost := by
   unfold team at *
   split at many
   · contradiction
@@ -225,7 +225,7 @@ theorem unpublished (status : List Bool) (x : α) (failed : false ∈ status) :
     Threading.publish status x = none :=
   Threading.worker_failure status x failed
 
-example : team 32 513 16384 = 32 ∧ grain 32 513 16384 = 17 ∧ count 32 513 16384 = 31 := by
+example : team 64 3201 30000 = 64 ∧ grain 64 3201 30000 = 51 ∧ count 64 3201 30000 = 63 := by
   decide
 
 #print axioms group_bound
