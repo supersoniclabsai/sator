@@ -118,9 +118,9 @@ theorem build_sound {reader src entry : String} {writer : Option String} {bytes 
     simp only [eq_of_beq eq]
     first | exact compiled | exact stage_sound compiled
 
-/-- Link the executed lower64 reader to the PTX writer. Keep both byte
+/-- Link the executed lower64 reader to the PTX or RTL writer. Keep both byte
     sequences so the verifier can check the exact intermediate as well. -/
-def gpu (reader writer src entry : String) (contracts : List String) :
+def device64 (reader writer src entry : String) (contracts : List String) :
     R (List UInt8 × List UInt8) :=
   match build reader none src entry contracts with
   | .error e => .error e
@@ -129,13 +129,13 @@ def gpu (reader writer src entry : String) (contracts : List String) :
     | .error e => .error e
     | .ok file =>
       let bytes := file.map UInt8.ofNat
-      if bytes.map UInt8.toNat == file then .ok (wasm,bytes) else .error "non-byte PTX output"
+      if bytes.map UInt8.toNat == file then .ok (wasm,bytes) else .error "non-byte device output"
 
-theorem gpu_sound {reader writer src entry : String} {wasm image : List UInt8}
-    {contracts : List String} (ok : gpu reader writer src entry contracts = .ok (wasm,image)) :
+theorem device64_sound {reader writer src entry : String} {wasm image : List UInt8}
+    {contracts : List String} (ok : device64 reader writer src entry contracts = .ok (wasm,image)) :
     Ran reader "lower64" (request src entry) (wasm.map UInt8.toNat) ∧
     Ran writer "compile" (wasm.map UInt8.toNat) (image.map UInt8.toNat) := by
-  unfold gpu at ok
+  unfold device64 at ok
   split at ok
   · contradiction
   rename_i module compiled
@@ -150,5 +150,14 @@ theorem gpu_sound {reader writer src entry : String} {wasm image : List UInt8}
   refine ⟨build_sound compiled,?_⟩
   rw [eq_of_beq same]
   exact stage_sound emitted
+
+
+abbrev gpu := device64
+
+theorem gpu_sound {reader writer src entry : String} {wasm image : List UInt8}
+    {contracts : List String} (ok : gpu reader writer src entry contracts = .ok (wasm,image)) :
+    Ran reader "lower64" (request src entry) (wasm.map UInt8.toNat) ∧
+    Ran writer "compile" (wasm.map UInt8.toNat) (image.map UInt8.toNat) := by
+  exact device64_sound ok
 
 end Sator.OperaPipeline

@@ -1,6 +1,6 @@
 import OperaPipeline
 import Verdict
-import FloatPtxFile
+import FloatCircuitFile
 
 /-! Compose the two isolated stages on the same source, contracts and raw
     module. The launcher must preserve those values across the I/O boundary. -/
@@ -100,5 +100,28 @@ theorem gpu_application {reader writer src entry out : String} {contracts inputs
       Gpu.file entry p = some (image.map UInt8.toNat) ∧
       Gpu.run p c.args = some (Gpu.raw (Machine.expected c)) :=
   ⟨gpu_sound compiled,Gpu.sound checked⟩
+
+open FloatSource in
+theorem circuit_application {reader writer src entry out : String} {contracts inputs : List String}
+    {wasm image : List UInt8} {library : List Nat} {c : Candidate}
+    (compiled : device64 reader writer src entry contracts = .ok (wasm,image))
+    (checked : Circuit.Direct library ⟨[src],contracts,entry,inputs⟩ c out
+      (wasm.map UInt8.toNat) (image.map UInt8.toNat ++ library)) :
+    Ran reader "lower64" (KernelSource.Web.Machine.request src entry) (wasm.map UInt8.toNat) ∧
+    read [src] contracts = .ok c.program ∧ arguments c.entry inputs = some c.args ∧
+    Web.image c.program entry c.id = some (wasm.map UInt8.toNat) ∧
+    applyMethod c.program.defs c.entry c.args = .ok c.value ∧
+    Machine.runModule (wasm.map UInt8.toNat) entry c.args = some (Machine.expected c) ∧
+    Machine.reported c.entry.decl.ret out = some (Machine.expected c) ∧
+    (∀ l ∈ c.program.laws, l.decl.args.map Prod.snd = c.entry.decl.args.map Prod.snd ∧
+      applyMethod c.program.defs l c.args = .ok 1) ∧
+    ∃ p, Circuit.build entry (wasm.map UInt8.toNat) = some p ∧
+      Circuit.wrapper entry p = image.map UInt8.toNat ∧
+      Ran writer "compile" (wasm.map UInt8.toNat) (Circuit.wrapper entry p) ∧
+      Circuit.run p c.args = some (Gpu.raw (Machine.expected c)) := by
+  obtain ⟨front,back⟩ := device64_sound compiled
+  obtain ⟨srcOK,args,web,value,vm,reported,laws,p,plan,file,result⟩ := Circuit.sound checked
+  have same := List.append_cancel_right file
+  exact ⟨front,srcOK,args,web,value,vm,reported,laws,p,plan,same,same.symm ▸ back,result⟩
 
 end Sator.OperaPipeline
