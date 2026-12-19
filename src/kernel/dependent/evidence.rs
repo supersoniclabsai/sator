@@ -29,17 +29,7 @@ impl Term {
 
     // Word observations are modular, including substituted arguments.
     // A separate fit premise is needed to use an exact size operation.
-    pub(super) fn binary(op: &str, mut a: Self, mut b: Self) -> Option<Self> {
-        if let (Self::Number(x), Self::Number(y)) = (&a, &b) {
-            match op {
-                "+" => return Some(Self::Number(x.wrapping_add(*y))),
-                "*" => return Some(Self::Number(x.wrapping_mul(*y))),
-                _ => {}
-            }
-        }
-        if op != "%" && a > b {
-            std::mem::swap(&mut a, &mut b);
-        }
+    pub(super) fn binary(op: &str, a: Self, b: Self) -> Option<Self> {
         let (x, y) = (Arc::new(a), Arc::new(b));
         let t = match op {
             "+" => Self::Add(x, y),
@@ -48,6 +38,31 @@ impl Term {
             _ => return None,
         };
         t.within(40, &mut 127).then_some(t)
+    }
+
+    // Normalize for lookup, retaining the ordered input term for replay.
+    fn normal(&self) -> Self {
+        let (x, y) = match self {
+            Self::Number(_) | Self::Variable(_) => return self.clone(),
+            Self::Add(x, y) | Self::Mul(x, y) | Self::Mod(x, y) => (x.normal(), y.normal()),
+        };
+        if matches!(self, Self::Mod(..)) {
+            return Self::Mod(Arc::new(x), Arc::new(y));
+        }
+        if let (Self::Number(a), Self::Number(b)) = (&x, &y) {
+            return Self::Number(if matches!(self, Self::Add(..)) {
+                a.wrapping_add(*b)
+            } else {
+                a.wrapping_mul(*b)
+            });
+        }
+        let (a, b) = if x <= y { (x, y) } else { (y, x) };
+        let (a, b) = (Arc::new(a), Arc::new(b));
+        if matches!(self, Self::Add(..)) {
+            Self::Add(a, b)
+        } else {
+            Self::Mul(a, b)
+        }
     }
 
     fn text(&self, vars: &mut BTreeSet<usize>) -> String {
@@ -101,6 +116,31 @@ struct Statement {
 impl Statement {
     fn show(&mut self, t: &Term) -> String {
         t.text(&mut self.vars)
+    }
+
+    // Each step has explicit endpoints. Even if an ordering choice or
+    // arithmetic fold is wrong, Lean must check the underlying equality.
+    fn normalization(&mut self, t: &Term, normal: &Term) -> String {
+        let from = self.show(t);
+        let to = self.show(normal);
+        let proof = if t == normal {
+            "rfl".into()
+        } else if matches!(normal, Term::Number(_)) {
+            "by decide".into()
+        } else {
+            let (op, x, y) = match t {
+                Term::Add(a, b) => ("add", a, b),
+                Term::Mul(a, b) => ("mul", a, b),
+                Term::Mod(a, b) => ("mod", a, b),
+                _ => unreachable!("normalized atom"),
+            };
+            let (a, b) = (x.normal(), y.normal());
+            let rule = if op != "mod" && a > b { "flip" } else { "eq" };
+            let left = self.normalization(x, &a);
+            let right = self.normalization(y, &b);
+            format!("{op}_{rule} {left} {right}")
+        };
+        format!("(show {from} = {to} from {proof})")
     }
 
     fn assume(&mut self, ty: String) -> String {
@@ -178,6 +218,7 @@ impl Scope {
     }
 
     pub(super) fn assume(&mut self, Fact(i, n, rule): Fact) {
+        let (i, n) = (i.normal(), n.normal());
         if let std::collections::hash_map::Entry::Vacant(e) =
             self.below.entry((i.clone(), n.clone()))
         {
@@ -190,8 +231,9 @@ impl Scope {
         }
     }
     pub(super) fn fit(&mut self, t: &Term) {
+        let t = t.normal();
         if matches!(t, Term::Add(..) | Term::Mul(..)) && self.fits.insert(t.clone()) {
-            self.log.push(Change::Fits(t.clone()));
+            self.log.push(Change::Fits(t));
         }
     }
 
@@ -371,15 +413,28 @@ pub(in crate::kernel) struct Derivations {
 impl Derivations {
     pub(super) fn record(&mut self, scope: &Scope, goal: Goal, i: &Term, n: &Term) -> Result<bool> {
         let mut s = Statement::default();
+        let (value, bound) = (i.normal(), n.normal());
         let (kind, proof) = if matches!(goal, Goal::Shape) {
-            if i != n {
+            if value != bound {
                 return Ok(false);
             }
-            ("Shape", "same rfl".into())
+            let proof = if i == n {
+                "same rfl".into()
+            } else {
+                let a = s.normalization(i, &value);
+                let b = s.normalization(n, &bound);
+                format!("normalized {a} {b}")
+            };
+            ("Shape", proof)
         } else {
-            let Some(p) = scope.bound(i, n, &mut s) else {
+            let Some(mut p) = scope.bound(&value, &bound, &mut s) else {
                 return Ok(false);
             };
+            if &value != i || &bound != n {
+                let a = s.normalization(i, &value);
+                let b = s.normalization(n, &bound);
+                p = format!("(adapt {p} (Eq.symm {a}) (Eq.symm {b}))");
+            }
             match goal {
                 Goal::Index => ("FiniteAt", format!("introduce {p}")),
                 Goal::Access => ("SafeAt", format!("read {p}")),

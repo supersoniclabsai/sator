@@ -296,6 +296,7 @@ impl Context<'_> {
     fn call(&mut self, id: usize, inputs: &[Expr], index: Option<Facts>) -> Result<Facts> {
         let f = &self.module.functions[id];
         let mut args = Vec::with_capacity(f.params.len());
+        let parallel = index.is_some();
         args.extend(index);
         for a in inputs {
             args.push(self.expr(a)?);
@@ -318,6 +319,13 @@ impl Context<'_> {
         }
         if let Some(b) = &f.signature.result {
             let contract = self.resolve(f, b, Some(&args))?;
+            // A completed direct call has passed its own preflight. A map
+            // may have no lanes, and a bare parameter is only a word.
+            if !parallel && matches!(b, Bound::Dimension(Size::Mul(..) | Size::Add(..))) {
+                if let Contract::Dimension(n) = &contract {
+                    self.scope.fit(n);
+                }
+            }
             Ok(self.given(&f.ret, contract))
         } else {
             Ok(Facts::default())
