@@ -43,6 +43,7 @@ def verifier(*, bootstrap=False):
             modules.append(re.sub(r"^(import |#print ).*$", "", source, flags=re.M))
 
         visit("Bootstrap")
+        visit("Observation")
         visit("ArithmeticRewrite")
         visit("TruthTable")
         Path(tmp, "Verdict.lean").write_text("\n".join(modules), encoding="utf8")
@@ -51,8 +52,11 @@ def verifier(*, bootstrap=False):
         if build.returncode or build.stdout:
             raise SystemExit(build.stdout or "verifier build failed")
 
-        def verify(bundle, entry, sources, contracts):
+        def verify(bundle, entry, sources, contracts, observation=None):
             paths = [str(Path(p).absolute()) for p in [*sources, *contracts]]
+            if observation is not None:
+                result, args = observation
+                paths.extend(["observe", str(result), *map(str, args)])
             return run(*flags, "--run", ROOT / "verifier/Main.lean", lean,
                        Path(bundle).absolute(), entry, str(len(sources)), *paths)
 
@@ -70,10 +74,16 @@ def main():
     parser.add_argument("--entry", default="main")
     parser.add_argument("--contract", action="append", default=[])
     parser.add_argument("--evidence", required=True)
+    parser.add_argument("--result")
+    parser.add_argument("--arg", action="append", default=[])
     args = parser.parse_args()
+    if args.arg and args.result is None:
+        parser.error("--arg requires --result")
+    obs = None if args.result is None else (args.result, args.arg)
+    kind = "scalar" if obs is None else "observation"
     with verifier() as verify:
-        result = verify(args.evidence, args.entry, args.sources, args.contract)
-    if result.returncode or not re.fullmatch(r"TENET_ACCEPT scalar [0-9]+\n", result.stdout):
+        result = verify(args.evidence, args.entry, args.sources, args.contract, obs)
+    if result.returncode or not re.fullmatch(rf"TENET_ACCEPT {kind} [0-9]+\n", result.stdout):
         raise SystemExit(result.stdout or "missing verdict")
     print(result.stdout, end="")
 

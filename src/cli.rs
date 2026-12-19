@@ -13,7 +13,7 @@ use std::process::ExitCode;
 const HELP: &str = "\
 SATOR
   sator build [file.sator | directory]
-  sator run [file.sator] [-- values...]
+  sator run [file.sator] [--verified] [-- values...]
 
 Use sator.sator for project settings or start with a single main.sator.
 Build products go under build/. Use require \"math\" for local modules.
@@ -68,6 +68,7 @@ struct Options {
     contracts: Vec<String>,
     output: Option<String>,
     evidence: Option<String>,
+    observed: Option<String>,
     target: Option<String>,
     gpu: Option<u8>,
     bind: Option<String>,
@@ -102,6 +103,9 @@ impl Options {
                 "--contract" => options
                     .contracts
                     .push(it.next().ok_or("missing contract file")?),
+                "--result" if options.command == "verify" && options.observed.is_none() => {
+                    options.observed = Some(it.next().ok_or("missing observed result")?)
+                }
                 "--evidence" if options.command == "verify" && options.evidence.is_none() => {
                     options.evidence = Some(it.next().ok_or("missing evidence directory")?)
                 }
@@ -157,7 +161,7 @@ impl Options {
             return Err("--bind and --workers require serve or build".into());
         }
         if !matches!(options.command.as_str(), "run" | "tensor" | "reduce")
-            && (!options.args.is_empty() || options.stats)
+            && (options.stats || (!options.args.is_empty() && options.observed.is_none()))
         {
             return Err("unexpected program arguments or --stats".into());
         }
@@ -459,7 +463,7 @@ impl Tool {
         match self {
             Self::Sator=>HELP,
             Self::Opera=>"OPERA · SATOR compiler\n  opera build [file.sator | directory]\n  opera check [file.sator]\n  opera help tools",
-            Self::Tenet=>"TENET · SATOR proof checker\n  tenet verify file.sator ... [--contract spec.sator] [--entry name] --evidence DIR\n  tenet evidence file.sator ... [--contract spec.sator] [--entry name] [--no-opt] -o DIR\n  tenet prove [file.sator | directory] [--contract spec.sator]\n  tenet equiv [file.sator] [--entry name]\n  tenet fpga [file.sator] [--entry name] [-o ice40.v]\n  tenet certificate file.sator [-o proof.lean]",
+            Self::Tenet=>"TENET · SATOR proof checker\n  tenet verify file.sator ... [--contract spec.sator] [--entry name] --evidence DIR [--result N -- values...]\n  tenet evidence file.sator ... [--contract spec.sator] [--entry name] [--no-opt] -o DIR\n  tenet prove [file.sator | directory] [--contract spec.sator]\n  tenet equiv [file.sator] [--entry name]\n  tenet fpga [file.sator] [--entry name] [-o ice40.v]\n  tenet certificate file.sator [-o proof.lean]",
             Self::Arepo=>"AREPO · SATOR local package manager\n  arepo new NAME\n  arepo list [directory]\n  arepo check [directory]\n  arepo build [directory]"
         }
     }
@@ -894,6 +898,15 @@ fn compile(o: Options, files: &[(String, String)], session: &mut Session) -> Res
         return output(&o, mir::dump(&f)?);
     }
     let (v, stats) = mir::reduce_with_stats(&f, &o.words()?)?;
+    if o.verified || !o.contracts.is_empty() {
+        if is_asm {
+            return Err("independent scalar verification requires .sator source".into());
+        }
+        let checked = tenet::backends_with_registers(&p, &f, !o.no_opt)?;
+        let mut run = o.clone();
+        run.observed = Some(v.to_string());
+        opera::verdict::check_build(&run, &sources, &session.contracts, &p, &f, &checked)?;
+    }
     if o.stats {
         eprintln!("{stats:?}");
     }

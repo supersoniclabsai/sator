@@ -165,7 +165,7 @@ def replay (c : Candidate) (raw : Octets) : String := Id.run do
   s := s ++ "theorem replayed : Replay ts src dst plan raw " ++ quoteList id claims ++
     " := ⟨preservation,payload," ++ evidence ++ "⟩\n"
   return s ++ "open Lean\nrun_cmd do
-  for decl in [`replayed, `Sator.Verdict.accepted_sound, `Sator.Bootstrap.module_sound] do
+  for decl in [`replayed, `Sator.Verdict.accepted_sound, `Sator.Bootstrap.module_sound, `Sator.Observation.observation_sound] do
     unless (← getEnv).contains decl do throwError \"missing theorem\"
     for ax in ← Lean.collectAxioms decl do
       unless [`propext, `Classical.choice, `Quot.sound].contains ax do
@@ -230,6 +230,19 @@ def bootstrap (lean src spec order masks file : String) : IO Unit := do
   checkProof lean b e
   IO.println "TENET_ACCEPT bootstrap 2"
 
+def readWord (s : String) : IO W := do
+  let some w := number s | throw (IO.userError "expected decimal U32 observation")
+  return BitVec.ofNat 32 w
+
+def observation (c : Candidate) (request : List String) : IO String := do
+  if request.isEmpty then return "scalar"
+  let "observe" :: value :: inputs := request | throw (IO.userError "missing result")
+  unless inputs.length == c.root.types.length do throw (IO.userError "argument count mismatch")
+  let args ← inputs.mapM readWord
+  unless Observation.matchesResult c args (← readWord value) do
+    throw (IO.userError "argument type or scalar result mismatch")
+  return "observation"
+
 end ReplayDriver
 
 def main (args : List String) : IO Unit := do
@@ -237,10 +250,13 @@ def main (args : List String) : IO Unit := do
     return ← ReplayDriver.bootstrap lean src spec order masks file
   let lean :: dir :: entry :: count :: paths := args | throw (IO.userError "missing verifier arguments")
   let some n := count.toNat? | throw (IO.userError "invalid source count")
+  -- Every file path passed by either launcher is absolute.
+  let (paths,request) := paths.span (· != "observe")
   unless 0 < n && n ≤ paths.length && paths.length ≤ 64 do throw (IO.userError "invalid file count")
   let sources ← (paths.take n).mapM ReplayDriver.sourceFile
   let contracts ← (paths.drop n).mapM ReplayDriver.sourceFile
   let data ← ReplayDriver.readData dir
   let c ← ReplayDriver.review ⟨sources,contracts,entry⟩ data
+  let kind ← ReplayDriver.observation c request
   ReplayDriver.checkProof lean c data
-  IO.println s!"TENET_ACCEPT scalar {c.book.laws.length}"
+  IO.println s!"TENET_ACCEPT {kind} {c.book.laws.length}"

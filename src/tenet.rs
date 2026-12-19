@@ -291,6 +291,7 @@ pub(crate) fn verdict_model() -> String {
     append_module(&mut model, include_str!("../proof/VerifySource.lean"));
     append_module(&mut model, include_str!("../proof/Verdict.lean"));
     append_module(&mut model, include_str!("../proof/Bootstrap.lean"));
+    append_module(&mut model, include_str!("../proof/Observation.lean"));
     model
 }
 

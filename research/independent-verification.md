@@ -65,6 +65,36 @@ without a contract or verification directive retains its original scope.
 An NVIDIA assembler, CUDA host wrapper and subsequent FPGA synthesis
 remain external to the scalar byte comparison.
 
+## Check one observed output
+
+Pass an observed word and the original ABI arguments alongside the evidence.
+These commands all use the ripple adder and the bundle produced above.
+
+```sh
+target/debug/tenet verify examples/adder/ripple.sator --entry ripple \
+  --contract examples/adder/spec.sator --evidence target/ripple-evidence \
+  --result 31 -- 15 15 1
+python3 tools/verify.py examples/adder/ripple.sator --entry ripple \
+  --contract examples/adder/spec.sator --evidence target/ripple-evidence \
+  --result 31 --arg 15 --arg 15 --arg 1
+target/debug/sator run examples/adder/ripple.sator --entry ripple \
+  --contract examples/adder/spec.sator --verified -- 15 15 1
+```
+
+The first two commands check a supplied observation. The third evaluates the
+net, checks the resulting word and only then prints it. The integrated run
+requires laws and inherits the build path's trust in AREPO. The independent
+driver requires the exact arity and unsigned decimal words up to ten digits.
+Bool arguments must be zero or one. The scalar ABI uses full 32-bit arguments
+for narrow unsigned types and applies the source masks in the method.
+
+[Observation.observation_sound](../proof/Observation.lean) proves that an
+accepted word is well typed and equals both the independently elaborated
+source result and the target schedule result on those arguments. This
+checks the value of one completed invocation. It does not attest that a
+particular CPU or GPU executed the code, check execution traces, establish
+termination of the runtime, or validate the reported runtime counters.
+
 ## What acceptance establishes
 
 1. [VerifySource](../proof/VerifySource.lean) tokenizes the original UTF-8
@@ -157,6 +187,7 @@ Keep the original inputs and the verifier under independent control.
 
 ```sh
 python3 tools/check_verdict.py target/debug/tenet
+python3 tools/check_observation.py target/debug/tenet
 python3 tools/proofs.py --core
 ```
 
@@ -165,4 +196,4 @@ and repository examples. It checks two valid programs against the same
 contract, swaps their evidence, forges the source snapshot, then rebinds the
 proof to force a semantic comparison. It also changes each artifact, each IR,
 the original source, contract and proof separately, and tests unsupported
-features. The CI verification job runs both commands.
+features. The CI verification job runs these commands.
