@@ -1,7 +1,7 @@
 //! Untrusted producer for the scalar verdict protocol. Nothing in a bundle
 //! is executable verifier code. A bundle contains one selected translation.
 use super::{emit, hir, load, mir, native, tenet, write_file, Options, Path, Result};
-use crate::ir::{Function, Inst, Ty};
+use crate::ir::{Function, Inst, Program, Ty};
 use std::fmt::Write;
 
 fn schedule(f: &Function) -> Result<String> {
@@ -68,19 +68,37 @@ pub(super) fn write(o: &Options) -> Result<String> {
     } else {
         hir::parse_contract(&implementation, &specs)?
     };
-    let mut original = format!("SATOR 1 {}\n", o.entry);
+    let opt = !o.no_opt;
+    let f = mir::lower(&p, p.function(&o.entry)?, opt)?;
+    bundle(dir, &sources, &specs, &p, &f, opt, None)?;
+    Ok(format!(
+        "wrote unchecked scalar evidence to {}",
+        dir.display()
+    ))
+}
+
+/// In a build the published buffers already exist. Pass those exact bytes
+/// to Lean, even when an emitter would normally be deterministic.
+pub(super) fn bundle(
+    dir: &Path,
+    sources: &[(&str, &str)],
+    specs: &[(&str, &str)],
+    p: &Program,
+    f: &Function,
+    opt: bool,
+    build: Option<&tenet::Translations>,
+) -> Result<()> {
+    let mut original = format!("SATOR 1 {}\n", f.name);
     for (tag, group) in [("def", &p.functions), ("law", &p.laws)] {
         for m in group {
-            let f = mir::lower(&p, m, false)?;
+            let f = mir::lower(p, m, false)?;
             let types: String = f.params.iter().map(|(_, t)| ty(*t)).collect();
             writeln!(original, "{tag} {} {types}>{}", f.name, ty(f.ret)).unwrap();
             original.push_str(&schedule(&f)?);
         }
     }
-    let opt = !o.no_opt;
-    let f = mir::lower(&p, p.function(&o.entry)?, opt)?;
-    let target = schedule(&f)?;
-    let raw = native::certificate_body(&f, opt)?;
+    let target = schedule(f)?;
+    let raw = native::certificate_body(f, opt)?;
     let plan = match raw.hints {
         None => "stack".to_owned(),
         Some(hints) => {
@@ -92,28 +110,44 @@ pub(super) fn write(o: &Options) -> Result<String> {
         }
     };
     let proof = format!("{plan}\n{original}{target}");
-    let files = [
-        ("sources", frame(&sources).into_bytes()),
-        ("contracts", frame(&specs).into_bytes()),
+    let mut files = vec![
+        ("sources", frame(sources).into_bytes()),
+        ("contracts", frame(specs).into_bytes()),
         ("source.ir", original.into_bytes()),
         ("target.ir", target.into_bytes()),
         ("proof", proof.into_bytes()),
-        ("body.x86", raw.bytes),
-        ("linux.o", native::elf_object(&f, opt)?),
-        ("windows.obj", native::coff_object(&f, opt)?),
-        (
-            "linux.elf",
-            native::image_and_body(&f, native::Target::Linux, opt)?.0,
-        ),
-        (
-            "windows.exe",
-            native::image_and_body(&f, native::Target::Windows, opt)?.0,
-        ),
-        ("module.wasm", emit::wasm(&f)?),
-        ("module.c", emit::c(&f)?.into_bytes()),
-        ("module.v", emit::verilog(&f)?.into_bytes()),
-        ("module.ptx", emit::cuda(&f)?.into_bytes()),
     ];
+    if let Some(t) = build {
+        files.extend([
+            ("body.x86", t.x86.clone()),
+            ("linux.o", t.elf_object.clone()),
+            ("windows.obj", t.coff_object.clone()),
+            ("linux.elf", t.elf.clone()),
+            ("windows.exe", t.pe.clone()),
+            ("module.wasm", t.wasm.clone()),
+            ("module.c", t.c.as_bytes().to_vec()),
+            ("module.v", t.verilog.as_bytes().to_vec()),
+            ("module.ptx", t.ptx.as_bytes().to_vec()),
+        ]);
+    } else {
+        files.extend([
+            ("body.x86", raw.bytes),
+            ("linux.o", native::elf_object(f, opt)?),
+            ("windows.obj", native::coff_object(f, opt)?),
+            (
+                "linux.elf",
+                native::image_and_body(f, native::Target::Linux, opt)?.0,
+            ),
+            (
+                "windows.exe",
+                native::image_and_body(f, native::Target::Windows, opt)?.0,
+            ),
+            ("module.wasm", emit::wasm(f)?),
+            ("module.c", emit::c(f)?.into_bytes()),
+            ("module.v", emit::verilog(f)?.into_bytes()),
+            ("module.ptx", emit::cuda(f)?.into_bytes()),
+        ]);
+    }
     std::fs::create_dir(dir).map_err(|e| format!("{} ({e})", dir.display()))?;
     for (name, bytes) in files {
         write_file(
@@ -122,8 +156,5 @@ pub(super) fn write(o: &Options) -> Result<String> {
             false,
         )?;
     }
-    Ok(format!(
-        "wrote unchecked scalar evidence to {}",
-        dir.display()
-    ))
+    Ok(())
 }

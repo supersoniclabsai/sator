@@ -246,10 +246,12 @@ runs [without the Rust binary](research/independent-verification.md).
 ```sh
 tenet evidence examples/soma.sator -o soma-evidence
 tenet verify examples/soma.sator --evidence soma-evidence
+tenet verify examples/soma.sator --evidence soma-evidence --result 42
+sator run examples/soma.sator --verified
 ```
 
-Use `--contract spec.sator` on both commands for an independently reviewed
-specification. See [accepted syntax, guarantees and trust assumptions](research/independent-verification.md).
+For a separate specification, pass `--contract spec.sator` to the producer,
+verifier and runner. See [accepted syntax, guarantees and trust assumptions](research/independent-verification.md).
 
 ### What Lean checks
 
@@ -259,7 +261,8 @@ specification. See [accepted syntax, guarantees and trust assumptions](research/
 | `sator prove` | Prove declared laws and scalar fusion obligations, or the obligations of a physical theory. |
 | `sator equiv` | Check the [scalar translation certificate](research/byte-equivalence.md) for the selected method. |
 | `sator certificate` | Write the certificate for inspection without checking it. |
-| `sator build --verified` | Require the scalar laws and translation certificate to pass before writing the build. |
+| `sator run --verified` | Check a scalar evaluation or a pure U32/Bool kernel result in Lean before printing it. Pure kernels require a separate contract. |
+| `sator build --verified` | Check scalar source, laws, translation certificate and exact output buffers in Lean before publication. |
 
 Run `sator equiv infer.sator -o infer.lean` to check the optimization above and save the proof. The [certificate](proof/Artifacts.lean) starts from a linked, call-free scalar method and checks two distinct claims.
 
@@ -368,7 +371,7 @@ Kernels accept [64-bit words](research/kernel-wide.md) in scalars, tuples and ve
 
 ### Binary64 and recursive sums
 
-Use `F64` in kernel parameters, results, tuples and buffers. Write `1.0000000000000002f64` to parse directly at binary64 precision. Unsuffixed decimal literals are `F32`. Use `double(x)` to widen a `U32` or `F32`, `float(x)` to narrow and `word(x)` for a saturating conversion to `U32`. Mixed-width arithmetic requires an explicit conversion. `as_double(lo, hi)` reconstructs a value from two words. `bits_lo` and `bits_hi` expose its bits, with NaNs normalized to `0x7ff8000000000000`. GPU workers store two words per double. Floating-point remainder is CPU-only. The tensor dialect still uses `F32`.
+Use `F64` in kernel parameters, results, tuples and buffers. Write `1.0000000000000002f64` to parse directly at binary64 precision. Unsuffixed decimal literals are `F32`. Use `double(x)` to widen a `U32` or `F32`, `float(x)` to narrow and `word(x)` for a saturating conversion to `U32`. Mixed-width arithmetic requires an explicit conversion. `as_double(lo, hi)` reconstructs a value from two words. `bits_lo` and `bits_hi` expose its bits, with NaNs normalized to `0x7ff8000000000000`. GPU workers store two words per double. Floating-point remainder is CPU-only.
 
 ```sh
 sator run examples/f64.sator
@@ -423,7 +426,15 @@ sator ptx layer.sator -o layer.ptx
 sator lib layer.sator --target cuda -o liblayer.so
 ```
 
-Each argument is one row-major tensor. The output is **`5,0`**. [Tensor methods](research/tensors.md) support fixed two-dimensional `F32` shapes, broadcasting, transpose and row or column sums. The [PTX backend](research/tensor-ptx.md) can fuse this layer while rounding multiplication and addition separately. The [CUDA library](research/tensor-driver.md) exposes a host C interface.
+Each argument is one row-major tensor. The output is **`5,0`**. [Tensor methods](research/tensors.md) support fixed two-dimensional `F32` and `F64` shapes, broadcasting, transpose and row or column sums. The [PTX backend](research/tensor-ptx.md) can fuse this layer while rounding multiplication and addition separately. The [CUDA library](research/tensor-driver.md) exposes a host C interface.
+
+Use one element type throughout each method. The [double-precision example](examples/tensor64.sator) keeps a difference of one binary64 step at 1. Multiplication by 2⁵² and cancellation yield `1` in the first row and `0` in the second.
+
+```sh
+sator tensor examples/tensor64.sator -- 1.0000000000000002,1,1,2 4503599627370496,-4503599627370496 0
+```
+
+See the [binary64 guarantees](research/binary64.md) for the arithmetic assumptions behind the Lean proofs.
 
 ## Services and libraries
 

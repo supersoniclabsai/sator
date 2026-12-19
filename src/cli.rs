@@ -13,7 +13,7 @@ use std::process::ExitCode;
 const HELP: &str = "\
 SATOR
   sator build [file.sator | directory]
-  sator run [file.sator] [-- values...]
+  sator run [file.sator] [--verified] [-- values...]
 
 Use sator.sator for project settings or start with a single main.sator.
 Build products go under build/. Use require \"math\" for local modules.
@@ -54,7 +54,7 @@ SATOR tools
 
 check validates syntax and types. run evaluates the selected net (default main).
 equiv checks the scalar backend certificate in Lean. certificate only emits it.
---verified on scalar build or obj requires laws and the backend certificate.
+--verified on scalar build or obj checks source, laws and emitted bytes in Lean.
 Integer arguments are unsigned decimal words. Boolean arguments are 0 or 1.
 Tensor inputs use one comma-separated list of floats per argument.
 Output files must be new. Use --contract file.sator for independent proof obligations.";
@@ -69,6 +69,7 @@ struct Options {
     contracts: Vec<String>,
     output: Option<String>,
     evidence: Option<String>,
+    observed: Option<String>,
     target: Option<String>,
     gpu: Option<u8>,
     bind: Option<String>,
@@ -103,6 +104,9 @@ impl Options {
                 "--contract" => options
                     .contracts
                     .push(it.next().ok_or("missing contract file")?),
+                "--result" if options.command == "verify" && options.observed.is_none() => {
+                    options.observed = Some(it.next().ok_or("missing observed result")?)
+                }
                 "--evidence" if options.command == "verify" && options.evidence.is_none() => {
                     options.evidence = Some(it.next().ok_or("missing evidence directory")?)
                 }
@@ -158,7 +162,7 @@ impl Options {
             return Err("--bind and --workers require serve or build".into());
         }
         if !matches!(options.command.as_str(), "run" | "tensor" | "reduce")
-            && (!options.args.is_empty() || options.stats)
+            && (options.stats || (!options.args.is_empty() && options.observed.is_none()))
         {
             return Err("unexpected program arguments or --stats".into());
         }
@@ -439,11 +443,46 @@ fn indexed_command(o: &Options, sources: &[(&str, &str)], session: &mut Session)
     }
 }
 
+/// Keep the observed word private until the independent verifier accepts
+/// both the complete translation and this invocation of the source.
+fn check_observation(
+    o: &Options,
+    sources: &[(&str, &str)],
+    session: &Session,
+    p: &crate::ir::Program,
+    f: &crate::ir::Function,
+    value: String,
+) -> Result<String> {
+    let checked = tenet::backends_with_registers(p, f, !o.no_opt)?;
+    let mut run = o.clone();
+    // Pass one decimal word to Lean while preserving the original output lines.
+    run.observed = Some(value.trim_end().into());
+    opera::verdict::check_build(&run, sources, &session.contracts, p, f, &checked)?;
+    Ok(value)
+}
+
 fn kernel_command(o: &Options, sources: &[(&str, &str)], session: &mut Session) -> Result<String> {
-    if o.verified || !o.contracts.is_empty() || o.stats {
-        return Err("kernels do not support net statistics or scalar proof contracts".into());
+    if o.stats {
+        return Err("kernels do not support net statistics".into());
     }
     let mut m = kernel::parse(sources)?;
+    if o.verified || !o.contracts.is_empty() {
+        if o.command != "run" || session.contracts.is_empty() {
+            return Err("verified pure kernels require run and a separate --contract".into());
+        }
+        let scalar = m.scalar_source()?;
+        let specs: Vec<_> = session
+            .contracts
+            .iter()
+            .map(|(n, s)| (n.as_str(), s.as_str()))
+            .collect();
+        let p = hir::parse_contract(&[("pure kernel", &scalar)], &specs)?;
+        let f = mir::lower(&p, p.function(&o.entry)?, !o.no_opt)?;
+        // Run the actual native kernel. Its stdout is the claim, and Lean
+        // reads the original kernel, including its own expression precedence.
+        let value = opera::standalone(o, &m.rust(&o.entry)?, false)?;
+        return check_observation(o, sources, session, &p, &f, value);
+    }
     let count = m.induction_count();
     match o.command.as_str() {
         "lean" => return output(o, m.induction()?.script().into()),
@@ -528,7 +567,7 @@ impl Tool {
         match self {
             Self::Sator=>HELP,
             Self::Opera=>"OPERA · SATOR compiler\n  opera build [file.sator | directory]\n  opera check [file.sator]\n  opera help tools",
-            Self::Tenet=>"TENET · SATOR proof checker\n  tenet verify file.sator ... [--contract spec.sator] [--entry name] --evidence DIR\n  tenet evidence file.sator ... [--contract spec.sator] [--entry name] [--no-opt] -o DIR\n  tenet prove [file.sator | directory] [--contract spec.sator]\n  tenet antt file.sator [--contract spec.sator] [-o checked.antt]\n  tenet equiv [file.sator] [--entry name]\n  tenet fpga [file.sator] [--entry name] [-o ice40.v]\n  tenet certificate file.sator [-o proof.lean]",
+            Self::Tenet=>"TENET · SATOR proof checker\n  tenet verify file.sator ... [--contract spec.sator] [--entry name] --evidence DIR [--result N -- values...]\n  tenet evidence file.sator ... [--contract spec.sator] [--entry name] [--no-opt] -o DIR\n  tenet prove [file.sator | directory] [--contract spec.sator]\n  tenet antt file.sator [--contract spec.sator] [-o checked.antt]\n  tenet equiv [file.sator] [--entry name]\n  tenet fpga [file.sator] [--entry name] [-o ice40.v]\n  tenet certificate file.sator [-o proof.lean]",
             Self::Arepo=>"AREPO · SATOR local package manager\n  arepo new NAME\n  arepo list [directory]\n  arepo check [directory]\n  arepo build [directory]"
         }
     }
@@ -893,6 +932,12 @@ fn compile(o: Options, files: &[(String, String)], session: &mut Session) -> Res
         if session.checked.is_none() {
             let checked = tenet::backends_with_registers(&p, &f, !o.no_opt)?;
             checked.proof.verify()?;
+            if o.verified || !o.contracts.is_empty() {
+                if is_asm {
+                    return Err("independent scalar verification requires .sator source".into());
+                }
+                opera::verdict::check_build(&o, &sources, &session.contracts, &p, &f, &checked)?;
+            }
             session.checked = Some(checked);
         }
         let checked = session.checked.as_ref().ok_or("certificate unavailable")?;
@@ -969,10 +1014,18 @@ fn compile(o: Options, files: &[(String, String)], session: &mut Session) -> Res
         return output(&o, mir::dump(&f)?);
     }
     let (v, stats) = mir::reduce_with_stats(&f, &o.words()?)?;
+    let value = if o.verified || !o.contracts.is_empty() {
+        if is_asm {
+            return Err("independent scalar verification requires .sator source".into());
+        }
+        check_observation(&o, &sources, session, &p, &f, v.to_string())?
+    } else {
+        v.to_string()
+    };
     if o.stats {
         eprintln!("{stats:?}");
     }
-    Ok(v.to_string())
+    Ok(value)
 }
 
 pub fn main(tool: Tool) -> ExitCode {

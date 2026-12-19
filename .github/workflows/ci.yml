@@ -62,6 +62,14 @@ jobs:
         run: python3 tools/proofs.py --core
       - name: Check independent Lean verdicts and tampered bundles
         run: python3 tools/check_verdict.py target/debug/tenet
+      - name: Reproduce OPERA comparison rules and check the exact Rust module
+        run: |
+          cargo +stable run --locked --example bootstrap
+          python3 tools/check_bootstrap.py target/debug/tenet
+      - name: Check observed scalar results and argument boundaries
+        run: python3 tools/check_observation.py target/debug/tenet
+      - name: Execute accepted register and stack bundles across backends
+        run: python3 tools/check_execution.py target/debug/tenet
       - name: Check induction and reject invalid proofs
         run: python3 tools/check_induction.py
       - name: Check WebAssembly, RTL and simulated iCE40 cells

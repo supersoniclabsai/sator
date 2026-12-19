@@ -43,10 +43,60 @@ only.** A reviewer who requires a particular specification must provide it.
 A true but weak, tautological or unrelated law is still a true law.
 
 Use `--no-opt` on the producer for the unfused schedule and stack emitter.
-Verification derives the plan from the evidence and checks it. Existing
-`prove`, `equiv`, `certificate` and `build --verified` retain their original
-scope. A separate build, a copied file after modification or a different
+Verification derives the plan from the evidence and checks it. A separate build, a copied file after modification or a different
 entry needs its own check.
+
+## Publication from OPERA
+
+A closed scalar `.sator` build with `--verified`, an external contract or an
+AREPO `verify` directive runs the independent check as well as the existing
+law and backend checks. Before publishing any checked artifact, OPERA stages
+the in-memory source and contract snapshots and the nine buffers from the
+translation it will use. The returned law count must match the nonempty
+obligations. All outputs of a project share one checked translation. An
+unsupported source or failed check aborts publication.
+
+This integrated path trusts AREPO to select files, strip build and require
+directives, and preserve the program text. It also trusts the host to stage
+those bytes and publish the reviewed buffers. Use the standalone driver
+against reviewer-selected files to keep that boundary separate. Assembly
+input is outside independent source verification. Backend-only `equiv`
+without a contract or verification directive retains its original scope.
+An NVIDIA assembler, CUDA host wrapper and subsequent FPGA synthesis
+remain external to the scalar byte comparison.
+
+## Check one observed output
+
+Pass an observed word and the original ABI arguments alongside the evidence.
+These commands all use the ripple adder and the bundle produced above.
+
+```sh
+target/debug/tenet verify examples/adder/ripple.sator --entry ripple \
+  --contract examples/adder/spec.sator --evidence target/ripple-evidence \
+  --result 31 -- 15 15 1
+python3 tools/verify.py examples/adder/ripple.sator --entry ripple \
+  --contract examples/adder/spec.sator --evidence target/ripple-evidence \
+  --result 31 --arg 15 --arg 15 --arg 1
+target/debug/sator run examples/adder/ripple.sator --entry ripple \
+  --contract examples/adder/spec.sator --verified -- 15 15 1
+```
+
+The first two commands check a supplied observation. The third evaluates the
+net, checks the resulting word and only then prints it. The integrated run
+requires laws and inherits the build path's trust in AREPO. The independent
+driver requires the exact arity and unsigned decimal words up to ten digits.
+Bool arguments must be zero or one. The scalar ABI uses full 32-bit arguments
+for narrow unsigned types and applies the source masks in the method.
+
+[Observation.observation_sound](../proof/Observation.lean) proves that an
+accepted word is well typed and equals both the independently elaborated
+source result and the target schedule result on those arguments.
+`Observation.backend_bytes` specializes the artifact agreement proof to
+that word, including the native body, net, Wasm decoder, C ABI, RTL
+and an active PTX lane with the corresponding inputs. The answer is
+encoded as four little-endian bytes. This checks one completed invocation. It does not attest that a
+particular CPU or GPU executed the code, check execution traces, establish
+termination of the runtime, or validate the reported runtime counters.
 
 ## What acceptance establishes
 
@@ -113,8 +163,13 @@ Keep the original inputs and the verifier under independent control.
   with supported binary expressions, calls, returns and terminal two-way
   conditionals. The Rust producer routes the typed tree through the scalar
   emitters. Lean parses the original kernel, including its distinct operator
-  precedence. Contracts use separate scalar law files. This verdict covers
-  those scalar artifacts only.
+  precedence. Contracts use separate scalar law files. For these kernels
+  `sator run --verified --contract spec.sator` also checks the observed
+  output of the native CPU program. The command compiles and executes the
+  kernel locally and withholds its answer until Lean accepts. Trust the
+  local execution environment to run this program safely. This checks one
+  returned word against the original kernel and certifies the scalar
+  artifacts. The Rust executable itself is outside the artifact theorem.
 * Unsupported constructs include imports and project discovery, FFI,
   recursion, induction, mutation, loops, arrays, dependent signatures,
   tensors, F32/F64, parallel operators and general kernel code generation.
@@ -140,6 +195,8 @@ Keep the original inputs and the verifier under independent control.
 
 ```sh
 python3 tools/check_verdict.py target/debug/tenet
+python3 tools/check_observation.py target/debug/tenet
+python3 tools/check_execution.py target/debug/tenet
 python3 tools/proofs.py --core
 ```
 
@@ -148,4 +205,16 @@ and repository examples. It checks two valid programs against the same
 contract, swaps their evidence, forges the source snapshot, then rebinds the
 proof to force a semantic comparison. It also changes each artifact, each IR,
 the original source, contract and proof separately, and tests unsupported
-features. The CI verification job runs both commands.
+features. The CI verification job runs these commands.
+
+The [execution test](../tools/check_execution.py) builds two fresh bundles
+for the ripple adder. One uses register allocation and the other uses
+the stack emitter. After a successful independent verdict, it checks the
+actual ELF executable, linked ELF object, compiled C, WebAssembly and RTL
+simulation from that same bundle on all 512 combinations of narrow inputs.
+The CI command requires Linux x86-64, Python 3, Node, a C compiler and
+Icarus Verilog. Cross-host runs can use `--linux-container python:3.12-slim`
+with a local Docker image supporting x86-64 execution and Zig installed
+on the host. The execution test runs code and is intended for the trusted
+repository example. A reviewer checking untrusted evidence should use
+`tools/verify.py` alone.
