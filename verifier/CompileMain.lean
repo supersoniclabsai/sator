@@ -7,7 +7,8 @@ open Sator.OperaPipeline
 
 open Lean in
 run_cmd do
-  for decl in [`Sator.OperaPipeline.Trace.sound, `Sator.OperaPipeline.Trace.scalar_sound,
+  for decl in [`Sator.OperaPipeline.Portable.scalar_device, `Sator.OperaPipeline.Portable.fp_device,
+               `Sator.OperaPipeline.Trace.sound, `Sator.OperaPipeline.Trace.scalar_sound,
                `Sator.OperaPipeline.Trace.scalar_writer, `Sator.OperaPipeline.rebuilt_scalar,
                `Sator.OperaPipeline.rebuilt_binary64, `Sator.OperaPipeline.rebuilt_device64,
                `Sator.OperaPipeline.kernel_application,
@@ -40,19 +41,44 @@ def readArtifact (file : String) : IO ByteArray := do
 def readSeed (file : String) : IO (List Nat) := do
   return (← readArtifact file).data.toList.map UInt8.toNat
 
-def assembleUnified (dir : System.FilePath) : IO String := do
+def assembleUnified (dir : System.FilePath) (portable : Bool) : IO String := do
   let rename (file name : String) : IO String := do
     let source ← readSource (dir / file)
     let signature := "kernel def compile(input: Array(U32)): Array(U32)"
     unless (source.splitOn signature).length == 2 && (source.splitOn "compile(").length == 2 do
       throw (IO.userError "ambiguous compiler entry")
     return source.replace signature (signature.replace "compile" name)
-  return String.intercalate "\n" [← rename "compiler.sator" "kernel_wasm",
+  let front := [← rename "compiler.sator" "kernel_wasm",
     ← rename "wasm.sator" "scalar_wasm", ← readSource (dir / "scalar.sator"),
-    ← readSource (dir / "float.sator"), ← readSource (dir / "driver.sator")]
+    ← readSource (dir / "float.sator")]
+  if !portable then
+    return String.intercalate "\n" (front ++ [← readSource (dir / "driver.sator")])
+  -- Reconstruct the portable profile from reviewed files. No assembly
+  -- instructions, compiler source or trace are read from the evidence.
+  let writer (name : String) (aliases : List (String × String)) : IO String := do
+    let src ← readSource (dir / (name ++ ".sator"))
+    let src := src.replace "put(" (if name == "linux" then "elf_put(" else "device_put(")
+    return aliases.foldl (fun s (a,b) => s.replace (a ++ "(") (b ++ "(")) src
+  let back := [
+    ← writer "linux" [("digit","elf_digit"),("finish","elf_finish"),("startup","elf_startup"),
+      ("condition","elf_condition"),("instruction","elf_instruction"),("compile","scalar_elf")],
+    ← writer "text" [],
+    ← writer "verilog" [("width","rtl_width"),("compile","scalar_rtl")],
+    ← writer "ptx" [("header","ptx_header"),("opcode","ptx_opcode"),
+      ("predicate","ptx_predicate"),("compile","scalar_ptx")],
+    ← writer "rtl64" [("compile","fp_rtl")],
+    ← writer "ptx64" [("signature","ptx_signature"),("compile","fp_ptx")],
+    ← writer "elf64" [], ← readSource (dir / "portable.sator")]
+  return String.intercalate "\n" (front ++ back)
+
+structure Backend where
+  mode : String
+  writer : String
+  method : String
+  image : List UInt8
 
 def checkUnified (dir : System.FilePath) (path : Option String) (mode src entry : String) (contracts : List String)
-    (bytes : List UInt8) (backend : Option (String × String) := none) : IO Unit := do
+    (bytes : List UInt8) (backend : Option Backend := none) : IO Unit := do
   let some file := path | return
   let tag := match mode with
     | "linked" => "scalar:"
@@ -61,8 +87,14 @@ def checkUnified (dir : System.FilePath) (path : Option String) (mode src entry 
   let name := tag ++ entry
   unless name.utf8ByteSize ≤ 128 && src.utf8ByteSize + name.utf8ByteSize + 1 ≤ 131072 do
     throw (IO.userError "oversize unified compiler request")
-  let compiler ← assembleUnified dir
   let seed ← readSeed file
+  let compact ← assembleUnified dir false
+  -- A profile guess never authorizes the file. Both paths must pass
+  -- the complete translation, decoding and self-reproduction gate.
+  let portable := match Sator.KernelSource.Web.check compact "compile" seed with
+    | .ok _ => false
+    | .error _ => true
+  let compiler ← if portable then assembleUnified dir true else pure compact
   let wasm := bytes.map UInt8.toNat
   let input := Sator.KernelSource.Web.Machine.request src entry
   let verdict := match mode with
@@ -73,8 +105,21 @@ def checkUnified (dir : System.FilePath) (path : Option String) (mode src entry 
   match verdict with
   | .error e => throw (IO.userError ("unified compiler rejected: " ++ e))
   | .ok _ =>
-    if let some (writer,method) := backend then
-      match rebuild compiler seed writer method with
+    if let some back := backend then
+      if portable then
+        let target : Portable.Target ← match back.mode with
+          | "elf" | "elf64" => pure .elf
+          | "ptx" | "ptx64" => pure .ptx
+          | "verilog" | "rtl64" => pure .rtl
+          | _ => throw (IO.userError "unsupported portable target")
+        let image := back.image.map UInt8.toNat
+        let emitted := if mode == "linked" then
+            Portable.scalarDevice target compiler seed src entry contracts image
+          else Portable.fpDevice target compiler seed src entry wasm image
+        match emitted with
+        | .error e => throw (IO.userError ("portable target rejected: " ++ e))
+        | .ok _ => pure ()
+      match rebuild compiler seed back.writer back.method with
       | .error e => throw (IO.userError ("unified writer rejected: " ++ e))
       | .ok _ => pure ()
     IO.println "OPERA_UNIFIED"
@@ -167,7 +212,7 @@ def main (args : List String) : IO Unit := do
     match emit64 method reader writer text entry contracts with
     | .error e => throw (IO.userError ("compilation rejected: " ++ e))
     | .ok (wasm,image) =>
-      checkUnified dir unified "binary64" text entry contracts wasm (some (writer,method))
+      checkUnified dir unified "binary64" text entry contracts wasm (some ⟨mode,writer,method,image⟩)
       let library ← if mode == "rtl64" && target.isSome then do
         let top ← IO.FS.readBinFile (dir / "fpu64.v")
         let rom ← IO.FS.readBinFile (dir / "rtl64.v")
@@ -197,7 +242,7 @@ def main (args : List String) : IO Unit := do
       match build reader (some wasmWriter) text entry contracts with
       | .error e => throw (IO.userError ("Wasm compilation rejected: " ++ e))
       | .ok wasm =>
-        checkUnified dir unified "linked" text entry contracts wasm (some (w,"compile"))
+        checkUnified dir unified "linked" text entry contracts wasm (some ⟨mode,w,"compile",bytes⟩)
         return ← finishTarget mode text contracts wasm bytes artifact target
     checkUnified dir unified mode text entry contracts bytes
     finishWasm mode text contracts bytes artifact

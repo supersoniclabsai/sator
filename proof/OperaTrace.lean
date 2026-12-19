@@ -163,3 +163,4 @@ theorem scalar_writer {compiler reader writer src entry : String} {seed wasm : D
   exact reproduced fixed back written
 
 #print axioms scalar_writer
+end Sator.OperaPipeline.Trace

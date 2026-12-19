@@ -26,71 +26,31 @@ fn unified(o: &Options, compiler: &str, wasm: &str, files: &[String]) -> Result<
     )?;
     let root = reviewer.stage.0.join("review");
     fs::create_dir(&root).map_err(|e| e.to_string())?;
-    for (name, source) in [
-        (
-            "compiler",
-            include_bytes!("../../../opera/compiler.sator").as_slice(),
-        ),
-        (
-            "wasm",
-            include_bytes!("../../../opera/wasm.sator").as_slice(),
-        ),
-        (
-            "scalar",
-            include_bytes!("../../../opera/scalar.sator").as_slice(),
-        ),
-        (
-            "float",
-            include_bytes!("../../../opera/float.sator").as_slice(),
-        ),
-        (
-            "driver",
-            include_bytes!("../../../opera/driver.sator").as_slice(),
-        ),
-    ] {
-        fs::write(root.join(format!("{name}.sator")), source).map_err(|e| e.to_string())?;
+    macro_rules! stage_sources {
+        ($($name:literal),+ $(,)?) => {
+            $(fs::write(root.join($name), include_bytes!(concat!("../../../opera/", $name)))
+                .map_err(|e| e.to_string())?;)+
+        };
     }
+    stage_sources!(
+        "compiler.sator",
+        "wasm.sator",
+        "scalar.sator",
+        "float.sator",
+        "driver.sator",
+        "portable.sator",
+        "text.sator",
+        "linux.sator",
+        "ptx.sator",
+        "verilog.sator",
+        "ptx64.sator",
+        "elf64.sator",
+        "rtl64.sator",
+    );
     let mode = if let Some((target, _)) = o.standalone {
         use crate::cli::Standalone;
-        for (name, bytes) in [
-            (
-                "text.sator",
-                include_bytes!("../../../opera/text.sator").as_slice(),
-            ),
-            (
-                "linux.sator",
-                include_bytes!("../../../opera/linux.sator").as_slice(),
-            ),
-            (
-                "ptx.sator",
-                include_bytes!("../../../opera/ptx.sator").as_slice(),
-            ),
-            (
-                "verilog.sator",
-                include_bytes!("../../../opera/verilog.sator").as_slice(),
-            ),
-            (
-                "ptx64.sator",
-                include_bytes!("../../../opera/ptx64.sator").as_slice(),
-            ),
-            (
-                "elf64.sator",
-                include_bytes!("../../../opera/elf64.sator").as_slice(),
-            ),
-            (
-                "rtl64.sator",
-                include_bytes!("../../../opera/rtl64.sator").as_slice(),
-            ),
-            (
-                "fpu64.v",
-                include_bytes!("../../../opera/fpu64.v").as_slice(),
-            ),
-            (
-                "rtl64.v",
-                include_bytes!("../../../opera/rtl64.v").as_slice(),
-            ),
-        ] {
-            fs::write(root.join(name), bytes).map_err(|e| e.to_string())?;
+        if o.binary64 && matches!(target, Standalone::Verilog) {
+            stage_sources!("fpu64.v", "rtl64.v");
         }
         match target {
             _ if !o.binary64 => target.name(),

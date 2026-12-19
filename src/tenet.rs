@@ -314,6 +314,7 @@ pub(crate) fn unified_model() -> String {
         include_str!("../proof/OperaPipeline.lean"),
         include_str!("../proof/OperaRebuild.lean"),
         include_str!("../proof/OperaTrace.lean"),
+        include_str!("../proof/OperaPortable.lean"),
     ] {
         append_module(&mut model, file);
     }

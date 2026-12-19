@@ -62,7 +62,7 @@ def verifier(
             modules.append(re.sub(r"^(import |#print ).*$", "", source, flags=re.M))
 
         if pipeline:
-            visit("OperaTrace")
+            visit("OperaPortable")
             driver = ROOT / "verifier/CompileMain.lean"
         elif seed:
             visit("KernelSeed")
