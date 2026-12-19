@@ -13,7 +13,7 @@ def nameChar (c : Char) := c.isAlphanum || c == '_'
 def reservedWidth (s : String) :=
   s.startsWith "U" && s.length > 1 && (s.drop 1).toString.toList.all Char.isDigit
 
-def tokenize (src : String) : R (List String) := do
+def tokenize (src : String) (binary64 : Bool := false) : R (List String) := do
   let cs := src.toList.toArray
   let mut i := 0
   let mut out := #[]
@@ -35,13 +35,18 @@ def tokenize (src : String) : R (List String) := do
       for _ in [i:cs.size] do
         unless nameChar cs[i]! do break
         i := i+1
+      if binary64 && c.isDigit && cs[i]? == some '.' then
+        i := i+1
+        for _ in [i:cs.size] do
+          unless nameChar cs[i]! do break
+          i := i+1
       out := out.push (String.ofList (cs.extract start i).toList)
     else
       let two := String.ofList [c,cs[i]?.getD ' ']
       if ["&&","||","==","!=","<=",">=","<<",">>"].contains two then
         out := out.push two
         i := i+1
-      else if "\n(),:=<>+-*&^|".toList.contains c then
+      else if "\n(),:=<>+-*&^|".toList.contains c || (binary64 && "/%!".toList.contains c) then
         out := out.push (String.singleton c)
       else throw "unsupported scalar token"
     if out.size > 100000 then throw "token limit exceeded"
@@ -63,6 +68,7 @@ structure Value where
   deriving Inhabited
 
 structure Reader where
+  binary64 : Bool := false
   kernel : Bool := false
   tokens : List String
   defs : List Decl := []
@@ -119,8 +125,10 @@ def width (s : String) : R Width := do
 
 def annotation : Parser Width := do
   need ":"
+  if (← get).binary64 then
+    if ← accept "F64" then return 64
   let .ok w := width (← pop) | throw "expected Bool or U1 through U32"
-  if (← get).kernel && w != 0 && w != 32 then throw "unsupported kernel width"
+  if ((← get).kernel || (← get).binary64) && w != 0 && w != 32 then throw "unsupported kernel width"
   return w
 
 inductive Role where | mixed | source | contract

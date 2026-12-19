@@ -281,6 +281,24 @@ impl Obligations {
     }
 }
 
+pub(crate) fn float_model() -> String {
+    let mut model = String::from("import Std\n");
+    for file in [
+        include_str!("../proof/Core.lean"),
+        include_str!("../proof/Laws.lean"),
+        include_str!("../proof/Binary64.lean"),
+        include_str!("../proof/Soft64.lean"),
+        include_str!("../proof/VerifySource.lean"),
+        include_str!("../proof/FloatSource.lean"),
+        include_str!("../proof/FloatEval.lean"),
+        include_str!("../proof/FloatArtifact.lean"),
+        include_str!("../proof/FloatVerdict.lean"),
+    ] {
+        append_module(&mut model, file);
+    }
+    model
+}
+
 /// Only reviewed modules compiled into the verifier. No project imports.
 pub(crate) fn verdict_model() -> String {
     let mut model = String::from("import Std\n");

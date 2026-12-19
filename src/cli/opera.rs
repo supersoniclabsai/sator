@@ -38,6 +38,7 @@ impl Stage {
 impl Drop for Stage {
     fn drop(&mut self) {
         for name in [
+            "rotas.rs",
             "Verdict.lean",
             "Verdict.olean",
             "Main.lean",

@@ -1,0 +1,19 @@
+# Sum consecutive indices and add a binary64 correction to each leaf.
+# With 1.0000000000000002 the correction is exactly one.
+kernel def sum(lo: U32, hi: U32, step: F64): F64
+  if hi - lo <= 1
+    correction = (step - 1.0f64) * 4503599627370496.0f64
+    return double(lo) + correction
+  else
+    mid = lo + (hi - lo) / 2
+    return sum(lo, mid, step) + sum(mid, hi, step)
+  end
+end
+
+kernel def main(n: U32, step: F64): F64
+  if n == 0
+    return 0.0f64
+  else
+    return sum(0, n, step)
+  end
+end
