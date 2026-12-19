@@ -144,6 +144,28 @@ jobs:
       - name: Rebuild OPERA and all targets from sources only and execute the new compiler in Node
         run: python3 tools/check_source_build.py ${{ matrix.family }}
 
+  direct-laws64:
+    name: Exact F64 laws on individual targets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - *review-checkout
+      - *review-tools
+      - *review-build
+      - name: Check signed zeros, NaNs, reversed operands and substituted artifacts
+        run: python3 tools/check_direct_laws64.py target/debug/tenet
+
+  laws64:
+    name: Universal F64 contracts and portable compilation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - *review-checkout
+      - *review-tools
+      - *review-build
+      - name: Check source laws, reject mismatched programs and block publication
+        run: python3 tools/check_laws64.py target/debug/tenet
+
   reference64:
     name: F64 reference kernels and four-target substitution
     runs-on: ubuntu-24.04
