@@ -13,7 +13,9 @@ mod cpu;
 mod driver;
 mod emit;
 mod parse;
+mod program;
 mod ptx;
+mod standalone;
 
 pub use parse::parse;
 pub use ptx::PtxLaunch;
