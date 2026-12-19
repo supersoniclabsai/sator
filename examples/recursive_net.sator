@@ -1,0 +1,9 @@
+net def main(depth : U32, seed : U32) : U32
+  if depth == 0
+    seed
+  else
+    left = main(depth - 1, seed * 1664525 + 1013904223)
+    right = main(depth - 1, seed * 22695477 + 1)
+    left - right
+  end
+end
