@@ -1,0 +1,55 @@
+// Host for the standalone SATOR compiler. No source parser, code generator
+// or subprocess. Use a fresh instance for each request (bump allocator).
+import { readFileSync, writeFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+
+export function runWords(module, words) {
+  const { memory, compile } = new WebAssembly.Instance(module, {}).exports;
+  if (!(memory instanceof WebAssembly.Memory) || typeof compile !== 'function') {
+    throw new Error('expected exports memory and compile');
+  }
+  if (words.length >= 524288) throw new Error('request exceeds input region');
+  const data = new DataView(memory.buffer);
+  data.setUint32(0, words.length, true);
+  for (let i = 0; i < words.length; ++i) data.setUint32(4 + i * 4, words[i], true);
+  const ptr = compile(0) >>> 0;
+  if (ptr < 2097152 || ptr % 4 || ptr > data.byteLength - 4) {
+    throw new Error('invalid result pointer');
+  }
+  const n = data.getUint32(ptr, true);
+  if (!n) throw new Error('SATOR rejected input (invalid, unsupported or over limit)');
+  if (n > (data.byteLength - ptr - 4) / 4) throw new Error('invalid result size');
+  const bytes = Buffer.alloc(n);
+  for (let i = 0; i < n; ++i) {
+    const byte = data.getUint32(ptr + 4 + 4 * i, true);
+    if (byte > 255) throw new Error('invalid result byte');
+    bytes[i] = byte;
+  }
+  if (!WebAssembly.validate(bytes)) throw new Error('invalid Wasm output');
+  return bytes;
+}
+
+export function compileSource(module, source, entry = 'compile') {
+  const name = Buffer.from(entry);
+  if (name.length > 128 || name.length + source.length + 1 > 131072) {
+    throw new Error('oversize entry or source');
+  }
+  return runWords(module, [name.length, ...name, ...source]);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    const [compiler, file, ...args] = process.argv.slice(2);
+    const entry = args[0] === '--entry' ? args.splice(0, 2)[1] : 'compile';
+    if (!compiler || !file?.endsWith('.sator') || !entry || args.length !== 2 || args[0] !== '-o') {
+      throw new Error('usage: node tools/opera.mjs compiler.wasm file.sator [--entry name] -o output.wasm');
+    }
+    const module = new WebAssembly.Module(readFileSync(compiler));
+    const bytes = compileSource(module, readFileSync(file), entry);
+    writeFileSync(args[1], bytes, {flag: 'wx'});
+    console.log(`wrote ${args[1]} (${bytes.length} bytes)`);
+  } catch (e) {
+    console.error(`opera: ${e.message}`);
+    process.exitCode = 1;
+  }
+}

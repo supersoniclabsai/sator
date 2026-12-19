@@ -512,7 +512,7 @@ impl Tool {
     fn help(self) -> &'static str {
         match self {
             Self::Sator=>HELP,
-            Self::Opera=>"OPERA · SATOR compiler\n  opera build [file.sator | directory]\n  opera check [file.sator]\n  opera help tools",
+            Self::Opera=>"OPERA · SATOR compiler\n  opera build [file.sator | directory]\n  opera check [file.sator]\n  opera bootstrap -o compiler.wasm\n  opera help tools",
             Self::Tenet=>"TENET · SATOR proof checker\n  tenet verify file.sator ... [--binary64 [--wasm FILE]] [--contract spec.sator] [--entry name] --evidence DIR [--result N -- values...]\n  tenet evidence file.sator ... [--binary64] [--contract spec.sator] [--entry name] [--no-opt] -o DIR\n  tenet prove [file.sator | directory] [--contract spec.sator]\n  tenet equiv [file.sator] [--entry name]\n  tenet fpga [file.sator] [--entry name] [-o ice40.v]\n  tenet certificate file.sator [-o proof.lean]",
             Self::Arepo=>"AREPO · SATOR local package manager\n  arepo new NAME\n  arepo list [directory]\n  arepo check [directory]\n  arepo build [directory]"
         }
@@ -524,6 +524,7 @@ fn run(tool: Tool) -> Result<String> {
     match o.command.as_str() {
         "-h" | "--help" | "help" if o.inputs.is_empty() => return Ok(tool.help().into()),
         "--version" | "-V" => return Ok(format!("{} {}", tool.name(), env!("CARGO_PKG_VERSION"))),
+        "bootstrap" if tool == Tool::Opera => return opera::bootstrap::seed(&o),
         "new" | "list" if tool == Tool::Arepo => return arepo::package(o),
         "verify" if tool == Tool::Tenet => return opera::verdict::run(&o),
         "evidence" if tool == Tool::Tenet => return evidence::write(&o),
