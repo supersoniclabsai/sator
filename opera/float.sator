@@ -22,7 +22,7 @@ end
 kernel def fp_decimal(src: Array(U32), p: Mut(U32), out: Mut(U32), start: U32): Unit
   endpos = start
   dot = start
-  while src[endpos] != 102
+  while endpos < len(src) && (digit(src[endpos]) || src[endpos] == 46)
     if src[endpos] == 46
       dot = endpos
     end
@@ -156,6 +156,20 @@ end
 
 kernel def fp_intrinsic(src: Array(U32), t: Array(U32), p: Mut(U32), out: Mut(U32), depth: U32, x: U32): U32
   expect(t, p, 40)
+  # F64(decimal) reads the original digits directly at binary64
+  # precision. Reject unsuffixed fractions in any larger expression.
+  if x == 320
+    negative = t[p[0]] == 45
+    at = p[0] + select(negative, 2, 0)
+    if t[at] == 259 && t[at + 2] == 41
+      fp_decimal(src, p, out, t[at + 1])
+      if negative
+        put(out, 0x9a)
+      end
+      p[0] = at + 4
+      return 6
+    end
+  end
   a = fp_expr(src, t, p, out, depth, 1)
   if x == 317
     if a != 1

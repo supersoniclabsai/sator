@@ -728,9 +728,13 @@ python3 tools/check_float_host.py target/debug/tenet
 The subset has U32, Bool and F64 parameters and returns, calls, recursion,
 immutable local bindings, terminal if/else, lazy Boolean operators and
 select, arithmetic, comparisons, conversions, sqrt, abs, min, max and
-two-word bit operations. Use `1.0f64` for a literal. The reader requires
-digits on both sides of the point, at most 1200 characters including
-the point, and the lowercase suffix. It rejects overflow, floating
+two-word bit operations. Use `1.0f64`, `1.0_f64` or `F64(1.0)` for a literal.
+The last form reads the decimal directly at binary64 precision and permits
+a leading minus, including `F64(-0.0)`. A fraction without a suffix must be
+the sole argument of `F64`. For example, write `F64(1.0) + x` instead of
+`F64(1.0 + x)`. The reader requires digits on both sides of the point,
+at most 1200 characters including the point, and lowercase suffixes
+when present. It rejects overflow, floating
 remainder, shifts, integer negation, loops, arrays and mutable locals.
 
 The decimal converter uses U32 operations to extract powers of two,
