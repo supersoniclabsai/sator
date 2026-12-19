@@ -1,0 +1,13 @@
+# Waiting for HTTP connections
+
+The [HTTP runtime](../src/service/http.rs) currently polls a nonblocking listener and sleeps for two milliseconds after an empty accept. A client that opens a new connection after receiving each response can arrive just after that poll. The next request then waits for almost the entire sleep. A program that never checks an external cancellation signal can instead let the OS wake the thread as soon as a connection is available.
+
+## Lifetimes and limits
+
+Use [blocking accept](https://doc.rust-lang.org/std/net/struct.TcpListener.html#method.accept) on the dedicated admission thread for compiled servers and the command-line server. For the library API with an external stop flag, retain the existing bounded polling interval and shutdown checks. A blocking call there could prevent an idle server from observing cancellation. Both modes retain the worker count, single-request connections, framing, field limits, worker read deadlines and independent dispatch. A process receives no new shutdown guarantee.
+
+A ready queue of one connection per worker is sufficient for the existing cancellable API. In a dedicated process, an admission thread can receive a burst before a worker next runs. Reserve at least 32 pending places for this mode. Bound admission via [a synchronous channel](https://doc.rust-lang.org/std/sync/mpsc/fn.sync_channel.html) with nonblocking [try_send](https://doc.rust-lang.org/std/sync/mpsc/struct.SyncSender.html#method.try_send). Send 503 on saturation. A pending job holds one accepted socket and timestamp. The deadline starts at admission and includes time spent waiting in the queue. Allocate request buffers only after a worker takes a job.
+
+Prove that a successful admission follows the previous pending jobs in order. A full queue cannot grow. All accepted jobs are outstanding, claimed once in sequence, or discarded on shutdown. For 1 through 64 workers the queue and the workers hold at most 128 jobs in total. One additional accepted socket may be waiting for handoff or a rejection. OS backlog, network buffers, the lifetime of a response, concurrent arrival order and worker progress lie outside this model. Blocking accept needs no busy waiting and confers no guarantee about scheduling latency.
+
+Check both paths with actual loopback clients, including a limited burst while a worker waits for a complete request, queue saturation, cancellation on idle and in-flight sockets and repeated requests after a quiet interval. Verify output bytes against the same functions in the library and the standalone build. Keep performance measurements separate from correctness checks and report rejected requests separately from successful throughput.
