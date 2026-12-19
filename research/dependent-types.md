@@ -34,6 +34,12 @@ Retain the data expression that constructed a vector and the substituted express
 
 When a method declares a vector result, an owned local returned by name is part of that contract. Associate the return with its lexical declaration, including in nested branches. Require an exact length at initialization and prove the bounds of its reads and writes during construction. An element store changes neither ownership nor length. Reject a whole-buffer reassignment or swap of that binding. A private scratch buffer that never becomes the result keeps ordinary array semantics. Check an invalid offset in a concatenation as well as the lengths at the call and return.
 
+## When a bound becomes available
+
+A checked call can establish an arithmetic premise only for operations that follow its successful evaluation. In an [indexed assignment](kernel-hir.md#indexed-assignments) evaluate the value before the destination indices, from outermost to innermost. A later index expression must never justify a read in the value. For example, with `n = 4294967295`, computing a data word `n + 2` produces one. A check on the mathematical sum in the destination fails, but a read at index one in the source would already have occurred. Conversely a successful checked sum in the value may justify the destination.
+
+Two direct recursive calls can execute in either order under the [parallel scheduler](recursive-trees.md). Prove each branch using the facts available before the fork. A sibling may start and finish before the other even reaches its entry check. This applies whether the runtime actually selects parallel execution or falls back to a single worker. A separate preceding statement that succeeds may justify both calls.
+
 ## Evidence and limits
 
 [DependentTypes.lean](../proof/DependentTypes.lean) relates checked arithmetic to word observations, models substitution, proves index introduction and elimination, and covers construction, erasure and use of dependent pairs. At a source proof request, emit a bounded sequence of local obligations over numbered variables and operations. Include array indices, arguments, worker bounds, result shapes and pair formation. A proof of an assumption must come from a declared input, a previously checked interface, a branch condition, a loop or worker range, or a checked operation. Reject a request with no obligations. Verify every generated theorem in Lean before publishing a requested checked proof product. An induction law in the same module requires its own proof before any replacement.
