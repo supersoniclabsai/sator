@@ -9,6 +9,7 @@ publish = false
 
 [features]
 cuda-tests = []
+antt-tests = []
 
 [dev-dependencies]
 httparse = "=1.10.1"

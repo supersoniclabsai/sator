@@ -24,6 +24,7 @@ const TOOLS: &str = "\
 SATOR tools
   sator check file.sator ...
   sator prove file.sator ... [--contract reviewed.sator]
+  sator antt file.sator ... [--contract reviewed.sator] [-o checked.antt]
   sator fpga file.sator ... [--entry name] [-o ice40.v]
   sator equiv file.sator ... [--entry name] [-o checked.lean]
   sator certificate file.sator ... [--entry name] [-o proof.lean]
@@ -370,6 +371,74 @@ fn net_command(
     }
 }
 
+fn indexed_command(o: &Options, sources: &[(&str, &str)], session: &mut Session) -> Result<String> {
+    if o.stats || !o.links.is_empty() {
+        return Err("checked procedures have no external links or net statistics".into());
+    }
+    if session.indexed.is_none() {
+        session.indexed = Some(tenet::indexed::parse(sources, &session.contracts)?);
+    }
+    let proc = session
+        .indexed
+        .as_ref()
+        .ok_or("missing checked procedure")?;
+    if o.explicit_entry && proc.name() != o.entry {
+        return Err(format!("unknown checked procedure {}", o.entry));
+    }
+    match o.command.as_str() {
+        "check" => {
+            return Ok(format!(
+                "checked {} with {} postconditions (unproved)",
+                proc.name(),
+                proc.postconditions()
+            ))
+        }
+        "lean" if !o.verified => return output(o, proc.obligations().script().into()),
+        "prove" | "run" | "build" | "lean" | "antt" | "rust" => {}
+        _ => {
+            return Err(
+                "checked procedures support check, prove, lean, antt, run, rust and build".into(),
+            )
+        }
+    }
+    if session.laws.is_none() {
+        let laws = proc.obligations();
+        laws.verify()?;
+        session.laws = Some(laws);
+    }
+    if (session.use_antt || o.command == "antt") && session.verified_antt.is_none() {
+        let script = proc.antt()?;
+        tenet::indexed::verify_antt(&script)?;
+        session.verified_antt = Some(script);
+    }
+    match o.command.as_str() {
+        "prove" => Ok(format!(
+            "Lean proved the write frame and {} postconditions of {}{}",
+            proc.postconditions(),
+            proc.name(),
+            if session.verified_antt.is_some() {
+                ". AnTT checked all access bounds and write permissions"
+            } else {
+                ""
+            }
+        )),
+        "lean" => output(
+            o,
+            session
+                .laws
+                .as_ref()
+                .ok_or("missing proof")?
+                .script()
+                .into(),
+        ),
+        "antt" => output(
+            o,
+            session.verified_antt.clone().ok_or("missing AnTT proof")?,
+        ),
+        _ => opera::standalone(o, &proc.rust(), false),
+    }
+}
+
 fn kernel_command(o: &Options, sources: &[(&str, &str)], session: &mut Session) -> Result<String> {
     if o.verified || !o.contracts.is_empty() || o.stats {
         return Err("kernels do not support net statistics or scalar proof contracts".into());
@@ -459,7 +528,7 @@ impl Tool {
         match self {
             Self::Sator=>HELP,
             Self::Opera=>"OPERA · SATOR compiler\n  opera build [file.sator | directory]\n  opera check [file.sator]\n  opera help tools",
-            Self::Tenet=>"TENET · SATOR proof checker\n  tenet verify file.sator ... [--contract spec.sator] [--entry name] --evidence DIR\n  tenet evidence file.sator ... [--contract spec.sator] [--entry name] [--no-opt] -o DIR\n  tenet prove [file.sator | directory] [--contract spec.sator]\n  tenet equiv [file.sator] [--entry name]\n  tenet fpga [file.sator] [--entry name] [-o ice40.v]\n  tenet certificate file.sator [-o proof.lean]",
+            Self::Tenet=>"TENET · SATOR proof checker\n  tenet verify file.sator ... [--contract spec.sator] [--entry name] --evidence DIR\n  tenet evidence file.sator ... [--contract spec.sator] [--entry name] [--no-opt] -o DIR\n  tenet prove [file.sator | directory] [--contract spec.sator]\n  tenet antt file.sator [--contract spec.sator] [-o checked.antt]\n  tenet equiv [file.sator] [--entry name]\n  tenet fpga [file.sator] [--entry name] [-o ice40.v]\n  tenet certificate file.sator [-o proof.lean]",
             Self::Arepo=>"AREPO · SATOR local package manager\n  arepo new NAME\n  arepo list [directory]\n  arepo check [directory]\n  arepo build [directory]"
         }
     }
@@ -473,7 +542,7 @@ fn run(tool: Tool) -> Result<String> {
         "new" | "list" if tool == Tool::Arepo => return arepo::package(o),
         "verify" if tool == Tool::Tenet => return opera::verdict::run(&o),
         "evidence" if tool == Tool::Tenet => return evidence::write(&o),
-        "prove" | "equiv" | "fpga" | "certificate" | "lean" if tool == Tool::Tenet => {
+        "prove" | "equiv" | "fpga" | "certificate" | "lean" | "antt" if tool == Tool::Tenet => {
             return arepo::execute(o)
         }
         "check" | "build" if tool == Tool::Arepo => return arepo::execute(o),
@@ -487,7 +556,7 @@ fn run(tool: Tool) -> Result<String> {
             return Ok(TOOLS.replace("sator ", &format!("{} ", tool.name())))
         }
         "check" | "run" | "net" | "prove" | "equiv" | "fpga" | "certificate" | "lean" | "asm"
-        | "link" | "build" | "x86" | "verilog" | "ptx" | "serve" | "lib" | "obj" | "c"
+        | "antt" | "link" | "build" | "x86" | "verilog" | "ptx" | "serve" | "lib" | "obj" | "c"
         | "header" | "rust" | "cuda" | "cubin" | "sass" | "tensor" | "reduce" => {}
         s => return Err(format!("unknown command {s}\n{HELP}")),
     }
@@ -500,6 +569,9 @@ struct Session {
     contracts: Vec<(String, String)>,
     laws: Option<tenet::Obligations>,
     checked: Option<tenet::Translations>,
+    indexed: Option<tenet::indexed::Procedure>,
+    use_antt: bool,
+    verified_antt: Option<String>,
     certify_build: bool,
     image: Option<opera::Image>,
 }
@@ -513,6 +585,9 @@ impl Session {
             },
             laws: None,
             checked: None,
+            indexed: None,
+            use_antt: false,
+            verified_antt: None,
             certify_build: false,
             image: None,
         })
@@ -609,6 +684,12 @@ fn compile(o: Options, files: &[(String, String)], session: &mut Session) -> Res
             ))
     {
         return Err("--steps and --nodes apply only to dynamic net execution".into());
+    }
+    if !is_asm && matches!(first, Some("struct" | "checked")) {
+        return indexed_command(&o, &sources, session);
+    }
+    if session.use_antt || o.command == "antt" {
+        return Err("AnTT requires a checked procedure".into());
     }
     if dynamic_source {
         return net_command(&o, &sources, is_asm, session);

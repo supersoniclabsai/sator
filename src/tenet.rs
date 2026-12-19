@@ -7,6 +7,7 @@ use std::io::Write as _;
 use std::process::{Command, Stdio};
 
 mod backends;
+pub mod indexed;
 mod laws;
 pub use backends::{backends, backends_with_registers, Translations};
 

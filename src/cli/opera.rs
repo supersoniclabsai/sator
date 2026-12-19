@@ -162,7 +162,8 @@ pub(super) fn standalone(o: &Options, source: &str, cuda: bool) -> Result<String
         ));
     }
     let value = std::str::from_utf8(&result.stdout).map_err(|_| "bad numeric output")?;
-    Ok(value.trim_end().into())
+    // A zero-length checked result has one empty line per mutable vector.
+    Ok(value.into())
 }
 
 fn host() -> &'static str {
