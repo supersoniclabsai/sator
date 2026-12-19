@@ -772,7 +772,19 @@ the sole argument of `F64`. For example, write `F64(1.0) + x` instead of
 `F64(1.0 + x)`. The reader requires digits on both sides of the point,
 at most 1200 characters including the point, and lowercase suffixes
 when present. It rejects overflow, floating
-remainder, shifts, integer negation, loops, arrays and mutable locals.
+remainder, integer negation, loops, arrays and mutable locals.
+
+Both operands of `<<` and `>>` must be U32. The count wraps modulo 32,
+and right shift fills with zeros. Addition and subtraction bind more tightly
+than shifts. [Word rotation](../examples/shifts64/main.sator) mixes the low
+and high words of an F64. Its [contract](../examples/shifts64/spec.sator)
+masks the counts explicitly. Check one invocation from source with
+
+```sh
+python3 tools/compile_sator.py examples/shifts64/main.sator --binary64 \
+  --contract examples/shifts64/spec.sator --result 1072693250 \
+  --arg 1.0000000000000002 --arg 33 --all-targets --from-source -o shifts64
+```
 
 The decimal converter uses U32 operations to extract powers of two,
 including a guard bit and the remaining nonzero tail for ties to even.
