@@ -24,10 +24,16 @@ def verify (src name : String) (contracts : List String) (web : WasmBytes.Data)
 theorem verify_sound {src name : String} {contracts : List String} {web : WasmBytes.Data}
     {accept : Nat → List Cmd → Bool} {total : Nat}
     (ok : verify src name contracts web accept = some total) :
-    Certified src name contracts web total ∧
     ∃ book id f e, read [src] contracts = .ok book ∧ book.defs[(id : Nat)]? = some f ∧
       f.decl.name = name ∧ Web.image book name id = some web ∧
-      normalize f = some e ∧ check name web accept e := by
+      normalize f = some e ∧ check name web accept e ∧
+      book.laws.length = total ∧ total > 0 ∧
+      ∀ x y : Bits,
+        let args := [x.toNat,y.toNat]
+        let z := value x y e
+        applyMethod book.defs f args = .ok z.toNat ∧
+        Machine.runModule web name args = some (.double (observe z)) ∧
+        ∀ clause ∈ book.laws, holds book f args clause ∧ applyMethod book.defs clause args = .ok 1 := by
   unfold verify at ok
   split at ok
   all_goals try contradiction
@@ -42,13 +48,9 @@ theorem verify_sound {src name : String} {contracts : List String} {web : WasmBy
   obtain ⟨op,_,same,allLaws⟩ := matchesLaw
   obtain ⟨ret,a,b,_,params,_⟩ := normalized norm
   cases eq
-  refine ⟨⟨book,_,f,op,parsed,root,valid.1.1,ret,rfl,valid.1.2,?_⟩,
-    ⟨book,_,f,e,parsed,root,valid.1.1,checked.1,norm,checked.2⟩⟩
+  refine ⟨book,_,f,e,parsed,root,valid.1.1,checked.1,norm,checked.2,rfl,valid.1.2,?_⟩
   intro x y
-  have ran := source norm book.defs x y
-  have webRun := file_run checked.2 x y
-  rw [agrees_sound same] at ran webRun
-  refine ⟨ran,webRun,?_⟩
+  refine ⟨source norm book.defs x y,file_run checked.2 x y,?_⟩
   intro clause member
   have clauseOk := List.all_eq_true.mp allLaws clause member
   have result := gate_sound root (realizes norm same) (by decide) clauseOk x y

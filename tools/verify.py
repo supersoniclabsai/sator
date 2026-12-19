@@ -98,7 +98,7 @@ def verifier(
             driver = ROOT / "verifier/PortableScalarMain.lean"
         elif portable:
             visit("OperaFiles")
-            visit("OperaLaws64")
+            visit("OperaSlotLaws")
             visit("OperaCallReview")
             driver = ROOT / "verifier/PortableMain.lean"
         elif pipeline:

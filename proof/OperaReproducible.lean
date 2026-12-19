@@ -1,6 +1,6 @@
 import OperaScalarReview
 import OperaCallReview
-import OperaLaws64
+import OperaSlotLaws
 
 import OperaSourceBuild
 
@@ -56,6 +56,14 @@ theorem rebuild_laws {compiler src entry : String} {contracts : List String} {re
     rebuildFiles compiler src entry true library = some (seed,wasm,elf,ptx,verilog) :=
   rebuild_universal (reviewLaws_sound ok).2.2.1
 
+theorem rebuild_slots {compiler src entry : String} {contracts : List String} {ref : Option String}
+    {seed wasm elf ptx verilog library : Data} {count : Nat}
+    (ok : reviewSlots compiler seed src entry contracts ref wasm elf ptx verilog library = some count) :
+    rebuildFiles compiler src entry true library = some (seed,wasm,elf,ptx,verilog) := by
+  obtain ⟨_,file,web,_,cpu,gpu,rtl⟩ := slotTrace_sound (reviewSlots_sound ok).1
+  rw [← file]
+  exact rebuild_fp web cpu.1 gpu.1 rtl.1
+
 theorem reference_independent {compiler src entry ref other : String} {a w e p v b x y z r library : Data}
     (first : reviewReference compiler a src entry ref w e p v library)
     (second : reviewReference compiler b src entry other x y z r library) :
@@ -71,6 +79,7 @@ theorem call_matches_universal {compiler src entry out : String} {contracts inpu
     (a,w,e,p,v) = (b,x,y,z,r) :=
   Option.some.inj ((rebuild_call call).symm.trans (rebuild_universal universal))
 
+#print axioms rebuild_slots
 #print axioms rebuild_laws
 #print axioms rebuild_reference
 #print axioms reference_independent

@@ -361,6 +361,7 @@ pub(crate) fn portable_model() -> String {
         include_str!("../proof/OperaReview.lean"),
         include_str!("../proof/OperaReference.lean"),
         include_str!("../proof/OperaLaws64.lean"),
+        include_str!("../proof/OperaSlotLaws.lean"),
         include_str!("../proof/FloatAgreement.lean"),
         include_str!("../proof/OperaUnifiedTargets.lean"),
         include_str!("../proof/OperaPortableFloat.lean"),
@@ -429,6 +430,10 @@ fn append_float_modules(model: &mut String) {
         include_str!("../proof/FloatSlots.lean"),
         include_str!("../proof/FloatSlotWasm.lean"),
         include_str!("../proof/FloatSlotLaw.lean"),
+        include_str!("../proof/FloatSlotStack.lean"),
+        include_str!("../proof/FloatSlotDevice.lean"),
+        include_str!("../proof/FloatSlotImages.lean"),
+        include_str!("../proof/FloatSlotPtx.lean"),
         include_str!("../proof/FloatLawTarget.lean"),
     ] {
         append_module(model, file);

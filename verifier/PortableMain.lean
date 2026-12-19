@@ -7,6 +7,8 @@ open Lean in
 run_cmd do
   for decl in [`Sator.OperaPipeline.Portable.law_results,
                `Sator.OperaPipeline.Portable.reviewLaws_sound,
+               `Sator.OperaPipeline.Portable.reviewSlots_sound,
+               `Sator.OperaPipeline.Portable.slotTrace_sound,
                `Sator.OperaPipeline.Portable.reference_results,
                `Sator.OperaPipeline.Portable.reviewReference_sound,
                `Sator.OperaPipeline.Portable.review_sound,
@@ -38,7 +40,8 @@ def main (args : List String) : IO Unit := do
       | ["reference",path] => some <$> readSource path
       | _ => throw (IO.userError "invalid --all-inputs reference request")
     let contracts ← specs.mapM (fun path => readSource (System.FilePath.mk path))
-    let some count := Portable.reviewLaws trusted seed src entry contracts ref web cpu gpu rtl lib |
+    let accepted := Portable.reviewLaws trusted seed src entry contracts ref web cpu gpu rtl lib
+    let some count := accepted <|> Portable.reviewSlots trusted seed src entry contracts ref web cpu gpu rtl lib |
       throw (IO.userError "--all-inputs requires matching exact F64 laws, source, reference and portable outputs")
     let kind := if ref.isSome then "reference-laws" else "laws"
     return ← IO.println s!"TENET_ACCEPT portable-binary64-{kind} {count}"
