@@ -1,9 +1,10 @@
 import FloatCircuitFile
+import FloatX86
 
 /-! Rebuild the RX segment directly from a decoded, source-checked Wasm.
     The executable is data. Neither its code nor compiler-supplied Lean
-    is run by this checker. The execution model is the flat program before
-    x86 encoding, not a model of the hardware or Linux system calls. -/
+    is run by this checker. Check both the flat program and the decoded
+    x86 instruction groups on the given arguments. -/
 namespace Sator.FloatSource.Native
 open WasmBytes
 
@@ -153,7 +154,8 @@ def file (p : Circuit.Program) : Option Data := do
 def check (c : Candidate) (wasm image : Data) : Bool :=
   match Circuit.build c.entry.decl.name wasm with
   | none => false
-  | some p => file p == some image && Circuit.run p c.args == some (Gpu.raw (Machine.expected c))
+  | some p => file p == some image && (Circuit.run p c.args == some (Gpu.raw (Machine.expected c)) &&
+      X64.run image c.args == some (Gpu.raw (Machine.expected c)))
 
 def Direct (r : Request) (c : Candidate) (out : String) (wasm image : Data) : Prop :=
   Web.Direct r c out wasm ∧ Machine.agrees c wasm ∧ check c wasm image
@@ -169,7 +171,8 @@ theorem sound {r : Request} {c : Candidate} {out : String} {wasm image : Data}
     (∀ l ∈ c.program.laws, l.decl.args.map Prod.snd = c.entry.decl.args.map Prod.snd ∧
       applyMethod c.program.defs l c.args = .ok 1) ∧
     ∃ p, Circuit.build r.name wasm = some p ∧ file p = some image ∧
-      Circuit.run p c.args = some (Gpu.raw (Machine.expected c)) := by
+      Circuit.run p c.args = some (Gpu.raw (Machine.expected c)) ∧
+      X64.run image c.args = some (Gpu.raw (Machine.expected c)) := by
   obtain ⟨source,vm,gate⟩ := ok
   obtain ⟨src,args,web,value,wasmResult,reported,laws⟩ := Machine.run_sound source vm
   refine ⟨src,args,web,value,wasmResult,reported,laws,?_⟩

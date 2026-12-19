@@ -141,7 +141,8 @@ theorem native_application {reader writer src entry out : String} {contracts inp
       applyMethod c.program.defs l c.args = .ok 1) ∧
     ∃ p, Circuit.build entry (wasm.map UInt8.toNat) = some p ∧
       Native.file p = some (image.map UInt8.toNat) ∧
-      Circuit.run p c.args = some (Gpu.raw (Machine.expected c)) :=
+      Circuit.run p c.args = some (Gpu.raw (Machine.expected c)) ∧
+      X64.run (image.map UInt8.toNat) c.args = some (Gpu.raw (Machine.expected c)) :=
   ⟨emit64_sound compiled,Native.sound checked⟩
 
 end Sator.OperaPipeline

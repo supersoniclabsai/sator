@@ -83,7 +83,8 @@ theorem standalone_targets {r : Request} {host device board : String}
       Gpu.run p a.args = some (Gpu.raw (Machine.expected a))) ∧
     ∃ p, Circuit.build r.name cpuWasm = some p ∧ Native.file p = some elf ∧
       Circuit.wrapper r.name p ++ library = rtl ∧
-      Circuit.run p a.args = some (Gpu.raw (Machine.expected a)) := by
+      Circuit.run p a.args = some (Gpu.raw (Machine.expected a)) ∧
+      X64.run elf a.args = some (Gpu.raw (Machine.expected a)) := by
   have ab : a = b := Except.ok.inj (cpu.1.1.symm.trans gpu.1.1)
   have ac : a = c := Except.ok.inj (cpu.1.1.symm.trans hw.1.1)
   subst b

@@ -109,7 +109,7 @@ def main (args : List String) : IO Unit := do
       if let some path := elf then
         let file ← readBytes path 1048576
         unless Native.check c raw (file.data.toList.map UInt8.toNat) do
-          throw (IO.userError "binary64 ELF artifact, limits or flat execution mismatch")
+          throw (IO.userError "binary64 ELF artifact, limits or modeled execution mismatch")
         return ← IO.println s!"TENET_ACCEPT direct-binary64-elf {c.program.laws.length}"
       if let some path := rtl then
         let file ← readBytes path 1048576
