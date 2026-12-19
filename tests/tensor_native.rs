@@ -208,6 +208,198 @@ end");
 }
 
 #[test]
+fn complete_and_clipped_tiles_use_one_ordered_sum_per_cell() {
+    const M: usize = 5;
+    const K: usize = 9;
+    const N: usize = 65;
+    let source = "def main(x:Tensor(F32,5,9),w:Tensor(F32,9,65)):Tensor(F32,5,65)
+      matmul(x,w)
+    end";
+    let module = parse_one(source);
+    let f = module.function("main").unwrap();
+    let dir = Scratch::new("tensor-ordered-terms");
+    let app = build(&dir, source, f);
+    let mut x = vec![1f32; M * K];
+    for row in x.as_chunks_mut::<K>().0 {
+        row[1] += f32::EPSILON;
+        row[5] += f32::EPSILON;
+    }
+    let mut w = vec![0f32; K * N];
+    let mut expected = Vec::new();
+    for j in 0..N {
+        let mut put = |k: usize, value| w[k * N + j] = value;
+        let bits = match j % 8 {
+            // A contracted second multiply-add would give -2^-46.
+            0 => {
+                put(0, -1.);
+                put(1, 1. - f32::EPSILON);
+                0
+            }
+            // Starting a new partial sum for the second group would give 1.
+            1 => {
+                put(0, 1.);
+                put(4, 16_777_216.);
+                put(6, -16_777_216.);
+                0
+            }
+            2 => {
+                put(4, -1.);
+                put(5, 1. - f32::EPSILON);
+                put(8, f32::from_bits(1));
+                1
+            }
+            3 => {
+                put(7, f32::INFINITY);
+                put(8, f32::NEG_INFINITY);
+                CANONICAL_NAN_BITS
+            }
+            4 => {
+                put(8, f32::from_bits(0xff81_1234));
+                CANONICAL_NAN_BITS
+            }
+            5 => {
+                put(8, f32::NEG_INFINITY);
+                f32::NEG_INFINITY.to_bits()
+            }
+            6 => {
+                put(8, -0.);
+                0
+            }
+            _ => {
+                put(8, -3.);
+                (-3f32).to_bits()
+            }
+        };
+        expected.push(bits);
+    }
+    let expected = expected.repeat(M);
+    let result = f.run(&[&x, &w]).unwrap();
+    assert_eq!(
+        result.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+        expected
+    );
+    let raw_input: Vec<_> = x.into_iter().chain(w).flat_map(f32::to_le_bytes).collect();
+    let bytes: Vec<_> = expected.into_iter().flat_map(u32::to_le_bytes).collect();
+    success(raw(&app, &raw_input, "1"), &bytes);
+}
+
+#[test]
+fn every_depth_remainder_and_bias_stride_overwrites_stale_cells() {
+    for (m, k, n) in [
+        (1, 1, 1),
+        (3, 2, 63),
+        (4, 3, 64),
+        (5, 4, 65),
+        (8, 5, 127),
+        (9, 6, 128),
+        (11, 7, 129),
+        (4, 8, 1),
+        (4, 11, 64),
+    ] {
+        let numbers = |count: usize, step: usize| {
+            (0..count)
+                .map(|i| ((i * step % 73) as f32 - 36.) / 11.)
+                .collect::<Vec<_>>()
+        };
+        let (x, w) = (numbers(m * k, 17), numbers(k * n, 23));
+        for (br, bc) in [(1, 1), (m, 1), (1, n), (m, n)] {
+            let bias = numbers(br * bc, 5);
+            let source = format!("def main(x:Tensor(F32,{m},{k}),w:Tensor(F32,{k},{n}),b:Tensor(F32,{br},{bc})):Tensor(F32,{m},{n})
+              relu(add(matmul(x,w),b))
+            end");
+            let module = parse_one(&source);
+            let f = module.function("main").unwrap();
+            let mut output = vec![f32::NAN; m * n];
+            let mut scratch = vec![f32::NAN; f.workspace_len()];
+            f.run_into(&[&x, &w, &bias], &mut output, &mut scratch)
+                .unwrap();
+            for i in 0..m {
+                for j in 0..n {
+                    let mut sum = 0f32;
+                    for t in 0..k {
+                        sum += x[i * k + t] * w[t * n + j];
+                    }
+                    let expected = (sum + bias[(i % br) * bc + j % bc]).max(0.);
+                    assert_eq!(
+                        output[i * n + j].to_bits(),
+                        expected.to_bits(),
+                        "{source} at {i},{j}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn wide_parallel_tiles_and_a_shared_operand_match_scalar_binary64() {
+    const M: usize = 131;
+    const K: usize = 193;
+    const N: usize = 173;
+    let source = format!("def main(x:Tensor(F64,{M},{K}),w:Tensor(F64,{K},{N}),b:Tensor(F64,1,{N})):Tensor(F64,{M},{N})
+      relu(add(matmul(x,w),b))
+    end");
+    let module = parse_one(&source);
+    let f = module.function("main").unwrap();
+    let dir = Scratch::new("tensor-binary64-tiles");
+    let app = build(&dir, &source, f);
+    let numbers = |count: usize, stride: usize| {
+        (0..count)
+            .map(|i| ((i * stride % 101) as f64 - 50.) / 13.)
+            .collect::<Vec<_>>()
+    };
+    let (x, w, bias) = (numbers(M * K, 11), numbers(K * N, 19), numbers(N, 37));
+    let mut expected = Vec::new();
+    for row in x.as_chunks::<K>().0 {
+        for j in 0..N {
+            let mut sum = 0f64;
+            for k in 0..K {
+                sum += row[k] * w[k * N + j];
+            }
+            expected.extend((sum + bias[j]).max(0.).to_le_bytes());
+        }
+    }
+    let mut out = vec![f64::NAN; M * N];
+    f.run_into64(&[&x, &w, &bias], &mut out, &mut []).unwrap();
+    assert_eq!(
+        out.into_iter()
+            .flat_map(f64::to_le_bytes)
+            .collect::<Vec<_>>(),
+        expected
+    );
+    let input: Vec<_> = x
+        .into_iter()
+        .chain(w)
+        .chain(bias)
+        .flat_map(f64::to_le_bytes)
+        .collect();
+    for threads in ["1", "4"] {
+        success(raw(&app, &input, threads), &expected);
+    }
+
+    let module = parse_one(
+        "def square(x:Tensor(F64,65,65)):Tensor(F64,65,65)
+        p = matmul(x,x)
+        sub(p,x)
+    end",
+    );
+    let square = module.function("square").unwrap();
+    let mut data = numbers(65 * 65, 3);
+    let mut scratch = vec![f64::NAN; square.workspace_len()];
+    let mut out = vec![f64::NAN; data.len()];
+    for _ in 0..2 {
+        square.run_into64(&[&data], &mut out, &mut scratch).unwrap();
+        for (i, row) in data.as_chunks::<65>().0.iter().enumerate() {
+            for j in 0..65 {
+                let dot = (0..65).fold(0., |s, k| s + row[k] * data[k * 65 + j]);
+                assert_eq!(out[i * 65 + j].to_bits(), (dot - row[j]).to_bits());
+            }
+        }
+        data.reverse();
+    }
+}
+
+#[test]
 fn binary64_sharing_broadcasts_sums_and_separate_rounding() {
     let source =
         "def score(x:Tensor(F64,2,2), w:Tensor(F64,2,3), scale:Tensor(F64,1,1)):Tensor(F64,2,3)
