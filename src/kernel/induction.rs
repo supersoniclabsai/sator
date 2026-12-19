@@ -192,6 +192,29 @@ impl Module {
         })
     }
 
+    /// Combine the proof requests of the original module. Shape checks
+    /// never replace a method. Only induction may authorize a rewrite.
+    pub fn obligations(&self) -> Result<Obligations> {
+        if self.dependent_count() == 0 {
+            return self.induction();
+        }
+        let mut proof = if self.laws.is_empty() {
+            Obligations {
+                text: "import Std\n".into(),
+                names: Vec::new(),
+                audits: Vec::new(),
+            }
+        } else {
+            self.induction()?
+        };
+        self.derivations.append(&mut proof)?;
+        Ok(proof)
+    }
+
+    pub fn dependent_count(&self) -> usize {
+        self.derivations.count()
+    }
+
     pub fn induction_count(&self) -> usize {
         self.laws.len()
     }

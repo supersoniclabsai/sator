@@ -106,6 +106,11 @@ fn binary(e: &Expr, op: &str, a: &str, b: &str) -> bool {
 // The only observable input affected by replacing the block number with
 // zero must be the word at each counter. Count writes and swaps too.
 pub(super) fn reader(f: &Function) -> bool {
+    // The private call substitutes (0, part) for (block, stream).
+    // A refined contract can observe the original index or length.
+    if f.signature.active() {
+        return false;
+    }
     let [(block, Ty::U32), (stream, Ty::Array(item)), (width, Ty::U32)] = f.params.as_slice()
     else {
         return false;

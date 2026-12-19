@@ -1,0 +1,373 @@
+//! Local Lean obligations. Names are fresh numeric identities. The only
+//! terms are word operations or numbers produced by the checker itself.
+use super::{HashMap, Result};
+use crate::tenet::Obligations;
+use std::{collections::BTreeSet, fmt::Write, sync::Arc};
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Term {
+    Number(u32),
+    Variable(usize),
+    Add(Arc<Term>, Arc<Term>),
+    Mul(Arc<Term>, Arc<Term>),
+    Mod(Arc<Term>, Arc<Term>),
+}
+
+impl Term {
+    fn within(&self, depth: usize, remaining: &mut usize) -> bool {
+        if depth == 0 || *remaining == 0 {
+            return false;
+        }
+        *remaining -= 1;
+        match self {
+            Self::Number(_) | Self::Variable(_) => true,
+            Self::Add(a, b) | Self::Mul(a, b) | Self::Mod(a, b) => {
+                a.within(depth - 1, remaining) && b.within(depth - 1, remaining)
+            }
+        }
+    }
+
+    // Word observations are modular, including substituted arguments.
+    // A separate fit premise is needed to use an exact size operation.
+    pub(super) fn binary(op: &str, mut a: Self, mut b: Self) -> Option<Self> {
+        if let (Self::Number(x), Self::Number(y)) = (&a, &b) {
+            match op {
+                "+" => return Some(Self::Number(x.wrapping_add(*y))),
+                "*" => return Some(Self::Number(x.wrapping_mul(*y))),
+                _ => {}
+            }
+        }
+        if op != "%" && a > b {
+            std::mem::swap(&mut a, &mut b);
+        }
+        let (x, y) = (Arc::new(a), Arc::new(b));
+        let t = match op {
+            "+" => Self::Add(x, y),
+            "*" => Self::Mul(x, y),
+            "%" => Self::Mod(x, y),
+            _ => return None,
+        };
+        t.within(40, &mut 127).then_some(t)
+    }
+
+    fn text(&self, vars: &mut BTreeSet<usize>) -> String {
+        match self {
+            Self::Number(n) => n.to_string(),
+            Self::Variable(i) => {
+                vars.insert(*i);
+                format!("x{i}")
+            }
+            Self::Add(a, b) => format!("(add {} {})", a.text(vars), b.text(vars)),
+            Self::Mul(a, b) => format!("(mul {} {})", a.text(vars), b.text(vars)),
+            Self::Mod(a, b) => format!("({} % {})", a.text(vars), b.text(vars)),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Rule {
+    Index,
+    Package,
+    Range,
+    Less,
+    Greater,
+    NotGe,
+    NotLe,
+    Remainder,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Fact(pub Term, pub Term, pub Rule);
+
+#[derive(Default)]
+pub(super) struct Scope {
+    below: HashMap<(Term, Term), Rule>,
+    fits: BTreeSet<Term>,
+    log: Vec<Change>,
+    upper: HashMap<Term, Vec<u32>>,
+}
+
+enum Change {
+    Below(Term, Term),
+    Fits(Term),
+}
+
+#[derive(Default)]
+struct Statement {
+    vars: BTreeSet<usize>,
+    premises: Vec<String>,
+}
+
+impl Statement {
+    fn show(&mut self, t: &Term) -> String {
+        t.text(&mut self.vars)
+    }
+
+    fn assume(&mut self, ty: String) -> String {
+        let name = format!("h{}", self.premises.len());
+        self.premises.push(format!(" ({name} : {ty})"));
+        name
+    }
+
+    fn fit(&mut self, a: &Term, b: &Term, op: &str) -> String {
+        let x = self.show(a);
+        let y = self.show(b);
+        self.assume(format!("{x} {op} {y} < cap"))
+    }
+
+    fn direct(&mut self, i: &Term, n: &Term, rule: Rule) -> String {
+        let x = self.show(i);
+        let size = self.show(n);
+        let (lemma, premise) = match rule {
+            Rule::Index => ("eliminate", format!("FiniteAt {x} {size}")),
+            Rule::Package => ("unpack", format!("Packed {size} {x}")),
+            Rule::Range => ("ranged", format!("{x} ∈ List.range {size}")),
+            Rule::Less => ("less", format!("decide ({x} < {size}) = true")),
+            Rule::Greater => ("greater", format!("decide ({size} > {x}) = true")),
+            Rule::NotGe => ("not_ge", format!("decide ({x} ≥ {size}) = false")),
+            Rule::NotLe => ("not_le", format!("decide ({size} ≤ {x}) = false")),
+            Rule::Remainder => {
+                let Term::Mod(dividend, _) = i else {
+                    unreachable!("remainder fact")
+                };
+                let value = self.show(dividend);
+                let h = self.assume(format!("{size} ≠ 0"));
+                return format!("(remainder {value} {h})");
+            }
+        };
+        let h = self.assume(premise);
+        format!("({lemma} {h})")
+    }
+
+    fn theorem(self, id: usize, claim: String, proof: String) -> String {
+        let mut out = format!("\ntheorem dependent{id}");
+        if !self.vars.is_empty() {
+            out.push_str(" (");
+            for i in self.vars {
+                let _ = write!(out, "x{i} ");
+            }
+            out.push_str(": Nat)");
+        }
+        for h in self.premises {
+            out.push_str(&h);
+        }
+        let _ = writeln!(out, " : {claim} :=\n  {proof}\n#print axioms dependent{id}");
+        out
+    }
+}
+
+impl Scope {
+    pub(super) fn mark(&self) -> usize {
+        self.log.len()
+    }
+
+    pub(super) fn restore(&mut self, mark: usize) {
+        for change in self.log.drain(mark..).rev() {
+            match change {
+                Change::Below(i, n) => {
+                    if matches!(n, Term::Number(_)) {
+                        self.upper.get_mut(&i).unwrap().pop();
+                    }
+                    self.below.remove(&(i, n));
+                }
+                Change::Fits(t) => {
+                    self.fits.remove(&t);
+                }
+            }
+        }
+    }
+
+    pub(super) fn assume(&mut self, Fact(i, n, rule): Fact) {
+        if let std::collections::hash_map::Entry::Vacant(e) =
+            self.below.entry((i.clone(), n.clone()))
+        {
+            e.insert(rule);
+            if let Term::Number(k) = n {
+                let limits = self.upper.entry(i.clone()).or_default();
+                limits.push(limits.last().copied().map_or(k, |x| x.min(k)));
+            }
+            self.log.push(Change::Below(i, n));
+        }
+    }
+    pub(super) fn fit(&mut self, t: &Term) {
+        if matches!(t, Term::Add(..) | Term::Mul(..)) && self.fits.insert(t.clone()) {
+            self.log.push(Change::Fits(t.clone()));
+        }
+    }
+
+    fn direct(&self, i: &Term, n: &Term, s: &mut Statement) -> Option<String> {
+        if let (Term::Number(x), Term::Number(y)) = (i, n) {
+            if x < y {
+                return Some("(by decide)".into());
+            }
+        }
+        if let Some(rule) = self.below.get(&(i.clone(), n.clone())) {
+            return Some(s.direct(i, n, *rule));
+        }
+        if let Term::Number(y) = n {
+            let k = *self.upper.get(i)?.last()?;
+            if k <= *y {
+                let limit = Term::Number(k);
+                let h = s.direct(i, &limit, self.below[&(i.clone(), limit.clone())]);
+                return Some(format!("(widen {h} (by decide))"));
+            }
+        }
+        None
+    }
+
+    fn bound(&self, i: &Term, n: &Term, s: &mut Statement) -> Option<String> {
+        if let Some(proof) = self.direct(i, n, s) {
+            return Some(proof);
+        }
+        if !self.fits.contains(n) {
+            return None;
+        }
+        match n {
+            Term::Add(a, b) => {
+                for (base, len, flip) in [(a, b, false), (b, a, true)] {
+                    let proof = if let Some(h) = self.direct(i, base, s) {
+                        let fit = s.fit(base, len, "+");
+                        Some(format!("(prefix_index {h} {fit})"))
+                    } else if let Term::Add(l, r) = i {
+                        let (v, rev) = if l == base {
+                            (r, false)
+                        } else if r == base {
+                            (l, true)
+                        } else {
+                            continue;
+                        };
+                        self.direct(v, len, s).map(|h| {
+                            let fit = s.fit(base, len, "+");
+                            let p = format!("(offset {h} {fit})");
+                            if rev {
+                                format!("(adapt {p} (add_comm _ _) rfl)")
+                            } else {
+                                p
+                            }
+                        })
+                    } else {
+                        None
+                    };
+                    if let Some(p) = proof {
+                        return Some(if flip {
+                            format!("(adapt {p} rfl (add_comm _ _))")
+                        } else {
+                            p
+                        });
+                    }
+                }
+                None
+            }
+            Term::Mul(a, b) => {
+                let Term::Add(l, r) = i else { return None };
+                for (row_major, col, rev) in [(l, r, false), (r, l, true)] {
+                    let Term::Mul(x, y) = row_major.as_ref() else {
+                        continue;
+                    };
+                    for (rows, width, flip) in [(a, b, false), (b, a, true)] {
+                        let (row, swap) = if y == width {
+                            (x, false)
+                        } else if x == width {
+                            (y, true)
+                        } else {
+                            continue;
+                        };
+                        let mut trial = Statement::default();
+                        let Some(hr) = self.direct(row, rows, &mut trial) else {
+                            continue;
+                        };
+                        let Some(hc) = self.direct(col, width, &mut trial) else {
+                            continue;
+                        };
+                        let fit = trial.fit(rows, width, "*");
+                        let mut p = format!("(matrix {hr} {hc} {fit})");
+                        if swap {
+                            p = format!("(adapt {p} (add_eq (mul_comm _ _) rfl) rfl)");
+                        }
+                        if rev {
+                            p = format!("(adapt {p} (add_comm _ _) rfl)");
+                        }
+                        if flip {
+                            p = format!("(adapt {p} rfl (mul_comm _ _))");
+                        }
+                        *s = trial;
+                        return Some(p);
+                    }
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Goal {
+    Index,
+    Access,
+    Package,
+    Shape,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(in crate::kernel) struct Derivations {
+    text: String,
+    count: usize,
+}
+impl Derivations {
+    pub(super) fn record(&mut self, scope: &Scope, goal: Goal, i: &Term, n: &Term) -> Result<bool> {
+        let mut s = Statement::default();
+        let (kind, proof) = if matches!(goal, Goal::Shape) {
+            if i != n {
+                return Ok(false);
+            }
+            ("Shape", "same rfl".into())
+        } else {
+            let Some(p) = scope.bound(i, n, &mut s) else {
+                return Ok(false);
+            };
+            match goal {
+                Goal::Index => ("FiniteAt", format!("introduce {p}")),
+                Goal::Access => ("SafeAt", format!("read {p}")),
+                Goal::Package => ("Packed", format!("pack {p}")),
+                Goal::Shape => unreachable!(),
+            }
+        };
+        let x = s.show(i);
+        let size = s.show(n);
+        let claim = if matches!(goal, Goal::Package) {
+            format!("{kind} {size} {x}")
+        } else {
+            format!("{kind} {x} {size}")
+        };
+        self.text.push_str(&s.theorem(self.count, claim, proof));
+        self.count += 1;
+        if self.text.len() > 4 * 1024 * 1024 {
+            return Err("dependent proof size limit exceeded".into());
+        }
+        Ok(true)
+    }
+
+    pub(in crate::kernel) fn count(&self) -> usize {
+        self.count
+    }
+    pub(in crate::kernel) fn append(&self, proof: &mut Obligations) -> Result<()> {
+        if self.count == 0 {
+            return Ok(());
+        }
+        crate::tenet::append_module(
+            &mut proof.text,
+            include_str!("../../../proof/DependentTypes.lean"),
+        );
+        proof.text.push_str("\nopen Sator.DependentTypes\n");
+        proof.text.push_str(&self.text);
+        if proof.text.len() > 4 * 1024 * 1024 {
+            return Err("kernel proof size limit exceeded".into());
+        }
+        for id in 0..self.count {
+            proof.names.push(format!("dependent{id}"));
+            proof.audits.push(format!("dependent{id}"));
+        }
+        Ok(())
+    }
+}

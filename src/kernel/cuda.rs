@@ -173,6 +173,9 @@ impl Module {
         if self.has_nat {
             return Err("Nat is outside the fixed-width GPU profile".into());
         }
+        if self.functions.iter().any(|f| f.signature.computed()) {
+            return Err("computed dimensions require checked arithmetic unavailable on GPU".into());
+        }
         let id = self.entry(entry)?;
         let f = &self.functions[id];
         if !f.params.is_empty() || !matches!(f.ret, Ty::U32 | Ty::U64 | Ty::I32 | Ty::I64) {

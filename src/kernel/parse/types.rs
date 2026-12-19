@@ -1,6 +1,6 @@
 //! Bounded source and inferred kernel types.
 
-use super::super::dependent::Size;
+use super::super::dependent::{Bound, Size};
 use super::{Cursor, Result, Token, Ty};
 
 pub(super) const MAX_FIELDS: usize = 12;
@@ -183,7 +183,50 @@ fn read(input: &mut Cursor<'_>, depth: usize) -> Result<Ty> {
     }
 }
 
-pub(super) fn annotation(input: &mut Cursor<'_>, result: bool) -> Result<(Ty, Option<Size>)> {
+// Bound the expanded annotation as well as the recursive parser stack.
+fn dimension(input: &mut Cursor<'_>, min: u8, depth: usize, left: &mut usize) -> Result<Size> {
+    if depth >= 16 || *left == 0 {
+        return input.fail("dimension size or nesting limit exceeded");
+    }
+    *left -= 1;
+    let token = input.peek();
+    let mut size = if input.take("(") {
+        let inner = dimension(input, 0, depth + 1, left)?;
+        input.require(")")?;
+        inner
+    } else if input.take("len") {
+        input.require("(")?;
+        let key = name(input)?;
+        input.require(")")?;
+        Size::Length(key.text.into())
+    } else if token.text.starts_with(|c: char| c.is_ascii_digit()) {
+        input.next();
+        Size::Literal(token.text.parse::<u32>().map_err(|_| {
+            input
+                .source
+                .error(token.pos, "dimension requires a decimal U32")
+        })?)
+    } else {
+        Size::Parameter(name(input)?.text.into())
+    };
+    loop {
+        let op = input.peek();
+        let precedence = match op.text {
+            "+" => 1,
+            "*" => 2,
+            _ => break,
+        };
+        if precedence < min {
+            break;
+        }
+        input.next();
+        let right = dimension(input, precedence + 1, depth + 1, left)?;
+        size = Size::binary(op.text, size, right).map_err(|e| input.source.error(op.pos, e))?;
+    }
+    Ok(size)
+}
+
+pub(super) fn annotation(input: &mut Cursor<'_>, result: bool) -> Result<(Ty, Option<Bound>)> {
     input.require(":")?;
     let pos = input.peek().pos;
     let constructor = input.peek().text;
@@ -204,14 +247,23 @@ pub(super) fn annotation(input: &mut Cursor<'_>, result: bool) -> Result<(Ty, Op
                 Ty::Mut(Box::new(item))
             }
         };
-        let bound = if let Ok(n) = input.peek().text.parse::<u32>() {
-            input.next();
-            Size::Literal(n)
-        } else {
-            Size::Parameter(name(input)?.text.into())
-        };
+        let bound = dimension(input, 0, 0, &mut 32)?;
         input.require(")")?;
-        (ty, Some(bound))
+        (ty, Some(Bound::Dimension(bound)))
+    } else if input.take("Sigma") {
+        input.require("(")?;
+        let binder = name(input)?;
+        input.require(":")?;
+        input.require("U32")?;
+        input.require(",")?;
+        input.require("Fin")?;
+        input.require("(")?;
+        if !input.take(binder.text) {
+            return input.fail("Sigma index must depend on its local witness");
+        }
+        input.require(")")?;
+        input.require(")")?;
+        (Ty::Tuple(vec![Ty::U32, Ty::U32]), Some(Bound::Sigma))
     } else {
         (read(input, 0)?, None)
     };

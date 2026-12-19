@@ -111,6 +111,7 @@ pub struct Module {
     has_signed: bool,
     functions: Vec<Function>,
     laws: Vec<induction::Law>,
+    derivations: dependent::Derivations,
     names: HashMap<String, usize>,
 }
 
