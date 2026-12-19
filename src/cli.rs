@@ -42,6 +42,8 @@ SATOR tools
   sator link file.sasm ... [-o linked.sasm]
   sator reduce file.sasm ... [--entry name] [--steps N] [--nodes N] [--stats] [-- values...]
   sator run recursive.sator ... [--steps N] [--nodes N] [--stats] [-- values...]
+  tenet prove recursive.sator|recursive.sasm [--entry name]
+  sator build recursive.sator --verified [--target cuda] -o program
   sator build recursive.sator|recursive.sasm|kernel.sator [--entry name] -o program
   sator build kernel.sator|recursive.sator|recursive.sasm --target cuda [--entry name] -o program
   sator ptx|cubin|sass recursive.sator [--entry name] [--steps N] [--nodes N] -o file
@@ -55,6 +57,7 @@ SATOR tools
 check validates syntax and types. run evaluates the selected net (default main).
 equiv checks the scalar backend certificate in Lean. certificate only emits it.
 --verified on scalar build or obj checks source, laws and emitted bytes in Lean.
+--verified on parallel nets checks the fork schedule for every reachable definition.
 Integer arguments are unsigned decimal words. Boolean arguments are 0 or 1.
 Tensor inputs use one comma-separated list of floats per argument.
 Output files must be new. Use --contract file.sator for independent proof obligations.";
@@ -326,13 +329,14 @@ fn net_command(
     is_asm: bool,
     session: &mut Session,
 ) -> Result<String> {
-    if o.verified || !o.contracts.is_empty() {
+    if !o.contracts.is_empty() {
         return Err("dynamic nets do not support scalar proof contracts".into());
     }
     if o.entry.starts_with("__st_") {
         return Err("private net cannot be the entry point".into());
     }
-    if matches!(o.command.as_str(), "asm" | "net") && !is_asm {
+    let assembly = matches!(o.command.as_str(), "asm" | "net") && !is_asm;
+    if assembly && !o.verified {
         return output(o, hir::net::assembly(sources)?);
     }
     let m = if is_asm {
@@ -342,6 +346,37 @@ fn net_command(
     };
     // Explicit budgets and diagnostics use the observable FIFO schedule.
     let auto = !o.no_opt && !o.limit_set && !o.stats;
+    if o.command == "lean" && !o.verified {
+        return output(o, m.fork_obligations(&o.entry)?.script().to_string());
+    }
+    if o.verified || o.command == "prove" {
+        let cpu = matches!(o.command.as_str(), "run" | "rust")
+            || (o.command == "build" && o.target.as_deref() != Some("cuda"));
+        if (cpu && !auto) || o.command == "reduce" {
+            return Err(
+                "a verified fork requires automatic scheduling without FIFO diagnostic options"
+                    .into(),
+            );
+        }
+        if session.laws.is_none() {
+            let certificate = m.fork_obligations(&o.entry)?;
+            certificate.verify()?;
+            session.laws = Some(certificate);
+        }
+        let proof = session.laws.as_ref().ok_or("missing net schedule proof")?;
+        if o.command == "lean" {
+            return output(o, proof.script().to_owned());
+        }
+        if o.command == "prove" {
+            return Ok(format!(
+                "Lean verified fork independence and ordered joins in {} reachable net definitions",
+                proof.laws().len()
+            ));
+        }
+    }
+    if assembly {
+        return output(o, hir::net::assembly(sources)?);
+    }
     match o.command.as_str() {
         "check" => Ok(format!("checked {} net definitions", m.len())),
         "run" if auto => Ok(m.run_auto(&o.entry, &o.words()?, o.limits)?.to_string()),
@@ -369,7 +404,7 @@ fn net_command(
             opera::standalone(o, &code, false)
         }
         _ => Err(
-            "net modules support check, run, asm, net, reduce, rust, ptx, cubin, sass and build"
+            "net modules support check, lean, prove, run, asm, net, reduce, rust, ptx, cubin, sass and build"
                 .into(),
         ),
     }
