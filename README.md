@@ -33,8 +33,6 @@ On macOS, OPERA compiles ordinary scalar executables through Clang. For a verifi
 
 ## CPU benchmarks
 
-These are historical measurements from before the current toolchain and naming changes. The archived samples use the current labels for readability. They do not measure this checkout.
-
 How long does the same loop take with one worker and with four? Each [kernel](benchmarks/kernels.sator) visits 2,097,152 rows and performs 128 steps per row. Bars show median elapsed time in milliseconds. The moving dots show the 12 individual runs. Each workload uses the same scale for both worker counts. Shorter bars are faster.
 
 <p align="center">
@@ -45,16 +43,16 @@ How long does the same loop take with one worker and with four? Each [kernel](be
 
 | CPU workload | Workers | SATOR | C | Rust | Go |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 8-bit dot products | 1 | 97.4 | 216.6 | 120.4 | 327.8 |
-| 8-bit dot products | 4 | 22.9 | 55.1 | 31.0 | 80.7 |
-| Nearest point in 2D | 1 | 223.3 | 324.5 | 297.6 | 510.2 |
-| Nearest point in 2D | 4 | 48.9 | 80.8 | 75.6 | 128.9 |
-| Damped springs | 1 | 967.1 | 969.6 | 964.0 | 965.4 |
-| Damped springs | 4 | 247.0 | 245.2 | 244.4 | 246.3 |
+| 8-bit dot products | 1 | 84.7 | 187.3 | 107.4 | 257.6 |
+| 8-bit dot products | 4 | 22.1 | 48.0 | 27.9 | 67.1 |
+| Nearest point in 2D | 1 | 186.4 | 272.7 | 234.6 | 418.4 |
+| Nearest point in 2D | 4 | 46.9 | 69.7 | 60.0 | 108.5 |
+| Damped springs | 1 | 255.5 | 979.5 | 974.5 | 977.5 |
+| Damped springs | 4 | 65.1 | 247.9 | 246.7 | 247.9 |
 
 Two warmup rounds preceded 12 timed rounds in balanced order across three seeds. Timing includes startup, computation and output. Compilation and [checksum validation](benchmarks/oracle.py) run outside the timer.
 
-SATOR recorded the lowest medians for dot products and nearest point search at both worker counts. The spring medians were within 1.1% of each other at each worker count.
+SATOR recorded the lowest median in all six configurations on this machine. The largest gap was in the spring simulation, where [OPERA groups independent rows](research/threading.md) while preserving the order of updates within each spring.
 
 SATOR compiles these CPU kernels through `rustc`. The other implementations use C with GCC and OpenMP, handwritten Rust and Go. These measurements cover three numerical workloads on one machine. Small differences can change between runs.
 
