@@ -518,6 +518,8 @@ end
 
 Run `sator serve api.sator` and request `http://127.0.0.1:8080/sum?x=40&y=2`. The response is `{"result":42}`. GET reads the query string. POST accepts form-encoded fields up to a 64 KiB body. Use `sator build api.sator -o sum-server` for a standalone [HTTP service](research/service-build.md) built with `rustc`. See [request limits](research/backend.md) before deployment.
 
+Both `serve` and the built executable wait in a blocking `accept`. Set `--workers` on `serve` or `build` to choose 1 through 64 workers (default 4). The [pending queue](research/service-admission.md) holds `max(32, workers)` connections. When full, the server tries to return HTTP 503. The Rust library's `Service::serve` keeps one pending slot per worker and checks a stop flag even when idle.
+
 To call SATOR from C or Rust, generate a header, Rust bindings and a shared library. These Linux commands export `st_soma_saturada`.
 
 ```sh
