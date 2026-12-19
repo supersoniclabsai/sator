@@ -1,0 +1,7 @@
+checked def toggle(n : U32, x : MutVec(U32, n), mask : U32) : Unit
+  writes x[*]
+  ensures forall i in 0...n, x[i] == (old(x[i]) ^ mask)
+  for i in 0...n
+    x[i] = x[i] ^ mask
+  end
+end
