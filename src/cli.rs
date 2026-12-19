@@ -269,14 +269,25 @@ fn tensor_command(o: &Options, sources: &[(&str, &str)], session: &mut Session) 
     if o.args.len() != f.inputs().len() {
         return Err(format!("{} expects {} matrices", o.entry, f.inputs().len()));
     }
+    match f.output().element {
+        tensor::Element::F32 => tensor_values(o, f, |data| f.run(data)),
+        tensor::Element::F64 => tensor_values(o, f, |data| f.run64(data)),
+    }
+}
+
+fn tensor_values<T: std::str::FromStr + std::fmt::Display>(
+    o: &Options,
+    f: &tensor::Function,
+    run: impl FnOnce(&[&[T]]) -> Result<Vec<T>>,
+) -> Result<String> {
     let mut data = Vec::new();
     for (xs, (name, shape)) in o.args.iter().zip(f.inputs()) {
         let row = xs
             .split(',')
             .map(|x| {
                 x.trim()
-                    .parse::<f32>()
-                    .map_err(|_| format!("invalid F32 in {name}"))
+                    .parse::<T>()
+                    .map_err(|_| format!("invalid {:?} in {name}", shape.element))
             })
             .collect::<Result<Vec<_>>>()?;
         if row.len() != shape.len() {
@@ -285,7 +296,7 @@ fn tensor_command(o: &Options, sources: &[(&str, &str)], session: &mut Session) 
         data.push(row);
     }
     let parts = data.iter().map(Vec::as_slice).collect::<Vec<_>>();
-    let result = f.run(&parts)?;
+    let result = run(&parts)?;
     if o.stats {
         eprintln!(
             "output {}, {} kernels, {} scratch floats",

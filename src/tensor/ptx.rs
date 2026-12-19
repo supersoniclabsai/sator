@@ -1,7 +1,25 @@
 //! Direct PTX 7.0 for the ordered tensor schedule. See TensorPtx.lean.
 //! No temporary source compiler, device runtime or device allocations.
-use super::{Binary, Function, Id, Kernel, Op, Result, Shape, CANONICAL_NAN_BITS, MAX_WORKSPACE};
+use super::{
+    Binary, Element, Function, Id, Kernel, Op, Result, Shape, CANONICAL_NAN64_BITS,
+    CANONICAL_NAN_BITS, MAX_WORKSPACE,
+};
 use std::fmt::Write;
+
+impl Element {
+    fn ptx(self) -> &'static str {
+        match self {
+            Self::F32 => "f32",
+            Self::F64 => "f64",
+        }
+    }
+    fn zero(self) -> &'static str {
+        match self {
+            Self::F32 => "0f00000000",
+            Self::F64 => "0d0000000000000000",
+        }
+    }
+}
 
 const MAX_SOURCE: usize = 16 * 1024 * 1024;
 
@@ -24,13 +42,16 @@ enum Place {
 }
 
 impl Place {
-    fn pointer(self, text: &mut String, reg: &str) {
+    fn pointer(self, text: &mut String, reg: &str, width: usize) {
         match self {
             Self::Input(id) => line(text, format_args!("ld.param.u64 {reg}, [arg{id}];")),
             Self::Scratch(offset) => {
                 line(text, format_args!("ld.param.u64 {reg}, [scratch];"));
                 if offset != 0 {
-                    line(text, format_args!("add.u64 {reg}, {reg}, {};", offset * 4));
+                    line(
+                        text,
+                        format_args!("add.u64 {reg}, {reg}, {};", offset * width),
+                    );
                 }
             }
             Self::Output => line(text, format_args!("ld.param.u64 {reg}, [dst];")),
@@ -63,8 +84,8 @@ impl Function {
     ///
     /// Pass one device pointer per input in declaration order, a writable
     /// output pointer, and (only if workspace_len() > 0) a workspace pointer.
-    /// All pointers are 64-bit and refer to contiguous, four-byte-aligned
-    /// binary32 storage with the declared lengths. The caller must validate
+    /// All pointers are 64-bit and refer to contiguous, naturally aligned
+    /// storage of the declared element type with the declared lengths. The caller must validate
     /// sizes, alignment and disjointness of writable buffers before launch.
     /// Keep storage live until the last entry completes successfully.
     pub fn emit_ptx(&self) -> Result<String> {
@@ -72,17 +93,23 @@ impl Function {
         let mut src = String::from(".version 7.0\n.target sm_70\n.address_size 64\n");
         let _ = writeln!(
             src,
-            "// Device pointers in order: {} inputs, output ({} words){}",
+            "// Device pointers in order: {} inputs, output ({} elements){}",
             self.inputs.len(),
             self.output().len(),
             if self.workspace > 0 {
-                format!(", scratch ({} words)", self.workspace)
+                format!(", scratch ({} elements)", self.workspace)
             } else {
                 String::new()
             }
         );
         for (i, (_, shape)) in self.inputs.iter().enumerate() {
-            let _ = writeln!(src, "// arg{i}: {} x {} binary32", shape.rows, shape.cols);
+            let _ = writeln!(
+                src,
+                "// arg{i}: {} x {} binary{}",
+                shape.rows,
+                shape.cols,
+                8 * shape.element.bytes()
+            );
         }
         for stage in stages {
             stage.entry(&mut src, self);
@@ -178,9 +205,10 @@ impl Function {
                 (format!("{symbol}_{index}"), place)
             };
             places[k.output] = Some(dst);
+            let width = out.element.bytes() as u32;
             let launch = match k.op {
-                Op::Matmul(..) => PtxLaunch::tiled(name, out, 16, 3072),
-                Op::Transpose(i) => PtxLaunch::tiled(name, self.shapes[i], 32, 4224),
+                Op::Matmul(..) => PtxLaunch::tiled(name, out, 16, 16 * (16 + 32) * width),
+                Op::Transpose(i) => PtxLaunch::tiled(name, self.shapes[i], 32, 32 * 33 * width),
                 _ => PtxLaunch::linear(name, out),
             };
             stages.push(Stage {
@@ -249,15 +277,18 @@ impl Stage<'_> {
                 ),
             );
         }
-        text.push_str("  .reg .pred %p<8>;\n  .reg .b32 %block, %x, %y, %row, %col, %pos, %idx, %bits, %mag;\n  .reg .b64 %a, %b, %bias, %out, %addr;\n  .reg .f32 %v, %u, %z;\n");
-        self.a.pointer(text, "%a");
+        let width = self.out.element.bytes();
+        let bits = width * 8;
+        let fp = self.out.element.ptx();
+        let _ = write!(text, "  .reg .pred %p<8>;\n  .reg .b32 %block, %x, %y, %row, %col, %pos, %idx;\n  .reg .b{bits} %bits, %mag;\n  .reg .b64 %a, %b, %bias, %out, %addr;\n  .reg .{fp} %v, %u, %z;\n");
+        self.a.pointer(text, "%a", width);
         if let Some(b) = self.b {
-            b.pointer(text, "%b");
+            b.pointer(text, "%b", width);
         }
         if let Some(bias) = self.bias {
-            bias.pointer(text, "%bias");
+            bias.pointer(text, "%bias", width);
         }
-        self.dst.pointer(text, "%out");
+        self.dst.pointer(text, "%out", width);
         // Every lane in a block makes the same decision before any barrier.
         text.push_str("  mov.u32 %block, %ctaid.x;\n  mov.u32 %x, %tid.x;\n");
         line(
@@ -274,23 +305,41 @@ impl Stage<'_> {
     }
 
     fn store(&self, text: &mut String, value: &str) {
-        text.push_str("  mad.wide.u32 %addr, %pos, 4, %out;\n");
+        let width = self.out.element.bytes();
+        line(
+            text,
+            format_args!("mad.wide.u32 %addr, %pos, {width}, %out;"),
+        );
         if matches!(self.dst, Place::Output) {
-            line(text, format_args!("mov.b32 %bits, {value};"));
-            text.push_str(
-                "  and.b32 %mag, %bits, 0x7fffffff;\n  setp.gt.u32 %p7, %mag, 0x7f800000;\n",
-            );
+            let bits = width * 8;
+            let (mag, inf, nan) = match self.out.element {
+                Element::F32 => (0x7fff_ffff, 0x7f80_0000, CANONICAL_NAN_BITS as u64),
+                Element::F64 => (
+                    0x7fff_ffff_ffff_ffffu64,
+                    0x7ff0_0000_0000_0000u64,
+                    CANONICAL_NAN64_BITS,
+                ),
+            };
+            line(text, format_args!("mov.b{bits} %bits, {value};"));
+            line(text, format_args!("and.b{bits} %mag, %bits, 0x{mag:x};"));
+            line(text, format_args!("setp.gt.u{bits} %p7, %mag, 0x{inf:x};"));
             line(
                 text,
-                format_args!("selp.b32 %bits, 0x{CANONICAL_NAN_BITS:08x}, %bits, %p7;"),
+                format_args!("selp.b{bits} %bits, 0x{nan:x}, %bits, %p7;"),
             );
-            text.push_str("  st.global.u32 [%addr], %bits;\n");
+            line(text, format_args!("st.global.u{bits} [%addr], %bits;"));
         } else {
-            line(text, format_args!("st.global.f32 [%addr], {value};"));
+            line(
+                text,
+                format_args!("st.global.{} [%addr], {value};", self.out.element.ptx()),
+            );
         }
     }
 
     fn linear(&self, text: &mut String, f: &Function, op: Option<Op>) {
+        let fp = self.out.element.ptx();
+        let width = self.out.element.bytes();
+
         text.push_str("  mad.lo.u32 %pos, %block, 256, %x;\n");
         if !self.out.len().is_multiple_of(256) {
             line(
@@ -301,9 +350,12 @@ impl Stage<'_> {
         }
         match op {
             None | Some(Op::Relu(_)) => {
-                text.push_str("  mad.wide.u32 %addr, %pos, 4, %a;\n  ld.global.f32 %v, [%addr];\n");
+                let _ = write!(
+                    text,
+                    "  mad.wide.u32 %addr, %pos, {width}, %a;\n  ld.global.{fp} %v, [%addr];\n"
+                );
                 if op.is_some() {
-                    relu(text, "%v");
+                    relu(text, "%v", self.out.element);
                 }
             }
             Some(Op::Binary(bin, a, b)) => {
@@ -319,7 +371,7 @@ impl Stage<'_> {
                     Binary::Sub => "sub",
                     Binary::Mul => "mul",
                 };
-                line(text, format_args!("{ins}.rn.f32 %v, %u, %z;"));
+                line(text, format_args!("{ins}.rn.{fp} %v, %u, %z;"));
             }
             Some(Op::SumRows(a)) => sum(text, f.shapes[a], true),
             Some(Op::SumCols(a)) => sum(text, f.shapes[a], false),
@@ -345,12 +397,15 @@ fn divmod(text: &mut String, x: &str, q: &str, r: &str, pitch: usize) {
 }
 
 fn load_broadcast(text: &mut String, shape: Shape, out: Shape, base: &str, dst: &str) {
+    let fp = shape.element.ptx();
+    let width = shape.element.bytes();
+
     let index = if shape == out {
         "%pos"
     } else {
         match (shape.rows == 1, shape.cols == 1) {
             (true, true) => {
-                line(text, format_args!("ld.global.f32 {dst}, [{base}];"));
+                line(text, format_args!("ld.global.{fp} {dst}, [{base}];"));
                 return;
             }
             (true, false) => "%col",
@@ -360,37 +415,44 @@ fn load_broadcast(text: &mut String, shape: Shape, out: Shape, base: &str, dst: 
     };
     line(
         text,
-        format_args!("mad.wide.u32 %addr, {index}, 4, {base};"),
+        format_args!("mad.wide.u32 %addr, {index}, {width}, {base};"),
     );
-    line(text, format_args!("ld.global.f32 {dst}, [%addr];"));
+    line(text, format_args!("ld.global.{fp} {dst}, [%addr];"));
 }
 
-fn relu(text: &mut String, value: &str) {
-    line(text, format_args!("setp.le.f32 %p6, {value}, 0f00000000;"));
-    line(text, format_args!("@%p6 mov.f32 {value}, 0f00000000;"));
+fn relu(text: &mut String, value: &str, element: Element) {
+    let fp = element.ptx();
+    let zero = element.zero();
+
+    line(text, format_args!("setp.le.{fp} %p6, {value}, {zero};"));
+    line(text, format_args!("@%p6 mov.{fp} {value}, {zero};"));
 }
 
 fn sum(text: &mut String, a: Shape, rows: bool) {
+    let fp = a.element.ptx();
+    let width = a.element.bytes();
+    let zero = a.element.zero();
+
     let (depth, stride) = if rows {
-        text.push_str("  mad.wide.u32 %addr, %pos, 4, %a;\n");
-        (a.rows, 4 * a.cols)
+        let _ = writeln!(text, "  mad.wide.u32 %addr, %pos, {width}, %a;");
+        (a.rows, width * a.cols)
     } else {
         line(
             text,
-            format_args!("mad.wide.u32 %addr, %pos, {}, %a;", 4 * a.cols),
+            format_args!("mad.wide.u32 %addr, %pos, {}, %a;", width * a.cols),
         );
-        (a.cols, 4)
+        (a.cols, width)
     };
-    text.push_str("  mov.f32 %v, 0f00000000;\n  .reg .f32 %term<4>;\n");
+    let _ = write!(text, "  mov.{fp} %v, {zero};\n  .reg .{fp} %term<4>;\n");
     let group = |text: &mut String, n: usize| {
         for i in 0..n {
             line(
                 text,
-                format_args!("ld.global.f32 %term{i}, [%addr+{}];", i * stride),
+                format_args!("ld.global.{fp} %term{i}, [%addr+{}];", i * stride),
             );
         }
         for i in 0..n {
-            line(text, format_args!("add.rn.f32 %v, %v, %term{i};"));
+            line(text, format_args!("add.rn.{fp} %v, %v, %term{i};"));
         }
     };
     if depth >= 4 {
@@ -409,15 +471,16 @@ impl Stage<'_> {
     // All 256 threads participate even on the last partial tile. The row
     // padding maps strided reads to distinct banks within the warp.
     fn transpose(&self, text: &mut String, input: Shape) {
+        let fp = input.element.ptx();
+        let width = input.element.bytes();
+        let pitch = 33 * width;
         let (m, n) = (input.rows, input.cols);
         text.push_str("  .reg .b64 %sh, %rowptr;\n  .reg .b32 %i, %j;\n");
         text.push_str("  mov.u32 %y, %tid.y;\n  mov.u64 %sh, tile;\n");
         divmod(text, "%block", "%row", "%col", n.div_ceil(32));
         text.push_str("  shl.b32 %row, %row, 5;\n  shl.b32 %col, %col, 5;\n");
         text.push_str("  add.u32 %i, %row, %y;\n  add.u32 %j, %col, %x;\n");
-        text.push_str(
-            "  mad.wide.u32 %rowptr, %y, 132, %sh;\n  mad.wide.u32 %rowptr, %x, 4, %rowptr;\n",
-        );
+        let _ = write!(text, "  mad.wide.u32 %rowptr, %y, {pitch}, %sh;\n  mad.wide.u32 %rowptr, %x, {width}, %rowptr;\n");
         line(text, format_args!("setp.lt.u32 %p1, %j, {n};"));
         for d in 0..4 {
             if d > 0 {
@@ -425,19 +488,18 @@ impl Stage<'_> {
             }
             line(text, format_args!("setp.lt.and.u32 %p2, %i, {m}, %p1;"));
             line(text, format_args!("mad.lo.u32 %idx, %i, {n}, %j;"));
-            text.push_str(
-                "  mad.wide.u32 %addr, %idx, 4, %a;\n  @%p2 ld.global.f32 %u, [%addr];\n",
+            let _ = write!(
+                text,
+                "  mad.wide.u32 %addr, %idx, {width}, %a;\n  @%p2 ld.global.{fp} %u, [%addr];\n"
             );
             line(
                 text,
-                format_args!("@%p2 st.shared.f32 [%rowptr+{}], %u;", d * 8 * 132),
+                format_args!("@%p2 st.shared.{fp} [%rowptr+{}], %u;", d * 8 * pitch),
             );
         }
         text.push_str("  bar.sync 0;\n");
         text.push_str("  add.u32 %i, %col, %y;\n  add.u32 %j, %row, %x;\n");
-        text.push_str(
-            "  mad.wide.u32 %rowptr, %x, 132, %sh;\n  mad.wide.u32 %rowptr, %y, 4, %rowptr;\n",
-        );
+        let _ = write!(text, "  mad.wide.u32 %rowptr, %x, {pitch}, %sh;\n  mad.wide.u32 %rowptr, %y, {width}, %rowptr;\n");
         line(text, format_args!("setp.ge.u32 %p1, %j, {m};"));
         text.push_str("  @%p1 ret;\n");
         for d in 0..4 {
@@ -448,7 +510,7 @@ impl Stage<'_> {
             text.push_str("  @%p2 ret;\n");
             line(
                 text,
-                format_args!("ld.shared.f32 %v, [%rowptr+{}];", d * 8 * 4),
+                format_args!("ld.shared.{fp} %v, [%rowptr+{}];", d * 8 * width),
             );
             line(text, format_args!("mad.lo.u32 %pos, %i, {m}, %j;"));
             self.store(text, "%v");
@@ -456,10 +518,19 @@ impl Stage<'_> {
     }
 
     fn product(&self, text: &mut String, f: &Function, depth: usize) {
+        let fp = self.out.element.ptx();
+        let width = self.out.element.bytes();
+        let zero = self.out.element.zero();
+        let left_row = 16 * width;
+        let right_row = 32 * width;
+        let left_bytes = 256 * width;
         let (m, n) = (self.out.rows, self.out.cols);
         let k = self.kernel.expect("matrix stage");
         text.push_str("  .reg .b32 %arow, %t, %inner, %k;\n  .reg .b64 %sh, %wa, %wb, %ra, %rb;\n");
-        text.push_str("  .reg .f32 %l, %r0, %r1, %a0, %a1, %w, %acc0, %acc1;\n");
+        let _ = writeln!(
+            text,
+            "  .reg .{fp} %l, %r0, %r1, %a0, %a1, %w, %acc0, %acc1;"
+        );
         text.push_str("  mov.u32 %y, %tid.y;\n  mov.u64 %sh, tile;\n");
         divmod(text, "%block", "%row", "%col", n.div_ceil(32));
         text.push_str("  shl.b32 %row, %row, 4;\n  mad.lo.u32 %col, %col, 32, %x;\n");
@@ -470,14 +541,15 @@ impl Stage<'_> {
         line(text, format_args!("setp.lt.u32 %p1, %col, {n};"));
         line(text, format_args!("setp.lt.u32 %p2, %arow, {m};"));
         // One unique left slot per lane, two right slots separated by 8 rows.
-        text.push_str("  mad.wide.u32 %wa, %y, 128, %sh;\n  mad.wide.u32 %wa, %x, 4, %wa;\n  add.u64 %wb, %wa, 1024;\n");
-        text.push_str("  mad.wide.u32 %ra, %y, 64, %sh;\n  mad.wide.u32 %rb, %x, 4, %sh;\n  add.u64 %rb, %rb, 1024;\n");
-        text.push_str(
-            "  mov.f32 %acc0, 0f00000000;\n  mov.f32 %acc1, 0f00000000;\n  mov.u32 %k, 0;\n",
+        let _ = write!(text, "  mad.wide.u32 %wa, %y, {right_row}, %sh;\n  mad.wide.u32 %wa, %x, {width}, %wa;\n  add.u64 %wb, %wa, {left_bytes};\n");
+        let _ = write!(text, "  mad.wide.u32 %ra, %y, {left_row}, %sh;\n  mad.wide.u32 %rb, %x, {width}, %sh;\n  add.u64 %rb, %rb, {left_bytes};\n");
+        let _ = write!(
+            text,
+            "  mov.{fp} %acc0, {zero};\n  mov.{fp} %acc1, {zero};\n  mov.u32 %k, 0;\n"
         );
         if depth >= 16 {
             text.push_str("PRODUCT:\n");
-            product_tile(text, depth, n, 16);
+            product_tile(text, depth, n, 16, self.out.element);
             if depth >= 32 || !depth.is_multiple_of(16) {
                 text.push_str("  add.u32 %k, %k, 16;\n");
             }
@@ -490,7 +562,7 @@ impl Stage<'_> {
             }
         }
         if !depth.is_multiple_of(16) {
-            product_tile(text, depth, n, depth % 16);
+            product_tile(text, depth, n, depth % 16, self.out.element);
         }
         text.push_str("  @!%p1 ret;\n");
         for d in 0..2 {
@@ -503,19 +575,23 @@ impl Stage<'_> {
             let acc = if d == 0 { "%acc0" } else { "%acc1" };
             if let Some(bias) = k.bias {
                 load_broadcast(text, f.shapes[bias], self.out, "%bias", "%u");
-                line(text, format_args!("add.rn.f32 {acc}, {acc}, %u;"));
+                line(text, format_args!("add.rn.{fp} {acc}, {acc}, %u;"));
             }
             if k.activation {
-                relu(text, acc);
+                relu(text, acc, self.out.element);
             }
             self.store(text, acc);
         }
     }
 }
 
-fn product_tile(text: &mut String, depth: usize, cols: usize, terms: usize) {
+fn product_tile(text: &mut String, depth: usize, cols: usize, terms: usize, element: Element) {
+    let fp = element.ptx();
+    let width = element.bytes();
+    let zero = element.zero();
+    let half_right = 8 * 32 * width;
     let partial = terms != 16;
-    text.push_str("  add.u32 %inner, %k, %t;\n  mov.f32 %l, 0f00000000;\n");
+    let _ = write!(text, "  add.u32 %inner, %k, %t;\n  mov.{fp} %l, {zero};\n");
     if partial {
         line(
             text,
@@ -527,8 +603,8 @@ fn product_tile(text: &mut String, depth: usize, cols: usize, terms: usize) {
         text,
         format_args!("mad.lo.u32 %idx, %arow, {depth}, %inner;"),
     );
-    text.push_str("  mad.wide.u32 %addr, %idx, 4, %a;\n");
-    line(text, format_args!("@{left} ld.global.f32 %l, [%addr];"));
+    let _ = writeln!(text, "  mad.wide.u32 %addr, %idx, {width}, %a;");
+    line(text, format_args!("@{left} ld.global.{fp} %l, [%addr];"));
     text.push_str("  add.u32 %inner, %k, %y;\n");
     for d in 0..2 {
         if d > 0 {
@@ -541,23 +617,38 @@ fn product_tile(text: &mut String, depth: usize, cols: usize, terms: usize) {
             );
         }
         let right = if partial { "%p3" } else { "%p1" };
-        line(text, format_args!("mov.f32 %r{d}, 0f00000000;"));
+        line(text, format_args!("mov.{fp} %r{d}, {zero};"));
         line(text, format_args!("mad.lo.u32 %idx, %inner, {cols}, %col;"));
-        text.push_str("  mad.wide.u32 %addr, %idx, 4, %b;\n");
-        line(text, format_args!("@{right} ld.global.f32 %r{d}, [%addr];"));
+        let _ = writeln!(text, "  mad.wide.u32 %addr, %idx, {width}, %b;");
+        line(
+            text,
+            format_args!("@{right} ld.global.{fp} %r{d}, [%addr];"),
+        );
     }
-    text.push_str("  st.shared.f32 [%wa], %l;\n  st.shared.f32 [%wb], %r0;\n  st.shared.f32 [%wb+1024], %r1;\n  bar.sync 0;\n");
+    let _ = write!(text, "  st.shared.{fp} [%wa], %l;\n  st.shared.{fp} [%wb], %r0;\n  st.shared.{fp} [%wb+{half_right}], %r1;\n  bar.sync 0;\n");
     // Never pad the reduction with extra arithmetic on zero. Each multiply
     // rounds once and each subsequent add rounds independently.
     for i in 0..terms {
-        line(text, format_args!("ld.shared.f32 %a0, [%ra+{}];", i * 4));
         line(
             text,
-            format_args!("ld.shared.f32 %a1, [%ra+{}];", 512 + i * 4),
+            format_args!("ld.shared.{fp} %a0, [%ra+{}];", i * width),
         );
-        line(text, format_args!("ld.shared.f32 %w, [%rb+{}];", i * 128));
-        text.push_str("  mul.rn.f32 %a0, %a0, %w;\n  mul.rn.f32 %a1, %a1, %w;\n");
-        text.push_str("  add.rn.f32 %acc0, %acc0, %a0;\n  add.rn.f32 %acc1, %acc1, %a1;\n");
+        line(
+            text,
+            format_args!("ld.shared.{fp} %a1, [%ra+{}];", (8 * 16 + i) * width),
+        );
+        line(
+            text,
+            format_args!("ld.shared.{fp} %w, [%rb+{}];", i * 32 * width),
+        );
+        let _ = write!(
+            text,
+            "  mul.rn.{fp} %a0, %a0, %w;\n  mul.rn.{fp} %a1, %a1, %w;\n"
+        );
+        let _ = write!(
+            text,
+            "  add.rn.{fp} %acc0, %acc0, %a0;\n  add.rn.{fp} %acc1, %acc1, %a1;\n"
+        );
     }
     text.push_str("  bar.sync 0;\n");
 }

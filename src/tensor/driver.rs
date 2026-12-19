@@ -47,12 +47,14 @@ impl Function {
         }
 
         // The checked layout has at most 512 argument pointers, with
-        // 2^26 bytes per input/result and at most 2^28 bytes of scratch.
+        // 2^24 elements per input/result and at most 2^26 elements of scratch.
         let output = self.output().len();
         let inputs: Vec<u64> = self.inputs.iter().map(|(_, s)| s.len() as u64).collect();
         let scratch = (self.workspace > 0).then_some(self.workspace as u64);
-        let pin = inputs.iter().sum::<u64>().max(output as u64) * 4;
-        let pin = pin.min(1 << 26);
+        let width = self.output().element.bytes() as u64;
+        let pin = inputs.iter().sum::<u64>().max(output as u64) * width;
+        // Each upload and the entire output must fit in a single staging span.
+        let pin = pin.min(super::MAX_ELEMENTS as u64 * width);
         let mut arena = 0u64;
         let offsets: Vec<_> = inputs
             .iter()
@@ -61,11 +63,12 @@ impl Function {
             .chain(scratch)
             .map(|words| {
                 let offset = arena;
-                arena += (words * 4).next_multiple_of(128);
+                arena += (words * width).next_multiple_of(128);
                 offset
             })
             .collect();
         let mut text = String::from(PRELUDE);
+        text.push_str(self.output().element.c_type());
         let _ = writeln!(text, "#define ST_ENTRY st_tensor_{}", self.name);
         let _ = writeln!(
             text,
@@ -113,7 +116,7 @@ fn numbers(text: &mut String, name: &str, values: &[u64]) {
     text.push_str("};\n");
 }
 
-const PRELUDE: &str = r#"/* Sator binary32 tensor library. C11, CUDA Driver API. */
+const PRELUDE: &str = r#"/* Sator tensor library. C11, CUDA Driver API. */
 #include <cuda.h>
 #include <float.h>
 #include <limits.h>
@@ -121,10 +124,7 @@ const PRELUDE: &str = r#"/* Sator binary32 tensor library. C11, CUDA Driver API.
 #include <stdlib.h>
 #include <string.h>
 
-#if FLT_RADIX != 2 || FLT_MANT_DIG != 24 || FLT_MAX_EXP != 128 || FLT_MIN_EXP != -125
-#error "IEEE binary32 required"
-#endif
-_Static_assert(CHAR_BIT == 8 && sizeof(float) == 4, "binary32 storage required");
+_Static_assert(CHAR_BIT == 8, "8-bit byte required");
 _Static_assert(sizeof(void *) == 8 && sizeof(uintptr_t) == 8 && sizeof(size_t) == 8 &&
                sizeof(CUdeviceptr) == 8, "64-bit host and device required");
 
@@ -146,27 +146,27 @@ static int st_overlap(const void *p, size_t pn, const void *q, size_t qn) {
     return a <= b ? b - a < pn : a - b < qn;
 }
 
-static int st_validate(const float *const *inputs, const size_t *lengths, size_t count,
-                       float *output, size_t output_count, float *scratch, size_t scratch_count,
+static int st_validate(const st_real *const *inputs, const size_t *lengths, size_t count,
+                       st_real *output, size_t output_count, st_real *scratch, size_t scratch_count,
                        size_t work) {
     const uint32_t one = 1;
     if (*(const unsigned char *)&one != 1 || count != ST_INPUTS || output_count != ST_RESULT ||
-        !st_valid(inputs, count, sizeof(*inputs), _Alignof(const float *)) ||
+        !st_valid(inputs, count, sizeof(*inputs), _Alignof(const st_real *)) ||
         !st_valid(lengths, count, sizeof(*lengths), _Alignof(size_t)) ||
-        !st_valid(output, output_count, sizeof(float), sizeof(float))) return -1;
-    size_t out = output_count * sizeof(float), temp = work * sizeof(float);
+        !st_valid(output, output_count, sizeof(st_real), sizeof(st_real))) return -1;
+    size_t out = output_count * sizeof(st_real), temp = work * sizeof(st_real);
     if (st_overlap(output, out, inputs, count * sizeof(*inputs)) ||
         st_overlap(output, out, lengths, count * sizeof(*lengths))) return -2;
     if (work) {
-        if (scratch_count < work || !st_valid(scratch, work, sizeof(float), sizeof(float))) return -1;
+        if (scratch_count < work || !st_valid(scratch, work, sizeof(st_real), sizeof(st_real))) return -1;
         if (st_overlap(scratch, temp, output, out) ||
             st_overlap(scratch, temp, inputs, count * sizeof(*inputs)) ||
             st_overlap(scratch, temp, lengths, count * sizeof(*lengths))) return -2;
     }
     for (size_t i = 0; i < count; ++i) {
         if (lengths[i] != st_words[i] ||
-            !st_valid(inputs[i], lengths[i], sizeof(float), sizeof(float))) return -1;
-        size_t bytes = lengths[i] * sizeof(float);
+            !st_valid(inputs[i], lengths[i], sizeof(st_real), sizeof(st_real))) return -1;
+        size_t bytes = lengths[i] * sizeof(st_real);
         if (st_overlap(inputs[i], bytes, output, out) ||
             (work && st_overlap(inputs[i], bytes, scratch, temp))) return -2;
     }
@@ -184,7 +184,7 @@ static void st_record(int *status, CUresult result) {
     if (st_status != CUDA_SUCCESS) { status = (int)st_status; goto cleanup; } \
 } while (0)
 
-/* Counts are float elements, including scratch. All arguments are host pointers.
+/* Counts are st_real elements, including scratch. All arguments are host pointers.
    On success return 0. Failures leave the output unchanged.
    -1 invalid buffer, -2 overlap, -3 host allocation, positive CUDA driver error. */
 #if defined(_WIN32)
@@ -192,11 +192,11 @@ __declspec(dllexport)
 #elif defined(__GNUC__)
 __attribute__((visibility("default")))
 #endif
-int ST_ENTRY(const float *const *inputs, const size_t *lengths, size_t count,
-             float *output, size_t output_count, float *scratch, size_t scratch_count) {
+int ST_ENTRY(const st_real *const *inputs, const size_t *lengths, size_t count,
+             st_real *output, size_t output_count, st_real *scratch, size_t scratch_count) {
     int status = st_validate(inputs, lengths, count, output, output_count, scratch, scratch_count, ST_WORK);
     if (status) return status;
-    const size_t out_bytes = output_count * sizeof(float);
+    const size_t out_bytes = output_count * sizeof(st_real);
     void *candidate = malloc(out_bytes);
     if (!candidate) return -3;
 
@@ -235,7 +235,7 @@ int ST_ENTRY(const float *const *inputs, const size_t *lengths, size_t count,
 
     /* The stream owns each live prefix until its upload completes. */
     for (size_t i = 0; i < count; ++i) {
-        size_t bytes = st_words[i] * sizeof(float);
+        size_t bytes = st_words[i] * sizeof(st_real);
         if (bytes > st_pinned_bytes - used) {
             ST_CHECK(cuStreamSynchronize(stream));
             used = 0;
