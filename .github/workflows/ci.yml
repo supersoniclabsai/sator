@@ -120,6 +120,9 @@ jobs:
       - name: Check min and max for every F64 pair and reject a changed signed-zero tie
         if: matrix.family == 'binary64'
         run: python3 tools/check_extrema.py target/debug/tenet
+      - name: Check F64 PTX batches for all inputs and reject instruction and address mutations
+        if: matrix.family == 'binary64'
+        run: python3 tools/check_ptx_all_inputs.py target/debug/tenet
 
   scalar-targets:
     name: Verify unified scalar targets and reject swapped outputs
