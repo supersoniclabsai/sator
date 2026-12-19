@@ -495,7 +495,7 @@ Both launchers use a single read of each input and one compiler identity.
   arguments and result to the same decoded Wasm, ELF, PTX schedule and
   circuit ROM. Every F64 contract holds **at this invocation**. The
   independent reader rejects unsupported methods. The separate
-  `--all-inputs` mode below covers chains, direct min/max and trees with a reference.
+  `--all-inputs` mode below covers chains, direct min/max and arithmetic trees with exact laws or a reference.
 
 With `--from-source`, [rebuildFiles](../proof/OperaSourceBuild.lean)
 translates the reviewed SATOR compiler once in Lean, runs its `compile`
@@ -656,10 +656,61 @@ zero. Two NaNs yield a canonical NaN on return. The
 synthetic module, runs it to observe the changed sign and requires
 the independent verifier to reject it.
 
-Universal mode excludes contracts, result observations, calls to other
-methods, nested min/max, local bindings, branches and recursion. Without a
-reference it also rejects reversed inputs and computed right operands.
+Universal mode excludes result observations. The application entry must
+be a single return without helper calls, nested min/max, local bindings,
+branches or recursion. Without an exact law or reference, it also rejects
+reversed inputs and computed right operands.
 The invocation checker below supports more source forms for one call.
+
+### Proving an exact F64 contract for all inputs
+
+For the four portable targets together, pass `--contract` with
+`--binary64 --all-inputs`. The [example law](../examples/formula64/spec.sator)
+specifies the ordered arithmetic of the selected entry.
+
+```sator
+law exact_product(a: F64, b: F64)
+  expected = (a + b) * (a - b)
+  actual = main(a, b)
+  bits_lo(actual) == bits_lo(expected) && bits_hi(actual) == bits_hi(expected)
+end
+```
+
+```sh
+export SATOR_LEAN="$(elan which lean)"
+src=examples/formula64/main.sator
+spec=examples/formula64/spec.sator
+python3 tools/compile_sator.py "$src" --binary64 --all-inputs --contract "$spec" \
+  --from-source --all-targets -o exact
+target/debug/tenet verify "$src" --binary64 --all-inputs --contract "$spec" \
+  --unified-wasm exact/portable.wasm --wasm exact/app.wasm \
+  --all-targets exact/app.elf exact/app.ptx exact/app.v
+```
+
+Use two distinct F64 parameters. Bind the expected expression first,
+then call the selected entry with both parameters in order. Compare
+both 32-bit words as shown, low first. Names may differ. The expected
+expression follows the arithmetic tree rules below. Comparing the
+published bits distinguishes signed zeros and treats every NaN payload
+as the canonical NaN. Floating-point `==` alone would conflate the
+zeros and fail on NaN. Other predicates, altered operand order, helper
+calls, extra statements and partial word checks are rejected.
+
+Every contract file must contain at least one law. All supplied laws
+must pass. You may also supply `--reference` to require both checks.
+The reference and contracts are read by the verifier only. Keep them
+under independent review. The verdict reports the total law count.
+
+[law_run](../proof/FloatLaw.lean) proves the result of evaluating the
+actual law, including the call, both comparisons and the interpreter
+budgets. [certify_sound](../proof/FloatLawCheck.lean) checks the selected
+declaration and all parsed laws. [law_results](../proof/OperaLaws64.lean)
+relates every input pair to the same observed value on all four models
+and every matching active PTX lane. [rebuild_laws](../proof/OperaReproducible.lean)
+fixes the bytes independently of the laws. The trusted reader, arithmetic
+model and execution limits above still apply. These rules cover exact
+arithmetic specifications only. General F64 propositions and recursive
+programs still require invocation checks within the supported subset.
 
 ### Checking against an independent F64 kernel
 

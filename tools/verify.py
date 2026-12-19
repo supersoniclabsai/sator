@@ -19,6 +19,12 @@ def require_portable(result, binary64, all_inputs, contracts, reference=None):
     kind = "binary64-all-inputs" if all_inputs else "binary64" if binary64 else "scalar"
     if reference is not None:
         kind = "binary64-reference"
+    if all_inputs and contracts:
+        kind = "binary64-reference-laws" if reference is not None else "binary64-laws"
+        match = re.fullmatch(rf"TENET_ACCEPT portable-{kind} ([1-9][0-9]{{0,2}})\n", result.stdout)
+        if result.returncode or not match or not len(contracts) <= int(match[1]) < 256:
+            raise SystemExit(result.stdout or "missing universal binary64 laws verdict")
+        return
     count = "0" if all_inputs else "[1-9][0-9]*" if contracts else "(?:0|[1-9][0-9]*)"
     if result.returncode or not re.fullmatch(rf"TENET_ACCEPT portable-{kind} {count}\n", result.stdout):
         raise SystemExit(result.stdout or "missing joint portable verdict")
@@ -85,7 +91,7 @@ def verifier(
             driver = ROOT / "verifier/PortableScalarMain.lean"
         elif portable:
             visit("OperaFiles")
-            visit("OperaReference")
+            visit("OperaLaws64")
             visit("OperaCallReview")
             driver = ROOT / "verifier/PortableMain.lean"
         elif pipeline:
@@ -266,11 +272,12 @@ def verifier(
                             reference=None):
             if len(contracts) >= 64 or (portable_scalar and observation is not None):
                 raise ValueError("invalid portable contract or observation request")
+            files = [str(Path(p).absolute()) for p in (compiler, wasm, elf, ptx, verilog)]
             if portable and observation is None and contracts:
-                raise ValueError("binary64 contracts require a concrete invocation")
-            files = [str(Path(p).absolute()) for p in (compiler, wasm, elf, ptx, verilog, *contracts)]
+                files.append("laws")
+            files.extend(str(Path(p).absolute()) for p in contracts)
             if reference is not None:
-                if not portable or observation is not None or contracts:
+                if not portable or observation is not None:
                     raise ValueError("reference requires universal binary64 review")
                 files.extend(["reference", str(Path(reference).absolute())])
             if observation is not None:
@@ -370,8 +377,8 @@ def main():
     if target is None and args.evidence is None and (args.wasm is None or (not args.binary64 and args.result is not None)):
         parser.error("expected --evidence DIR or a standalone --wasm FILE")
     if args.all_inputs and (not args.binary64 or not args.wasm or args.evidence is not None
-                            or args.contract or args.result is not None or args.arg):
-        parser.error("--all-inputs requires --binary64 and direct Wasm without contracts or observations")
+                            or (args.contract and not args.all_targets) or args.result is not None or args.arg):
+        parser.error("--all-inputs requires --binary64 and direct Wasm without observations. Exact contracts require --all-targets")
     if args.binary64 and args.result is None and not args.all_inputs:
         parser.error("--binary64 requires --result")
     if args.arg and args.result is None:

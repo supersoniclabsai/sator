@@ -5,7 +5,9 @@ open Sator.OperaPipeline
 
 open Lean in
 run_cmd do
-  for decl in [`Sator.OperaPipeline.Portable.reference_results,
+  for decl in [`Sator.OperaPipeline.Portable.law_results,
+               `Sator.OperaPipeline.Portable.reviewLaws_sound,
+               `Sator.OperaPipeline.Portable.reference_results,
                `Sator.OperaPipeline.Portable.reviewReference_sound,
                `Sator.OperaPipeline.Portable.review_sound,
                `Sator.OperaPipeline.Portable.reviewCall_sound] do
@@ -28,6 +30,18 @@ def main (args : List String) : IO Unit := do
   let cpu ← readSeed elf
   let gpu ← readSeed ptx
   let rtl ← readSeed verilog
+  if let "laws" :: paths := rest then
+    let (specs,extra) := paths.span (· != "reference")
+    unless !specs.isEmpty && specs.length < 64 do throw (IO.userError "expected 1 to 63 contract files")
+    let ref ← match extra with
+      | [] => pure none
+      | ["reference",path] => some <$> readSource path
+      | _ => throw (IO.userError "invalid --all-inputs reference request")
+    let contracts ← specs.mapM (fun path => readSource (System.FilePath.mk path))
+    let some count := Portable.reviewLaws trusted seed src entry contracts ref web cpu gpu rtl lib |
+      throw (IO.userError "--all-inputs requires matching exact F64 laws, source, reference and portable outputs")
+    let kind := if ref.isSome then "reference-laws" else "laws"
+    return ← IO.println s!"TENET_ACCEPT portable-binary64-{kind} {count}"
   if let ["reference",path] := rest then
     let ref ← readSource path
     unless Portable.reviewReference trusted seed src entry ref web cpu gpu rtl lib do

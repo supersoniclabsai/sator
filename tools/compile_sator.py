@@ -63,9 +63,9 @@ def main():
         parser.error("--replay requires --kernel")
     if args.output.exists() or args.output.is_symlink():
         parser.error("output already exists")
-    if args.all_inputs and (not args.binary64 or args.contract
+    if args.all_inputs and (not args.binary64 or (args.contract and not args.all_targets)
                             or args.arg or args.result is not None):
-        parser.error("--all-inputs requires --binary64 and Wasm, ELF, PTX or Verilog without contracts or observations")
+        parser.error("--all-inputs requires --binary64 without observations. Exact contracts require --all-targets")
     if args.binary64 != (args.result is not None or args.all_inputs) or (args.arg and not args.binary64):
         parser.error("provide --result and any --arg values only with --binary64, which requires --result")
     if len(args.contract) >= 64:

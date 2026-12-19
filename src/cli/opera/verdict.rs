@@ -70,11 +70,21 @@ fn unified(o: &Options, compiler: &str, wasm: &str, files: &[String]) -> Result<
         let targets = [absolute(elf)?, absolute(ptx)?, absolute(verilog)?];
         args.extend(["review", &files[0], &o.entry, &seed, &module]);
         args.extend(targets.iter().map(String::as_str));
+        let laws = o.all_inputs && !o.contracts.is_empty();
+        if laws {
+            args.push("laws");
+        }
         args.extend(files[1..].iter().map(String::as_str));
         let reference = o.reference.as_deref().map(absolute).transpose()?;
         let kind = if let Some(file) = reference.as_deref() {
             args.extend(["reference", file]);
-            "binary64-reference"
+            if laws {
+                "binary64-reference-laws"
+            } else {
+                "binary64-reference"
+            }
+        } else if laws {
+            "binary64-laws"
         } else if let Some(out) = &o.observed {
             args.extend(["observe", out]);
             args.extend(o.args.iter().map(String::as_str));
@@ -92,7 +102,8 @@ fn unified(o: &Options, compiler: &str, wasm: &str, files: &[String]) -> Result<
             .and_then(|s| s.parse::<usize>().ok())
             .ok_or("missing joint portable verdict")?;
         if response != format!("{prefix}{count}\n")
-            || (o.all_inputs && count != 0)
+            || (o.all_inputs && !laws && count != 0)
+            || (laws && !(o.contracts.len()..256).contains(&count))
             || (!o.contracts.is_empty() && count == 0)
         {
             return Err("invalid joint portable verdict".into());
@@ -194,14 +205,14 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
         && (!o.binary64
             || o.wasm_file.is_none()
             || o.evidence.is_some()
-            || !o.contracts.is_empty()
+            || (!o.contracts.is_empty() && o.all_targets.is_none())
             || o.observed.is_some()
             || !o.args.is_empty()
             || o.kernel_wasm
             || o.tensor_wasm)
     {
         return Err(
-            "--all-inputs requires --binary64 and direct Wasm with optional ELF, PTX or Verilog, without contracts or observations"
+            "--all-inputs requires --binary64 and direct Wasm without observations. Exact contracts require --all-targets"
                 .into(),
         );
     }
@@ -317,14 +328,19 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
     }
     if o.all_targets.is_some() {
         let scope = "portable OPERA, Wasm, modeled ELF, PTX lanes and Verilog ROM";
-        return Ok(if o.reference.is_some() {
+        return Ok(if o.all_inputs {
+            let reference = if o.reference.is_some() {
+                " against the reference"
+            } else {
+                ""
+            };
+            let laws = match n {
+                0 => String::new(),
+                1 => "1 law, ".into(),
+                _ => format!("{n} laws, "),
+            };
             format!(
-                "verified binary64 {} against the reference for all pairs of F64 input bits ({scope})",
-                o.entry
-            )
-        } else if o.all_inputs {
-            format!(
-                "verified binary64 {} for all pairs of F64 input bits ({scope})",
+                "verified binary64 {}{reference} for all pairs of F64 input bits ({laws}{scope})",
                 o.entry
             )
         } else if o.binary64 {
