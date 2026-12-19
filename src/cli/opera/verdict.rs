@@ -24,6 +24,35 @@ fn valid_universal_count(o: &Options, count: usize) -> bool {
     }
 }
 
+// Reject an implementation passed as a specification before building the
+// complete Lean model. Only Lean can accept a contract. In particular an
+// empty file here is inconclusive because there may be several inputs.
+fn reject_implementation(path: &str) -> Result<()> {
+    use std::io::Read;
+    let metadata = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if !metadata.is_file() || metadata.len() > 131072 {
+        return Err("expected a bounded regular .sator file".into());
+    }
+    let mut source = String::new();
+    fs::File::open(path)
+        .and_then(|f| f.take(131073).read_to_string(&mut source))
+        .map_err(|e| e.to_string())?;
+    if source.len() as u64 != metadata.len() {
+        return Err("file changed during read".into());
+    }
+    let first = source
+        .lines()
+        .map(str::trim_start)
+        .find(|line| !line.is_empty() && !line.starts_with('#'))
+        .and_then(|line| line.split_ascii_whitespace().next());
+    if matches!(first, Some("def" | "kernel")) {
+        return Err(
+            "--all-inputs requires matching laws in --contract, found an implementation".into(),
+        );
+    }
+    Ok(())
+}
+
 fn law_count(n: usize) -> String {
     match n {
         0 => String::new(),
@@ -35,6 +64,11 @@ fn law_count(n: usize) -> String {
 /// Joint reviews keep all bytes in one Lean process. Single-target reviews
 /// pass matched snapshots through a private directory to the direct verifier.
 fn unified(o: &Options, compiler: &str, wasm: &str, files: &[String]) -> Result<usize> {
+    if o.all_inputs && o.all_targets.is_some() {
+        for path in &files[1..] {
+            reject_implementation(path)?;
+        }
+    }
     let reviewer = if o.all_targets.is_some() && !o.binary64 {
         Reviewer::with_model(
             tenet::portable_scalar_model(),
