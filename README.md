@@ -81,7 +81,7 @@ sator build examples/soma.sator --target windows-x64 -o soma.exe
 sator build examples/soma.sator --target wasm -o soma.wasm
 ```
 
-Use `def` for pure scalar functions, `net def` for recursion and closures, and `kernel def` for array programs and parallel loops. Each example below is a separate module. Run `sator help tools` to explore the compiler stages.
+Use `def` for pure scalar functions, `net def` for recursion and closures, `kernel def` for array programs and parallel loops, and `checked def` for [memory updates with contracts](#checked-memory-updates). Each example below is a separate module. Run `sator help tools` to explore the compiler stages.
 
 ## Interaction nets
 
@@ -269,6 +269,26 @@ Run `sator equiv infer.sator -o infer.lean` to check the optimization above and 
 The byte checks include startup and I/O code. The native execution proof stops at the scalar body and its modeled ABI. The loader, OS calls and actual I/O remain outside that proof. So do the source parser, external compilers and assemblers, linkers, drivers and physical hardware.
 
 The current [proof generator](src/tenet/backends.rs) rejects a method if its parameter count plus the instruction counts of both schedules exceeds 512. The scalar certificate gives no general guarantee for foreign code, recursive nets, services or floating-point kernels. See the [evidence policy](research/README.md#evidence-policy).
+
+### Checked memory updates
+
+In [transfer.sator](examples/transfer.sator), a `checked def` moves an amount between two rows of `xs : MutVec(Point, n)`. A `Ptr(xs)` is an index into that specific vector. The caller must supply distinct indices. Only the two named fields may change.
+
+```ruby
+requires src != dst
+writes xs[src].x, xs[dst].x
+ensures xs[src].x == old(xs[src].x) - amount
+ensures xs[dst].x == old(xs[dst].x) + amount
+```
+
+```sh
+tenet prove examples/transfer.sator
+sator run examples/transfer.sator -- 2 10,0,20,1 0 1 3
+```
+
+The two rows start at `(10, 0)` and `(20, 1)`. The program prints **`7,0,23,1`**. Before running or building a checked procedure, TENET asks Lean to prove the postconditions and show that every other field keeps its original value. Arithmetic on the `x` fields wraps at 64 bits. [shift.sator](examples/shift.sator) also reads a `Vec(U64, n)` and updates nested fields across all rows.
+
+For an additional check of access bounds and write permissions, install `antt` and `antt-core` on Linux, set `SATOR_ANTT_LIB` to the AnTT library directory and run `tenet antt examples/shift.sator -o shift.antt`. These checks cover the [indexed memory model](research/indexed-memory.md). The source translation and native code generator remain trusted.
 
 ### Physical laws
 
