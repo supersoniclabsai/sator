@@ -36,7 +36,8 @@ fn local_package_lifecycle() {
     );
     work.run(AREPO, &["check", "demo"], true);
     work.run(OPERA, &["build", "demo"], true);
-    assert!(work.0.join("demo/build/demo").is_file());
+    let binary = format!("demo/build/demo{}", std::env::consts::EXE_SUFFIX);
+    assert!(work.0.join(binary).is_file());
     assert_eq!(work.run(SATOR, &["run", "demo"], true), b"82\n");
     work.run(TENET, &["build", "demo"], false);
     work.run(TENET, &["prove", "demo"], false);

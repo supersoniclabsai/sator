@@ -3,6 +3,19 @@ use std::fs;
 use std::process::Command;
 use std::time::SystemTime;
 
+pub(super) fn remove_executable(exe: &std::path::Path) {
+    fs::remove_file(exe).unwrap();
+    // MSVC can emit a symbol database and import files next to the binary.
+    // Keep remove_dir strict so unrelated leftovers still fail the test.
+    #[cfg(windows)]
+    for extension in ["pdb", "lib", "exp", "exe.lib", "exe.exp"] {
+        let sidecar = exe.with_extension(extension);
+        if sidecar.try_exists().unwrap() {
+            fs::remove_file(sidecar).unwrap();
+        }
+    }
+}
+
 #[test]
 fn indexed_writes_preserve_reads_effects_and_first_error() {
     let source = "kernel def advance(x:Mut(U32)):U32
@@ -101,6 +114,6 @@ fn indexed_writes_preserve_reads_effects_and_first_error() {
         assert!(error.contains(expected), "mode {mode}: {error}");
     }
     fs::remove_file(src).unwrap();
-    fs::remove_file(exe).unwrap();
+    remove_executable(&exe);
     fs::remove_dir(dir).unwrap();
 }

@@ -208,6 +208,6 @@ end"
         assert!(String::from_utf8_lossy(&early.stderr).contains("zero divisor"));
     }
     fs::remove_file(src).unwrap();
-    fs::remove_file(exe).unwrap();
+    super::tests::remove_executable(&exe);
     fs::remove_dir(path).unwrap();
 }

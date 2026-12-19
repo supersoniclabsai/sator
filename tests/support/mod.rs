@@ -11,7 +11,13 @@ impl Scratch {
         fs::write(self.0.join(name), data).unwrap();
     }
     pub fn run(&self, cmd: &str, args: &[&str], ok: bool) -> Vec<u8> {
-        let output = Command::new(cmd)
+        // Windows resolves a relative executable before applying current_dir.
+        // Keep bare tool names (cc, rustc) on PATH.
+        let program = match cmd.strip_prefix("./") {
+            Some(relative) => self.0.join(relative),
+            None => PathBuf::from(cmd),
+        };
+        let output = Command::new(program)
             .args(args)
             .current_dir(&self.0)
             .output()

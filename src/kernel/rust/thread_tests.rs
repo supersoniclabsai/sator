@@ -208,7 +208,7 @@ fn compiled_lanes_match_scalar_bits_and_in_place_grid_order() {
             }
         }
         fs::remove_file(code).unwrap();
-        fs::remove_file(exe).unwrap();
+        super::tests::remove_executable(&exe);
     }
     fs::remove_dir(path).unwrap();
 }

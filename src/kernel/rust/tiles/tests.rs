@@ -187,6 +187,6 @@ fn generated_blocks_preserve_captures_fallback_and_failures() {
         assert!(String::from_utf8_lossy(&checked.stderr).contains("zero divisor"));
     }
     fs::remove_file(code).unwrap();
-    fs::remove_file(exe).unwrap();
+    super::super::tests::remove_executable(&exe);
     fs::remove_dir(path).unwrap();
 }
