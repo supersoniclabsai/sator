@@ -160,3 +160,7 @@ jobs:
         run: python3 tools/check_ptx64.py target/debug/tenet
       - name: Verify binary64 ROMs, reject hardware changes and simulate RTL and iCE40 cells
         run: python3 tools/check_rtl64.py target/debug/tenet
+      - name: Route and simulate the binary64 kernel from its unpacked iCE40 bitstream
+        run: |
+          docker pull python:3.12-slim
+          python3 tools/check_rtl64_route.py --linux-container python:3.12-slim

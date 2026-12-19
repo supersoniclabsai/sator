@@ -512,6 +512,77 @@ with JavaScript arithmetic and plays no role in the verdict. The [raw
 writer tests](../tools/check_ptx64_input.mjs) also compare all 256 possible
 fifth bytes of a synthetic i32 constant with Wasm validation.
 
+### Checking binary64 Verilog
+
+[Build and review a circuit](../opera/README.md#binary64-verilog) using the
+same pure source subset as binary64 Wasm. Supply the original source,
+contracts, arguments, expected observation, Verilog and optionally Wasm.
+The reviewer regenerates the Wasm in either case. No compiler-supplied
+Lean, testbench, RTL library or proof script is executed by the reviewer.
+
+[FloatCircuit](../proof/FloatCircuit.lean) decodes the module and lowers
+nested branches to absolute jumps. The first ROM words give each function's
+arity, local count and start address. Each remaining 72-bit instruction has
+an 8-bit opcode and a 64-bit operand. The machine models a single stack of
+arguments, zeroed locals and temporaries. A return restores the caller's
+frame and replaces the arguments with one result. The arithmetic model is
+shared with the register machine. The model counts instructions, not cycles.
+
+* [Circuit.sound](../proof/FloatCircuitFile.lean) connects the source, laws,
+  Wasm bytes, reported result and ROM execution for this invocation. It checks
+  the exact wrapper and every byte of the two trusted hardware files.
+* [OperaPipeline.circuit_application](../proof/OperaApplication.lean) proves
+  that the two SATOR stages ran with the same intermediate and that the
+  writer produced precisely the reviewed wrapper before library attachment.
+* [FloatSource.four_targets](../proof/FloatAgreement.lean) combines separate
+  Rust evidence, PTX and Verilog verdicts for the same request. It derives
+  equality of the three intermediate modules and of the observed values in
+  the CPU report, Wasm, PTX register and circuit instruction models.
+
+The SATOR writer limits Wasm to 131072 bytes, functions to 256, parameters
+to 64 and declared locals to 255 per function. It rejects unsupported
+instructions, excessive stack use and images over 20000 ROM words.
+The complete reviewed Verilog is limited to 1 MiB. Execution permits 1024
+data words, 63 nested calls beyond the entry and two million instruction
+fetches. An exhausted resource, division by zero on words or an invalid
+Boolean rejects the invocation. Binary64 remainder is unsupported.
+
+[Round.registers](../proof/FloatCircuitRound.lean) proves that any number
+of the modeled 57-bit right shifts with a sticky bit, followed by the 54-bit
+rounder, rounds once to nearest with ties to even at the resulting scale.
+The carry bit above the significand must already be clear when rounding.
+This is a proof about the bit-vector expressions for those stages.
+
+The review trusts the source model, Soft64, ROM semantics, canonical printer,
+the reviewed Verilog implementations, Lean and the file and process drivers.
+The theorem does not establish cycle-level equivalence of the handwritten
+Verilog, a general IEEE 754 implementation proof, equivalence after synthesis
+or the behavior of a particular bitstream, board, clock or pin assignment.
+[Arithmetic tests](../tools/check_fpu64.py) compare synthetic vectors with
+the host oracle. [Circuit tests](../tools/check_rtl64.py) simulate generated
+RTL and iCE40 cells. They also check that the reviewer rejects altered ROM
+instructions, arithmetic, memory bounds, parameter masks and trailing data.
+
+The [routing test](../tools/check_rtl64_route.py) first builds the checked
+recursive example. It runs Yosys, targets iCE40 HX8K CT256 with nextpnr
+at a 5 MHz constraint and requires an exact pack/unpack/repack round trip.
+IceStorm reconstructs logic from the unpacked image. The test uses the
+original placement symbols only to reconnect the 139 ports to the testbench.
+It simulates that circuit with Icarus and requires 33153 for the documented
+input. Automatic pins are for simulation only. The test discards the image
+and never programs a board. No physical clock rate is measured.
+
+With Python, Lean, Yosys and Icarus installed locally, use a Debian
+container for nextpnr and IceStorm as in CI.
+
+```sh
+docker pull python:3.12-slim
+python3 tools/check_rtl64_route.py --linux-container python:3.12-slim
+```
+
+Omit `--linux-container` when nextpnr-ice40, IceStorm and its chip database
+are installed on the host.
+
 ## Regression checks
 
 ```sh
@@ -520,6 +591,8 @@ python3 tools/check_float_verdict.py target/debug/tenet
 python3 tools/check_float_wasm.py target/debug/tenet
 python3 tools/check_direct64.py target/debug/tenet
 python3 tools/check_ptx64.py target/debug/tenet
+python3 tools/check_fpu64.py
+python3 tools/check_rtl64.py target/debug/tenet
 python3 tools/check_observation.py target/debug/tenet
 python3 tools/check_execution.py target/debug/tenet
 python3 tools/proofs.py --core
