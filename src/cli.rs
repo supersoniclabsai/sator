@@ -923,7 +923,10 @@ fn compile(o: Options, files: &[(String, String)], session: &mut Session) -> Res
     if o.command == "reduce" {
         return Err("reduce expects a dynamic net".into());
     }
-    if !is_asm && first == Some("kernel") {
+    if !is_asm
+        && (first == Some("kernel")
+            || (first == Some("def") && !foreign && kernel::numeric_source(&sources)))
+    {
         return kernel_command(&o, &sources, session);
     }
     if !is_asm && (matches!(o.command.as_str(), "tensor" | "cuda") || has_tensor(&sources)) {

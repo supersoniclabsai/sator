@@ -50,6 +50,7 @@ impl<'a> Uses<'a> {
             }
             Node::Word(_)
             | Node::WideWord(_)
+            | Node::BigNat(_)
             | Node::Float(_)
             | Node::Double(_)
             | Node::Bool(_) => {}

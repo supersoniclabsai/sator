@@ -26,9 +26,12 @@ pub(super) struct Budget<'a> {
 
 fn values(f: &Function) -> bool {
     !matches!(f.ret, Ty::Array(_) | Ty::Unit)
-        && f.params
-            .iter()
-            .all(|(_, t)| matches!(t, Ty::U32 | Ty::U64 | Ty::F32 | Ty::F64 | Ty::Bool))
+        && f.params.iter().all(|(_, t)| {
+            matches!(
+                t,
+                Ty::U32 | Ty::U64 | Ty::I32 | Ty::I64 | Ty::F32 | Ty::F64 | Ty::Bool
+            )
+        })
 }
 
 impl<'a> Budget<'a> {
@@ -46,7 +49,7 @@ impl<'a> Budget<'a> {
     }
 
     pub(super) fn expr(&mut self, e: &Expr, depth: usize) -> bool {
-        if self.remaining == 0 || depth >= 64 {
+        if self.remaining == 0 || depth >= 64 || e.ty.contains(&Ty::Nat) {
             return false;
         }
         self.remaining -= 1;
@@ -54,6 +57,7 @@ impl<'a> Budget<'a> {
         match &e.kind {
             Node::Word(_)
             | Node::WideWord(_)
+            | Node::BigNat(_)
             | Node::Bool(_)
             | Node::Float(_)
             | Node::Double(_)
@@ -61,7 +65,8 @@ impl<'a> Budget<'a> {
             Node::Unary(_, a) | Node::Field(a, _) => self.expr(a, d),
             Node::Binary(op, a, b) => {
                 (self.checked
-                    || !(matches!(a.ty, Ty::U32 | Ty::U64) && matches!(op.as_str(), "/" | "%")))
+                    || !(matches!(a.ty, Ty::U32 | Ty::U64 | Ty::I32 | Ty::I64 | Ty::Nat)
+                        && matches!(op.as_str(), "/" | "%")))
                     && self.expr(a, d)
                     && self.expr(b, d)
             }

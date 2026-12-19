@@ -300,6 +300,7 @@ impl Writer<'_> {
     fn expr(&mut self, e: &Expr) -> Result<String> {
         let t = &e.ty;
         match &e.kind {
+            Node::BigNat(_) => Err("Nat is outside the fixed-width GPU profile".into()),
             Node::Word(v) => Ok(format!("{v}u")),
             Node::WideWord(v) => Ok(format!("uint64_t{{{v}ull}}")),
             Node::Double(v) => Ok(format!(

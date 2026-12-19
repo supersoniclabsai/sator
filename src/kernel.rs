@@ -12,12 +12,16 @@ mod recursive;
 mod rust;
 mod scalar;
 mod wasm;
+pub(crate) use parse::numeric_source;
 pub use parse::parse;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Ty {
     U32,
     U64,
+    I32,
+    I64,
+    Nat,
     F32,
     F64,
     Bool,
@@ -25,6 +29,24 @@ enum Ty {
     Tuple(Vec<Ty>),
     Array(Box<Ty>),
     Mut(Box<Ty>),
+}
+
+impl Ty {
+    fn signed(&self) -> bool {
+        matches!(self, Self::I32 | Self::I64)
+    }
+
+    fn contains(&self, t: &Self) -> bool {
+        match self {
+            Self::Array(element) | Self::Mut(element) => element.contains(t),
+            Self::Tuple(fields) => fields.iter().any(|f| f.contains(t)),
+            _ => self == t,
+        }
+    }
+
+    fn owned_value(&self) -> bool {
+        !matches!(self, Self::Array(_) | Self::Mut(_)) && self.contains(&Self::Nat)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -37,6 +59,8 @@ struct Expr {
 enum Node {
     Word(u32),
     WideWord(u64),
+    // Decimal digits only. Smaller natural literals use Word or WideWord.
+    BigNat(String),
     Float(f32),
     Double(f64),
     Bool(bool),
@@ -81,6 +105,8 @@ struct Function {
 #[derive(Clone, Debug, Default)]
 pub struct Module {
     has_u64: bool,
+    has_nat: bool,
+    has_signed: bool,
     functions: Vec<Function>,
     laws: Vec<induction::Law>,
     names: HashMap<String, usize>,

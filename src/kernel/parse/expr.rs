@@ -126,8 +126,11 @@ impl<'a> Parser<'a, '_> {
                 if !matches!(
                     (text, &child.ty),
                     ("!", Ty::Bool)
-                        | ("~", Ty::U32 | Ty::U64)
-                        | ("-", Ty::F32 | Ty::F64 | Ty::U32 | Ty::U64)
+                        | ("~", Ty::U32 | Ty::U64 | Ty::I32 | Ty::I64)
+                        | (
+                            "-",
+                            Ty::F32 | Ty::F64 | Ty::U32 | Ty::U64 | Ty::I32 | Ty::I64
+                        )
                 ) {
                     return Err(source.error(token.pos, "invalid unary operand"));
                 }
@@ -292,11 +295,11 @@ impl<'a> Parser<'a, '_> {
                 .error(method.pos, "parallel workers cannot capture mutable slices"));
         }
         let sum = token.text == "par_sum";
-        if sum && !matches!(worker.ret, Ty::U32 | Ty::U64) {
-            return Err(self
-                .input
-                .source
-                .error(method.pos, "par_sum worker must return U32 or U64"));
+        if sum && !matches!(worker.ret, Ty::U32 | Ty::U64 | Ty::I32 | Ty::I64 | Ty::Nat) {
+            return Err(self.input.source.error(
+                method.pos,
+                "par_sum worker must return U32, U64, I32, I64 or Nat",
+            ));
         }
         if worker.ret == Ty::Unit {
             return Err(self
@@ -343,6 +346,9 @@ impl<'a> Parser<'a, '_> {
         }
         match (token.text, args.as_mut_slice()) {
             ("min" | "max", [x, y]) | ("select", [_, x, y]) => literals::pair(x, y),
+            ("I32", [v]) => literals::at_type(v, &Ty::I32),
+            ("I64", [v]) => literals::at_type(v, &Ty::I64),
+            ("Nat", [v]) => literals::at_type(v, &Ty::Nat),
             ("U64" | "as_double", [v]) => {
                 literals::at_type(v, &Ty::U64);
                 self.budget.has_u64 |= v.ty == Ty::U64;
@@ -352,8 +358,13 @@ impl<'a> Parser<'a, '_> {
         let ty = match (token.text, args.as_slice()) {
             ("U32", [v]) if numeric(&v.ty) => Ty::U32,
             ("U64", [v]) if numeric(&v.ty) => Ty::U64,
-            ("F32", [v]) if numeric(&v.ty) => Ty::F32,
-            ("F64", [v]) if numeric(&v.ty) => Ty::F64,
+            ("I32", [v]) if numeric(&v.ty) => Ty::I32,
+            ("I64", [v]) if numeric(&v.ty) => Ty::I64,
+            ("Nat", [v]) if matches!(v.ty, Ty::U32 | Ty::U64 | Ty::I32 | Ty::I64 | Ty::Nat) => {
+                Ty::Nat
+            }
+            ("F32", [v]) if numeric(&v.ty) && v.ty != Ty::Nat => Ty::F32,
+            ("F64", [v]) if numeric(&v.ty) && v.ty != Ty::Nat => Ty::F64,
             ("bits64", [v]) if v.ty == Ty::F64 => Ty::U64,
             ("as_double", [v]) if v.ty == Ty::U64 => Ty::F64,
             ("buffer", [n, v]) if n.ty == Ty::U32 && copyable(&v.ty) => {
@@ -372,6 +383,7 @@ impl<'a> Parser<'a, '_> {
             ("float", [v]) if v.ty == Ty::F64 => Ty::F32,
             ("bits_lo" | "bits_hi" | "word", [v]) if v.ty == Ty::F64 => Ty::U32,
             ("word" | "bits", [v]) if v.ty == Ty::F32 => Ty::U32,
+            ("abs", [v]) if v.ty.signed() => v.ty.clone(),
             ("sqrt" | "abs", [v]) if matches!(v.ty, Ty::F32 | Ty::F64) => v.ty.clone(),
             ("min" | "max", [x, y]) if numeric(&x.ty) && x.ty == y.ty => x.ty.clone(),
             ("select", [c, x, y]) if c.ty == Ty::Bool && copyable(&x.ty) && x.ty == y.ty => {

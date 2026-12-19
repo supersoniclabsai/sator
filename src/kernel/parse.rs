@@ -20,6 +20,24 @@ const MAX_METHODS: usize = 8192;
 const MAX_NODES: usize = 1 << 18;
 const MAX_TYPES: usize = 1 << 20;
 
+/// Route ordinary definitions with signed or natural values through the
+/// numerical front end. Avoid substring matches and skip comments.
+pub(crate) fn numeric_source(sources: &[(&str, &str)]) -> bool {
+    sources.iter().any(|(_, source)| {
+        source.lines().any(|line| {
+            line.split('#')
+                .next()
+                .unwrap_or("")
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .any(|token| {
+                    matches!(token, "Nat" | "I32" | "I64")
+                        || (token.as_bytes().first().is_some_and(u8::is_ascii_digit)
+                            && ["i32", "i64", "nat"].iter().any(|s| token.ends_with(s)))
+                })
+        })
+    })
+}
+
 /// Check a closed group of kernel methods. Recursive calls are legal.
 pub fn parse(sources: &[(&str, &str)]) -> Result<Module> {
     let mut files = Vec::new();
@@ -41,6 +59,8 @@ pub fn parse(sources: &[(&str, &str)]) -> Result<Module> {
         nodes: MAX_NODES,
         types: MAX_TYPES,
         has_u64: false,
+        has_signed: false,
+        has_nat: false,
     };
     for (source, tokens) in &files {
         let mut input = Cursor {
@@ -49,16 +69,17 @@ pub fn parse(sources: &[(&str, &str)]) -> Result<Module> {
         };
         input.skip_lines();
         while !input.tokens.is_empty() {
+            let implicit = input.peek().text == "def";
             let f = signature(&mut input, &mut module)?;
             for ty in f.params.iter().map(|p| &p.1).chain([&f.ret]) {
                 budget
                     .charge(ty)
                     .map_err(|e| input.source.error(input.peek().pos, e))?;
             }
-            bodies.push(input);
+            bodies.push((input, implicit));
             module.functions.push(f);
-            // "kernel" is reserved and can only begin a new declaration.
-            while !matches!(input.peek().text, "kernel" | "") {
+            // Both tokens are reserved outside method headers.
+            while !matches!(input.peek().text, "kernel" | "def" | "") {
                 input.next();
             }
         }
@@ -67,8 +88,8 @@ pub fn parse(sources: &[(&str, &str)]) -> Result<Module> {
         return Err("expected at least one kernel method".into());
     }
     let mut labels = HashSet::new();
-    for (id, input) in bodies.iter().copied().enumerate() {
-        let (body, law) = Parser::method(input, &module, id, &mut budget)?;
+    for (id, (input, implicit)) in bodies.iter().copied().enumerate() {
+        let (body, law) = Parser::method(input, &module, id, &mut budget, implicit)?;
         if let Some(law) = law {
             if !labels.insert(law.label.clone()) {
                 return input.fail("duplicate induction law");
@@ -78,7 +99,7 @@ pub fn parse(sources: &[(&str, &str)]) -> Result<Module> {
         module.functions[id].body = body;
     }
     if super::dependent::active(&module) {
-        for (id, input) in bodies.iter().enumerate() {
+        for (id, (input, _)) in bodies.iter().enumerate() {
             let f = &module.functions[id];
             super::dependent::check(&module, f).map_err(|e| {
                 input
@@ -88,12 +109,14 @@ pub fn parse(sources: &[(&str, &str)]) -> Result<Module> {
         }
     }
     module.has_u64 = budget.has_u64;
+    module.has_nat = budget.has_nat;
+    module.has_signed = budget.has_signed;
     super::recursive::lower(&mut module);
     Ok(module)
 }
 
 fn signature(input: &mut Cursor<'_>, module: &mut Module) -> Result<Function> {
-    input.require("kernel")?;
+    input.take("kernel");
     input.require("def")?;
     if module.len() >= MAX_METHODS {
         return input.fail("kernel method limit exceeded");
@@ -145,11 +168,15 @@ struct Budget {
     nodes: usize,
     types: usize,
     has_u64: bool,
+    has_signed: bool,
+    has_nat: bool,
 }
 
 impl Budget {
     fn charge(&mut self, ty: &Ty) -> Result<()> {
         self.has_u64 |= types::uses_u64(ty);
+        self.has_nat |= ty.contains(&Ty::Nat);
+        self.has_signed |= ty.contains(&Ty::I32) || ty.contains(&Ty::I64);
         self.nodes = self
             .nodes
             .checked_sub(1)
@@ -179,6 +206,7 @@ struct Parser<'a, 'm> {
     input: Cursor<'a>,
     module: &'m Module,
     ret: &'m Ty,
+    implicit: bool,
     budget: &'m mut Budget,
     locals: HashMap<String, Binding>,
     scope: Vec<String>,
@@ -215,6 +243,7 @@ impl<'a, 'm> Parser<'a, 'm> {
         module: &'m Module,
         id: usize,
         budget: &'m mut Budget,
+        implicit: bool,
     ) -> Result<(Vec<Stmt>, Option<Law>)> {
         let method = &module.functions[id];
         let mut parser = Self {
@@ -222,6 +251,7 @@ impl<'a, 'm> Parser<'a, 'm> {
             module,
             budget,
             ret: &method.ret,
+            implicit,
             locals: HashMap::new(),
             scope: Vec::new(),
             loans: Vec::new(),
@@ -261,7 +291,7 @@ impl<'a, 'm> Parser<'a, 'm> {
         parser.input.require("end")?;
         if !parser.input.tokens.is_empty() {
             parser.input.newline()?;
-            if !matches!(parser.input.peek().text, "" | "kernel") {
+            if !matches!(parser.input.peek().text, "" | "kernel" | "def") {
                 return parser.input.fail("unexpected text after 'end'");
             }
         }
@@ -299,6 +329,27 @@ impl<'a, 'm> Parser<'a, 'm> {
         Ok(statements)
     }
 
+    fn returned(&self, pos: usize, mut value: Expr) -> Result<Stmt> {
+        literals::at_type(&mut value, self.ret);
+        literals::check(&value).map_err(|e| self.input.source.error(pos, e))?;
+        if &value.ty != self.ret {
+            return Err(self.input.source.error(
+                pos,
+                format_args!("expected return type {:?}, found {:?}", self.ret, value.ty),
+            ));
+        }
+        if array(&value.ty).is_some()
+            && !fresh(&value)
+            && !matches!(&value.kind, Node::Var(key) if self.locals[key].access == Access::Local)
+        {
+            return Err(self
+                .input
+                .source
+                .error(pos, "cannot return borrowed array storage"));
+        }
+        Ok(Stmt::Return(Some(value)))
+    }
+
     fn statement(&mut self, depth: usize, in_loop: bool) -> Result<Stmt> {
         let token = self.input.peek();
         match token.text {
@@ -307,23 +358,8 @@ impl<'a, 'm> Parser<'a, 'm> {
                 if self.ret == &Ty::Unit && self.input.peek().text == "\n" {
                     return Ok(Stmt::Return(None));
                 }
-                let value = self.typed_expression(Some(self.ret))?;
-                if &value.ty != self.ret {
-                    return Err(self.input.source.error(
-                        token.pos,
-                        format_args!("expected return type {:?}, found {:?}", self.ret, value.ty),
-                    ));
-                }
-                if array(&value.ty).is_some()
-                    && !fresh(&value)
-                    && !matches!(&value.kind, Node::Var(key) if self.locals[key].access == Access::Local)
-                {
-                    return Err(self
-                        .input
-                        .source
-                        .error(token.pos, "cannot return borrowed array storage"));
-                }
-                Ok(Stmt::Return(Some(value)))
+                let value = self.expr(1, 0)?;
+                self.returned(token.pos, value)
             }
             "if" | "while" => {
                 self.input.next();
@@ -412,7 +448,19 @@ impl<'a, 'm> Parser<'a, 'm> {
                 Ok(Stmt::Let(local.text.into(), init))
             }
             _ => {
-                let lhs = self.expression()?;
+                let lhs = self.expr(1, 0)?;
+                if self.implicit
+                    && !in_loop
+                    && self.ret != &Ty::Unit
+                    && self.input.peek().text == "\n"
+                {
+                    let mut rest = self.input;
+                    rest.skip_lines();
+                    if matches!(rest.peek().text, "end" | "else") {
+                        return self.returned(token.pos, lhs);
+                    }
+                }
+                literals::check(&lhs).map_err(|e| self.input.source.error(token.pos, e))?;
                 if !self.input.take("=") {
                     if !matches!(lhs.kind, Node::Call(..)) {
                         return Err(self

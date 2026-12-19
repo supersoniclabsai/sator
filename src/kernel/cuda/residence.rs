@@ -49,6 +49,7 @@ impl<'a> Uses<'a> {
             Node::Bool(_)
             | Node::Word(_)
             | Node::WideWord(_)
+            | Node::BigNat(_)
             | Node::Float(_)
             | Node::Double(_) => {}
         }

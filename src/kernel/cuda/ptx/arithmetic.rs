@@ -145,6 +145,7 @@ impl Emitter<'_> {
     }
     fn expression(&mut self, e: &Expr) -> Result<Value> {
         let x = match &e.kind {
+            Node::BigNat(_) => return Err("Nat is outside the fixed-width GPU profile".into()),
             Node::Word(v) => self.word("mov.b32", v)?,
             Node::WideWord(v) => {
                 return Ok(Value::Data(vec![
