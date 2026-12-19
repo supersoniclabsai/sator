@@ -204,18 +204,29 @@ def execute (groups : Array Group) : Nat → State → Option Bits
     | .inl v => return v
     | .inr t => execute groups fuel t
 
-def run (image : Bytes) (args : List Nat) : Option Bits := do
-  guard (image.length ≥ 448 && image.length ≤ 1048576 && image.length % 64 == 0)
-  guard (unpack image 146 4 == args.length && args.length ≤ 64)
-  let mask := unpack image 152 8
+def argumentsFit (mask : Nat) (args : List Nat) : Option Unit := do
   for (v,i) in args.zipIdx do
     guard (v < (if mask.testBit i then 2^32 else 2^64))
+
+def decode (image : Bytes) (arity : Nat) : Option (Nat × Array Group) := do
+  guard (image.length ≥ 448 && image.length ≤ 1048576 && image.length % 64 == 0)
+  guard (unpack image 146 4 == arity && arity ≤ 64)
   let ip ← destination (unpack image 162 4 - 0x400000)
   let mut groups := #[]
   let mut rest := image.drop 384
   for i in [:(image.length-384)/64] do
     groups := groups.push (← parse (392+64*i) (rest.take 64))
     rest := rest.drop 64
-  execute groups 2000000 ⟨ip,0,(args.map (BitVec.ofNat 64)).toArray,[]⟩
+  return (ip,groups)
+
+def launch (mask : Nat) (args : List Nat) (program : Option (Nat × Array Group))
+    (exec : Array Group → State → Option Bits) : Option Bits := do
+  guard (args.length ≤ 64)
+  argumentsFit mask args
+  let (ip,groups) ← program
+  exec groups ⟨ip,0,(args.map (BitVec.ofNat 64)).toArray,[]⟩
+
+def run (image : Bytes) (args : List Nat) : Option Bits :=
+  launch (unpack image 152 8) args (decode image args.length) (fun groups => execute groups 2000000)
 
 end Sator.FloatSource.X64

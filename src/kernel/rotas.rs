@@ -225,23 +225,21 @@ fn sum(count: u32, cheap: bool, work: impl Fn(u32) -> u32 + Sync) -> u32 {
     })
 }
 
+// The emitter calls these helpers only for f32 and f64. A strict comparison
+// keeps the left operand on a tie or a right NaN unless the left is also NaN.
 fn minimum<T: PartialOrd + Copy>(a: T, b: T) -> T {
-    if a.partial_cmp(&a).is_none() {
+    if a.partial_cmp(&a).is_none() || a > b {
         b
-    } else if b.partial_cmp(&b).is_none() || a <= b {
-        a
     } else {
-        b
+        a
     }
 }
 
 fn maximum<T: PartialOrd + Copy>(a: T, b: T) -> T {
-    if a.partial_cmp(&a).is_none() {
+    if a.partial_cmp(&a).is_none() || a < b {
         b
-    } else if b.partial_cmp(&b).is_none() || a >= b {
-        a
     } else {
-        b
+        a
     }
 }
 

@@ -74,7 +74,7 @@ def verifier(
             visit("TensorPortable")
             driver = ROOT / "verifier/TensorMain.lean"
         elif binary64:
-            visit("FloatElf")
+            visit("FloatX86Primitive")
             driver = ROOT / "verifier/FloatMain.lean"
         else:
             visit("Bootstrap")
@@ -90,12 +90,15 @@ def verifier(
 
         def verify(bundle, entry, sources, contracts, observation=None, *,
                    wasm=None, elf=None, verilog=None, ptx=None, self_host=False, replay=None,
-                   compiler_wasm=None, unified_wasm=None):
+                   compiler_wasm=None, unified_wasm=None, all_inputs=False):
             files = [(k, f) for k, f in (("elf", elf), ("verilog", verilog), ("ptx", ptx)) if f is not None]
+            if all_inputs and (not binary64 or not wasm or observation is not None
+                               or bundle is not None or contracts):
+                raise ValueError("all-input review requires binary64 Wasm without contracts or observations")
             device64 = binary64 and bool(files)
             if device64:
-                if len(files) != 1 or bundle is not None or observation is None or self_host:
-                    raise ValueError("binary64 device review requires a direct observation")
+                if len(files) != 1 or bundle is not None or (observation is None and not all_inputs) or self_host:
+                    raise ValueError("binary64 device review requires a direct observation or supported all-input review")
             elif files and (len(files) != 1 or kernel or tensor or binary64 or bundle is not None
                             or (wasm is not None and unified_wasm is None)
                             or observation is not None or self_host):
@@ -126,7 +129,7 @@ def verifier(
                         require_scalar_wasm(web)
                         return verify(None, entry, pinned[:1], pinned[1:], **target)
                     return verify(None, entry, pinned[:1], pinned[1:], observation, wasm=module,
-                                  replay=replay, **target)
+                                  replay=replay, all_inputs=all_inputs, **target)
             if tensor:
                 if bundle is not None or contracts or observation is not None or wasm is None:
                     raise ValueError("expected tensor sources and a standalone Wasm file")
@@ -142,9 +145,11 @@ def verifier(
             if self_host:
                 paths.append("self-host")
             if wasm is not None:
-                if binary64 and observation is None:
+                if binary64 and observation is None and not all_inputs:
                     raise ValueError("Wasm requires a binary64 observation")
                 paths[:0] = ["wasm", str(Path(wasm).absolute())]
+            if all_inputs:
+                paths.append("all-inputs")
             if observation is not None:
                 result, args = observation
                 paths.extend(["observe", str(result), *map(str, args)])
@@ -156,7 +161,7 @@ def verifier(
                     Path(tmp, "hardware.v").write_bytes(hardware())
                 directory = "--direct-" + kind
             elif bundle is None:
-                if wasm is None or binary64 != (observation is not None):
+                if wasm is None or binary64 != (observation is not None or all_inputs):
                     raise ValueError("expected scalar Wasm or binary64 Wasm with an observation")
                 directory = "--direct-wasm"
             else:
@@ -247,6 +252,7 @@ def main():
     parser.add_argument("--contract", action="append", default=[])
     parser.add_argument("--evidence")
     parser.add_argument("--binary64", action="store_true")
+    parser.add_argument("--all-inputs", action="store_true", help="verify a direct F64 arithmetic entry for all input pairs")
     parser.add_argument("--kernel", action="store_true")
     parser.add_argument("--unified-wasm", help="check the unified compiler and internal transfers")
     parser.add_argument("--compiler-wasm", help="reproduce compilation with the reviewed OPERA seed")
@@ -294,7 +300,10 @@ def main():
         parser.error(f"--{target} requires only scalar sources, contracts and an entry")
     if target is None and args.evidence is None and (args.wasm is None or (not args.binary64 and args.result is not None)):
         parser.error("expected --evidence DIR or a standalone --wasm FILE")
-    if args.binary64 and args.result is None:
+    if args.all_inputs and (not args.binary64 or not args.wasm or args.evidence is not None
+                            or args.contract or args.result is not None or args.arg):
+        parser.error("--all-inputs requires --binary64 and direct Wasm without contracts or observations")
+    if args.binary64 and args.result is None and not args.all_inputs:
         parser.error("--binary64 requires --result")
     if args.arg and args.result is None:
         parser.error("--arg requires --result")
@@ -306,6 +315,8 @@ def main():
             kind += "-compiled"
     elif args.tensor:
         kind = "tensor-wasm"
+    elif args.all_inputs:
+        kind = "binary64-all-inputs" + ("-" + target if target else "")
     elif args.binary64:
         kind = "binary64-wasm" if args.wasm is not None else "binary64"
         if args.evidence is None:
@@ -317,7 +328,8 @@ def main():
     with verifier(binary64=args.binary64, kernel=args.kernel, tensor=args.tensor) as verify:
         result = verify(args.evidence, args.entry, args.sources, args.contract, obs,
                         wasm=args.wasm, elf=args.elf, verilog=args.verilog, ptx=args.ptx, self_host=args.self_host,
-                        replay=args.replay, compiler_wasm=args.compiler_wasm, unified_wasm=args.unified_wasm)
+                        replay=args.replay, compiler_wasm=args.compiler_wasm, unified_wasm=args.unified_wasm,
+                        all_inputs=args.all_inputs)
     if result.returncode or not re.fullmatch(rf"TENET_ACCEPT {kind} [0-9]+\n", result.stdout):
         raise SystemExit(result.stdout or "missing verdict")
     if args.unified_wasm is not None:

@@ -338,12 +338,20 @@ pub(crate) fn float_model() -> String {
         include_str!("../proof/WasmBytes.lean"),
         include_str!("../proof/FloatWasm.lean"),
         include_str!("../proof/FloatMachine.lean"),
+        include_str!("../proof/FloatSelect.lean"),
+        include_str!("../proof/FloatExtrema.lean"),
+        include_str!("../proof/FloatPrimitive.lean"),
         include_str!("../proof/FloatPtx.lean"),
         include_str!("../proof/FloatPtxFile.lean"),
+        include_str!("../proof/FloatPtxBatch.lean"),
+        include_str!("../proof/FloatPtxPrimitive.lean"),
         include_str!("../proof/FloatCircuit.lean"),
         include_str!("../proof/FloatCircuitFile.lean"),
+        include_str!("../proof/FloatCircuitPrimitive.lean"),
         include_str!("../proof/FloatX86.lean"),
         include_str!("../proof/FloatElf.lean"),
+        include_str!("../proof/FloatX86Ops.lean"),
+        include_str!("../proof/FloatX86Primitive.lean"),
     ] {
         append_module(&mut model, file);
     }

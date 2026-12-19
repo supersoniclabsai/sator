@@ -283,6 +283,12 @@ with `--unified-wasm`. The [scalar](opera/README.md#unified-scalar-targets)
 and [binary64](opera/README.md#unified-binary64-targets) examples check
 a Linux ELF, PTX or Verilog file alongside the application Wasm.
 Binary64 laws cover the supplied invocation.
+[Universal arithmetic review](research/independent-verification.md#universal-binary64-arithmetic-translations)
+checks direct F64 addition, subtraction, multiplication, division,
+minimum and maximum for every input pair. It checks Wasm and optionally
+one matching Linux x86-64 ELF, PTX or Verilog file against the corresponding
+execution model. The [portable compiler](opera/README.md#portable-compiler-with-device-writers)
+includes all six device writers in its Wasm module.
 
 ### What Lean checks
 
@@ -427,6 +433,10 @@ cmp direct.bin built.bin
 ```
 
 Pass `--raw` before the scalar arguments. Both commands write the words 1, 2 and 3 as twelve little-endian bytes. The [output stream](research/kernel-output.md) contains no length prefix or trailing newline. An empty vector produces zero bytes. Check the exit status before using the file because a failed write can leave a partial result.
+
+[Meridian](examples/meridian/README.md) traces a scene of rotating brass rings over a tidal sea. Each pixel is a packed RGBA word returned by a CPU kernel.
+
+[![Frame 63 of Meridian, with illuminated rings reflected in the sea](examples/meridian/meridian.webp)](examples/meridian/README.md)
 
 ### 64-bit words
 
