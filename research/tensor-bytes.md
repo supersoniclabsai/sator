@@ -1,5 +1,7 @@
 # Exact binary32 tensor results
 
+For the corresponding double-precision contract and proofs, see [binary64 tensors](binary64.md#tensors).
+
 ## Observable behavior
 
 For a successful [tensor method](tensors.md), compare the contiguous output in row-major order. Each element is an IEEE binary32 word. Publish every NaN as the positive quiet NaN with bits `0x7fc00000`. All other output words retain their sign and payload, including both zeros, both infinities and every subnormal. This applies to direct input returns, transposes and computations. It concerns the output after the specified operation. For example, ReLU maps both zeros to positive zero. Addition of a positive and a negative zero follows the selected rounding mode. Scratch, failed calls and intermediate buffers are outside this contract.

@@ -319,7 +319,7 @@ Run `sator run examples/vector.sator` to fill a vector and read it from a parall
 
 ### Binary64 and recursive sums
 
-Use `F64` in kernel parameters, results, tuples and buffers. Write `1.0000000000000002f64` to parse directly at binary64 precision. Unsuffixed decimal literals are `F32`. Use `double(x)` to widen a `U32` or `F32`, `float(x)` to narrow and `word(x)` for a saturating conversion to `U32`. Mixed-width arithmetic requires an explicit conversion. `as_double(lo, hi)` reconstructs a value from two words. `bits_lo` and `bits_hi` expose its bits, with NaNs normalized to `0x7ff8000000000000`. GPU workers store two words per double. Floating-point remainder is CPU-only. The tensor dialect still uses `F32`.
+Use `F64` in kernel parameters, results, tuples and buffers. Write `1.0000000000000002f64` to parse directly at binary64 precision. Unsuffixed decimal literals are `F32`. Use `double(x)` to widen a `U32` or `F32`, `float(x)` to narrow and `word(x)` for a saturating conversion to `U32`. Mixed-width arithmetic requires an explicit conversion. `as_double(lo, hi)` reconstructs a value from two words. `bits_lo` and `bits_hi` expose its bits, with NaNs normalized to `0x7ff8000000000000`. GPU workers store two words per double. Floating-point remainder is CPU-only.
 
 ```sh
 sator run examples/f64.sator
@@ -374,7 +374,15 @@ sator ptx layer.sator -o layer.ptx
 sator lib layer.sator --target cuda -o liblayer.so
 ```
 
-Each argument is one row-major tensor. The output is **`5,0`**. [Tensor methods](research/tensors.md) support fixed two-dimensional `F32` shapes, broadcasting, transpose and row or column sums. The [PTX backend](research/tensor-ptx.md) can fuse this layer while rounding multiplication and addition separately. The [CUDA library](research/tensor-driver.md) exposes a host C interface.
+Each argument is one row-major tensor. The output is **`5,0`**. [Tensor methods](research/tensors.md) support fixed two-dimensional `F32` and `F64` shapes, broadcasting, transpose and row or column sums. The [PTX backend](research/tensor-ptx.md) can fuse this layer while rounding multiplication and addition separately. The [CUDA library](research/tensor-driver.md) exposes a host C interface.
+
+Use one element type throughout each method. The [double-precision example](examples/tensor64.sator) keeps a difference of one binary64 step at 1. Multiplication by 2⁵² and cancellation yield `1` in the first row and `0` in the second.
+
+```sh
+sator tensor examples/tensor64.sator -- 1.0000000000000002,1,1,2 4503599627370496,-4503599627370496 0
+```
+
+See the [binary64 guarantees](research/binary64.md) for the arithmetic assumptions behind the Lean proofs.
 
 ## Services and libraries
 
