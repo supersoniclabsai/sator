@@ -106,27 +106,40 @@ impl Signature {
     }
 }
 
-// Associate potential writes with lexical declarations in preorder. The
+#[derive(Clone, Copy, Default)]
+struct Usage {
+    rebound: bool,
+    returned: bool,
+}
+
+// Associate writes and returns with lexical declarations in preorder. The
 // parser prevents shadowing a live binding, but sibling scopes may reuse
 // the same name. For counters are read-only and never require an entry.
-fn writes<'a>(body: &'a [Stmt], live: &mut HashMap<&'a str, usize>, changed: &mut Vec<bool>) {
+fn writes<'a>(body: &'a [Stmt], live: &mut HashMap<&'a str, usize>, changed: &mut Vec<Usage>) {
     let mut here = Vec::new();
     for stmt in body {
         match stmt {
             Stmt::Let(k, _) => {
                 live.insert(k, changed.len());
                 here.push(k);
-                changed.push(false);
+                changed.push(Usage::default());
             }
             Stmt::Assign(
                 Expr {
                     kind: Node::Var(k), ..
                 },
                 _,
-            ) => changed[live[k.as_str()]] = true,
+            ) => changed[live[k.as_str()]].rebound = true,
             Stmt::Swap(a, b) => {
-                changed[live[a.as_str()]] = true;
-                changed[live[b.as_str()]] = true;
+                changed[live[a.as_str()]].rebound = true;
+                changed[live[b.as_str()]].rebound = true;
+            }
+            Stmt::Return(Some(Expr {
+                kind: Node::Var(k),
+                ty: Ty::Array(_),
+                ..
+            })) => {
+                changed[live[k.as_str()]].returned = true;
             }
             Stmt::If(_, a, b) => {
                 writes(a, live, changed);
@@ -166,7 +179,7 @@ struct Context<'a> {
     module: &'a Module,
     current: &'a Function,
     result: Option<Contract>,
-    writes: std::vec::IntoIter<bool>,
+    writes: std::vec::IntoIter<Usage>,
     locals: HashMap<String, Facts>,
     scope: Scope,
     next: usize,
@@ -518,12 +531,23 @@ impl Context<'_> {
         for stmt in body {
             match stmt {
                 Stmt::Let(k, x) => {
-                    let facts = self.expr(x)?;
-                    if self
+                    let mut facts = self.expr(x)?;
+                    let usage = self
                         .writes
                         .next()
-                        .ok_or("missing binding in write analysis")?
-                    {
+                        .ok_or("missing binding in write analysis")?;
+                    // Check the buffer throughout construction, including
+                    // edits before the branch that returns it. The return
+                    // itself emits the proof for the original shape terms.
+                    if usage.returned {
+                        if let Some(Contract::Dimension(n)) = &self.result {
+                            if !facts.length.as_ref().is_some_and(|v| v.equivalent(n)) {
+                                return Err(format!("cannot prove result bound for '{k}'"));
+                            }
+                            facts.strict = true;
+                        }
+                    }
+                    if usage.rebound {
                         if facts.strict || facts.row_length.is_some() {
                             return Err(format!("dependent vector '{k}' cannot be rebound"));
                         }
@@ -596,7 +620,7 @@ pub(super) fn check(module: &Module, f: &Function, proofs: &mut Derivations) -> 
         .enumerate()
         .map(|(i, (k, _))| (k.as_str(), i))
         .collect();
-    let mut changed = vec![false; f.params.len()];
+    let mut changed = vec![Usage::default(); f.params.len()];
     writes(&f.body, &mut live, &mut changed);
     let locals = changed.split_off(f.params.len());
     let mut ctx = Context {
@@ -619,7 +643,8 @@ pub(super) fn check(module: &Module, f: &Function, proofs: &mut Derivations) -> 
     }
     // Install independent parameters first, allowing the lane to depend
     // on a later count without referring to another refinement.
-    for (((k, t), bound), unstable) in f.params.iter().zip(&f.signature.params).zip(changed) {
+    for (((k, t), bound), usage) in f.params.iter().zip(&f.signature.params).zip(changed) {
+        let unstable = usage.rebound;
         if unstable && (bound.is_some() || roots.contains(k)) {
             return Err(format!("dependent parameter '{k}' cannot be rebound"));
         }

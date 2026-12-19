@@ -40,6 +40,10 @@ impl Term {
         t.within(40, &mut 127).then_some(t)
     }
 
+    pub(super) fn equivalent(&self, other: &Self) -> bool {
+        self.normal() == other.normal()
+    }
+
     // Normalize for lookup, retaining the ordered input term for replay.
     fn normal(&self) -> Self {
         let (x, y) = match self {
