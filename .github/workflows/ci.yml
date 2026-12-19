@@ -86,6 +86,9 @@ jobs:
       - *review-checkout
       - *review-tools
       - *review-build
+      - name: Reject internal changes that preserve the entire Wasm application
+        if: matrix.family == 'scalar'
+        run: python3 tools/check_transfers.py target/debug/opera
       - name: Compare every target with Node and reject a defective compiler
         run: python3 tools/check_rebuild.py target/debug/opera ${{ matrix.family }}
 
