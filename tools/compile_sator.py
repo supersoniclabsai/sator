@@ -16,6 +16,7 @@ def main():
     target = parser.add_mutually_exclusive_group()
     parser.add_argument("--binary64", action="store_true", help="binary64 Wasm, ELF, PTX or Verilog with a checked observation")
     target.add_argument("--kernel", action="store_true", help="compile an OPERA bootstrap kernel to Wasm")
+    parser.add_argument("--compiler-wasm", help="also reproduce this kernel with a reviewed Wasm seed")
     parser.add_argument("--replay", nargs=2, metavar=("INPUT", "OUTPUT"), help="require a matching kernel invocation")
     target.add_argument("--elf", action="store_true", help="emit a Linux x86-64 executable")
     target.add_argument("--verilog", action="store_true", help="emit combinational scalar or sequential binary64 RTL")
@@ -26,6 +27,8 @@ def main():
     args = parser.parse_args()
     if args.kernel and (args.binary64 or args.contract):
         parser.error("--kernel excludes --binary64 and contracts")
+    if args.compiler_wasm is not None and not args.kernel:
+        parser.error("--compiler-wasm requires --kernel")
     if args.replay and not args.kernel:
         parser.error("--replay requires --kernel")
     if args.output.exists() or args.output.is_symlink():
@@ -66,8 +69,11 @@ def main():
         candidate.write_bytes(data)
         with verifier(binary64=args.binary64, kernel=args.kernel) as check:
             if args.kernel:
-                result = check(None, args.entry, [program], [], wasm=candidate, replay=args.replay)
+                result = check(None, args.entry, [program], [], wasm=candidate, replay=args.replay,
+                               compiler_wasm=args.compiler_wasm)
                 kind = "kernel-replay" if args.replay else "kernel-wasm"
+                if args.compiler_wasm is not None:
+                    kind += "-compiled"
             elif device:
                 result = check(None, args.entry, [program], contracts, observation,
                                wasm=intermediate, **{device: candidate})

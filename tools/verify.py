@@ -63,7 +63,7 @@ def verifier(
             visit("KernelSeed")
             driver = ROOT / "verifier/SeedMain.lean"
         elif kernel:
-            visit("KernelInvocation")
+            visit("KernelCompiler")
             driver = ROOT / "verifier/KernelMain.lean"
         elif tensor:
             visit("TensorPortable")
@@ -84,7 +84,7 @@ def verifier(
             raise SystemExit(build.stdout or "verifier build failed")
 
         def verify(bundle, entry, sources, contracts, observation=None, *,
-                   wasm=None, elf=None, verilog=None, ptx=None, self_host=False, replay=None):
+                   wasm=None, elf=None, verilog=None, ptx=None, self_host=False, replay=None, compiler_wasm=None):
             files = [(k, f) for k, f in (("elf", elf), ("verilog", verilog), ("ptx", ptx)) if f is not None]
             device64 = binary64 and bool(files)
             if device64:
@@ -104,8 +104,14 @@ def verifier(
                 if bundle is not None or contracts or observation is not None or wasm is None:
                     raise ValueError("expected tensor sources and a standalone Wasm file")
                 return run(*flags, "--run", driver, entry, str(Path(wasm).absolute()), *paths)
+            if compiler_wasm is not None:
+                if not kernel or self_host:
+                    raise ValueError("compiler replay requires a kernel client")
+                Path(tmp, "compiler.sator").write_bytes((ROOT / "opera/compiler.sator").read_bytes())
             if replay is not None:
                 paths[:0] = ["replay", *(str(Path(p).absolute()) for p in replay)]
+            if compiler_wasm is not None:
+                paths[:0] = ["compiler", str(Path(compiler_wasm).absolute())]
             if self_host:
                 paths.append("self-host")
             if wasm is not None:
@@ -186,6 +192,7 @@ def main():
     parser.add_argument("--evidence")
     parser.add_argument("--binary64", action="store_true")
     parser.add_argument("--kernel", action="store_true")
+    parser.add_argument("--compiler-wasm", help="reproduce compilation with the reviewed OPERA seed")
     parser.add_argument("--replay", nargs=2, metavar=("INPUT", "OUTPUT"), help="check a mutable kernel invocation")
     parser.add_argument("--self-host", action="store_true")
     parser.add_argument("--tensor", action="store_true",
@@ -204,6 +211,8 @@ def main():
         args.kernel = True
         if len(args.sources) != 1 or args.entry != "compile":
             parser.error("--self-host requires one compiler source and the compile entry")
+    if args.compiler_wasm is not None and (not args.kernel or args.self_host):
+        parser.error("--compiler-wasm requires --kernel and excludes --self-host")
     if args.replay and (not args.kernel or args.self_host):
         parser.error("--replay requires --kernel and excludes --self-host")
     if args.tensor and args.kernel:
@@ -231,6 +240,8 @@ def main():
     kind = "scalar" if obs is None else "observation"
     if args.kernel:
         kind = "self-host" if args.self_host else "kernel-replay" if args.replay else "kernel-wasm"
+        if args.compiler_wasm is not None:
+            kind += "-compiled"
     elif args.tensor:
         kind = "tensor-wasm"
     elif args.binary64:
@@ -244,7 +255,7 @@ def main():
     with verifier(binary64=args.binary64, kernel=args.kernel, tensor=args.tensor) as verify:
         result = verify(args.evidence, args.entry, args.sources, args.contract, obs,
                         wasm=args.wasm, elf=args.elf, verilog=args.verilog, ptx=args.ptx, self_host=args.self_host,
-                        replay=args.replay)
+                        replay=args.replay, compiler_wasm=args.compiler_wasm)
     if result.returncode or not re.fullmatch(rf"TENET_ACCEPT {kind} [0-9]+\n", result.stdout):
         raise SystemExit(result.stdout or "missing verdict")
     print(result.stdout, end="")
