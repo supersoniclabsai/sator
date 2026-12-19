@@ -322,6 +322,12 @@ vectors on return, and the complete final contents of every Mut parameter.
 [KernelRegions](../proof/KernelRegions.lean) proves that the input vectors,
 including length words, are pairwise disjoint, bounded by the heap start,
 and their lengths can be read back at the computed addresses.
+[KernelCells](../proof/KernelCells.lean) relates the actual Wasm address
+helper to every input element at entry. It returns the corresponding
+frame word on a valid read and traps for an out-of-range index. At exit,
+each shared word must be unchanged. The proof locates each mutable word
+in the output after the return value and all earlier mutable vectors.
+These are entry and exit guarantees. They do not describe intermediate writes.
 
 Input and output are bounded regular files of at most 2 MiB and 4 MiB
 respectively. No pointers or code are supplied by the frames. A fresh
