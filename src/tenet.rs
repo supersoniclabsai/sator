@@ -426,6 +426,9 @@ fn append_float_modules(model: &mut String) {
         include_str!("../proof/FloatLawCheck.lean"),
         include_str!("../proof/FloatBindings.lean"),
         include_str!("../proof/FloatBindingLaw.lean"),
+        include_str!("../proof/FloatSlots.lean"),
+        include_str!("../proof/FloatSlotWasm.lean"),
+        include_str!("../proof/FloatSlotLaw.lean"),
         include_str!("../proof/FloatLawTarget.lean"),
     ] {
         append_module(model, file);
