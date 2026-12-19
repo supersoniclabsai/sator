@@ -18,6 +18,30 @@ const MIX: &str = "net def main(depth : U32, seed : U32) : U32
   end
 end";
 
+const TAIL: &str = "net def main(split : Bool, depth : U32) : U32
+  if split
+    count(depth, 3) - count(depth + 5, 17)
+  else
+    count(depth, 42)
+  end
+end
+net def count(n : U32, acc : U32) : U32
+  if n == 0
+    acc
+  else
+    count(n - 1, acc + 13)
+  end
+end";
+
+const DEPENDENT: &str = "net def main(n : U32) : U32
+  x = bump(n)
+  y = bump(n + 1)
+  bump((x ^ y) + x)
+end
+net def bump(x : U32) : U32
+  x + 1
+end";
+
 fn compile(src: &str) -> Module {
     crate::hir::net::parse(&[("net.sator", src)]).unwrap()
 }
@@ -230,7 +254,14 @@ end",
         .value,
         v
     );
-    assert!(m.run_auto("main", &[0], Limits::default()).is_err());
+    let loop_limit = Limits {
+        nodes: 64,
+        steps: 512,
+    };
+    assert!(m
+        .run_auto("main", &[0], loop_limit)
+        .unwrap_err()
+        .contains("interaction limit"));
     assert!(m
         .run_auto(
             "main",
@@ -264,7 +295,18 @@ end
 net def positive(n:U32):Bool
   n > 0
 end";
-    for src in [CHAIN, HIGHER, guard, "net def main(n:U32):U32\n n\nend"] {
+    let nested = CHAIN.replace(
+        "main(n : U32) : U32",
+        "main(n : U32) : U32\n  inner(n) + inner(n + 1)\nend\nnet def inner(n : U32) : U32",
+    );
+    for src in [
+        CHAIN,
+        HIGHER,
+        guard,
+        DEPENDENT,
+        &nested,
+        "net def main(n:U32):U32\n n\nend",
+    ] {
         let m = compile(src);
         assert!(candidate(&m, m.names["main"]).is_none());
         for limits in [Limits::default(), Limits { nodes: 2, steps: 0 }] {
@@ -283,6 +325,78 @@ end";
         src,
         compile(FIB).rust_auto("main", Limits::default()).unwrap()
     );
+}
+
+#[test]
+fn only_complete_bounded_plans_enter_the_parallel_scheduler() {
+    use std::fmt::Write;
+    let selected = |text: &str| {
+        let m = compile(text);
+        candidate(&m, m.names["main"]).is_some()
+    };
+    for (calls, accepted) in [(16, true), (17, false)] {
+        let sum = vec!["one()"; calls].join(" + ");
+        let src = format!("net def main():U32\n {sum}\nend\nnet def one():U32\n 1\nend");
+        assert_eq!(selected(&src), accepted);
+    }
+    for (size, accepted) in [(64, true), (65, false)] {
+        let mut src = String::from("net def main():U32\n f1() + f1()\nend\n");
+        for i in 1..size - 1 {
+            writeln!(src, "net def f{i}():U32\n f{}()\nend", i + 1).unwrap();
+        }
+        writeln!(src, "net def f{}():U32\n 1\nend", size - 1).unwrap();
+        assert_eq!(selected(&src), accepted);
+    }
+    // Each unused literal adds one wire and two actions, including its eraser.
+    // The entry uses four actions, counting the unused parameter's eraser.
+    for (a, b, accepted) in [(1023, 1022, true), (1024, 0, false), (1023, 1023, false)] {
+        let mut src = String::from("net def main(n:U32):U32\n a() + b()\nend\n");
+        for (name, extra) in [("a", a), ("b", b)] {
+            writeln!(src, "net def {name}():U32").unwrap();
+            for i in 0..extra {
+                writeln!(src, " x{i} = 0").unwrap();
+            }
+            src.push_str(" 1\nend\n");
+        }
+        assert_eq!(selected(&src), accepted);
+    }
+}
+
+#[test]
+fn tail_chains_preserve_the_original_destination_and_exact_charge() {
+    let m = compile(TAIL);
+    let plan = program(&m);
+    let depth = 4096;
+    for split in [0, 1] {
+        let args = [split, depth];
+        let (value, stats) = m.run("main", &args, Limits::default()).unwrap();
+        let expected = if split == 1 {
+            0u32.wrapping_sub(79)
+        } else {
+            42 + 13 * depth
+        };
+        assert_eq!(value, expected);
+        for nodes in [64, Limits::default().nodes] {
+            let limits = Limits {
+                nodes,
+                steps: stats.interactions,
+            };
+            for workers in [1, 4] {
+                let answer = execute(&plan, &args, limits, workers).unwrap();
+                assert_eq!((answer.value, answer.interactions), (value, limits.steps));
+                let parallel = split == 1 && workers == 4 && nodes > 64;
+                assert_eq!(answer.workers, if parallel { 2 } else { 1 });
+                let short = Limits {
+                    steps: limits.steps - 1,
+                    ..limits
+                };
+                assert!(execute(&plan, &args, short, workers)
+                    .err()
+                    .unwrap()
+                    .contains("interaction limit"));
+            }
+        }
+    }
 }
 
 #[test]
@@ -312,18 +426,18 @@ end";
     }
     let spin = text.replace("word 11", "call second()");
     let m = crate::dynamic::parse(&[("strict.sasm", &spin)]).unwrap();
-    assert!(m.run_auto("main", &[1], Limits::default()).is_err());
+    let short = Limits {
+        nodes: 64,
+        steps: 512,
+    };
+    assert!(m
+        .run_auto("main", &[1], short)
+        .unwrap_err()
+        .contains("interaction limit"));
 }
 
-#[test]
-fn native_binary_is_standalone_and_honors_the_same_limits() {
+fn with_native(code: &str, check: impl FnOnce(&std::path::Path)) {
     use std::{fs, process::Command, time::SystemTime};
-    let module = compile(MIX);
-    let limits = Limits::default();
-    let code = module.rust_auto("main", limits).unwrap();
-    assert!(code.contains("pub mod parallel"));
-    assert!(code.contains("impl parallel::Code for Program"));
-    assert!(!code.contains("include_str!") && !code.contains("mod machine"));
     let dir = std::env::temp_dir().join(format!(
         "sator-parallel-{}-{}",
         std::process::id(),
@@ -356,47 +470,79 @@ fn native_binary_is_standalone_and_honors_the_same_limits() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    for workers in [1, 4] {
-        for (depth, seed) in [(0, 0), (3, 7), (13, u32::MAX), (16, 1)] {
-            let result = Command::new(&app)
-                .env("ROTAS_THREADS", workers.to_string())
-                .env("ROTAS_NET_CPU_STATS", "1")
-                .args([depth.to_string(), seed.to_string()])
-                .output()
-                .unwrap();
-            let same = execute(&program(&module), &[depth, seed], limits, workers);
-            match same {
-                Ok(a) => {
-                    assert!(result.status.success());
-                    assert_eq!(a.value, reference(depth, seed));
-                    assert_eq!(result.stdout, format!("{}\n", a.value).as_bytes());
-                    assert_eq!(
-                        result.stderr,
-                        format!(
-                            "recursive CPU workers={} frontier={} interactions={}\n",
-                            a.workers, a.frontier, a.interactions
-                        )
-                        .as_bytes()
-                    );
-                }
-                Err(e) => {
-                    assert_eq!(depth, 16);
-                    assert!(!result.status.success() && result.stdout.is_empty());
-                    assert_eq!(result.stderr, format!("{e}\n").as_bytes());
-                }
-            }
-        }
-    }
-    for invalid in ["0", "257", "x"] {
-        let bad = Command::new(&app)
-            .env("ROTAS_THREADS", invalid)
-            .args(["1", "2"])
-            .output()
-            .unwrap();
-        assert!(!bad.status.success() && bad.stdout.is_empty());
-        assert!(String::from_utf8_lossy(&bad.stderr).contains("ROTAS_THREADS"));
-    }
+    check(&app);
     fs::remove_file(src).unwrap();
     fs::remove_file(app).unwrap();
     fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn dependent_calls_use_the_native_fifo_even_with_four_threads() {
+    let m = compile(DEPENDENT);
+    let limits = Limits::default();
+    let code = m.rust_auto("main", limits).unwrap();
+    assert_eq!(code, m.rust("main", limits).unwrap());
+    with_native(&code, |app| {
+        let result = std::process::Command::new(app)
+            .env("ROTAS_THREADS", "4")
+            .env("ROTAS_NET_CPU_STATS", "1")
+            .arg("9")
+            .output()
+            .unwrap();
+        assert!(result.status.success() && result.stderr.is_empty());
+        assert_eq!(result.stdout, b"12\n");
+    });
+}
+
+#[test]
+fn native_binary_is_standalone_and_honors_the_same_limits() {
+    use std::process::Command;
+    let module = compile(MIX);
+    let limits = Limits::default();
+    let code = module.rust_auto("main", limits).unwrap();
+    assert!(code.contains("pub mod parallel"));
+    assert!(code.contains("impl parallel::Code for Program"));
+    assert!(!code.contains("include_str!") && !code.contains("mod machine"));
+    with_native(&code, |app| {
+        for workers in [1, 4] {
+            for (depth, seed) in [(0, 0), (3, 7), (13, u32::MAX), (16, 1)] {
+                let result = Command::new(app)
+                    .env("ROTAS_THREADS", workers.to_string())
+                    .env("ROTAS_NET_CPU_STATS", "1")
+                    .args([depth.to_string(), seed.to_string()])
+                    .output()
+                    .unwrap();
+                let same = execute(&program(&module), &[depth, seed], limits, workers);
+                match same {
+                    Ok(a) => {
+                        assert!(result.status.success());
+                        assert_eq!(a.value, reference(depth, seed));
+                        assert_eq!(result.stdout, format!("{}\n", a.value).as_bytes());
+                        assert_eq!(
+                            result.stderr,
+                            format!(
+                                "recursive CPU workers={} frontier={} interactions={}\n",
+                                a.workers, a.frontier, a.interactions
+                            )
+                            .as_bytes()
+                        );
+                    }
+                    Err(e) => {
+                        assert_eq!(depth, 16);
+                        assert!(!result.status.success() && result.stdout.is_empty());
+                        assert_eq!(result.stderr, format!("{e}\n").as_bytes());
+                    }
+                }
+            }
+        }
+        for invalid in ["0", "257", "x"] {
+            let bad = Command::new(app)
+                .env("ROTAS_THREADS", invalid)
+                .args(["1", "2"])
+                .output()
+                .unwrap();
+            assert!(!bad.status.success() && bad.stdout.is_empty());
+            assert!(String::from_utf8_lossy(&bad.stderr).contains("ROTAS_THREADS"));
+        }
+    });
 }

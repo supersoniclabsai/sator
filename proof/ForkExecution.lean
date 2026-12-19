@@ -129,6 +129,57 @@ theorem disjoint_lanes (n groups : Nat) (i j : Nat) (a b : Nat)
 theorem bounded_open (depth width : Nat) (layers : depth ≤ 24) (frontier : width ≤ 16) :
     depth * width ≤ 384 := Nat.mul_le_mul layers frontier
 
+/-! A tail frame transfers its caller's destination to its only child.
+The result and the interaction count must agree even on a yield or
+when the child fails to deliver an answer. -/
+inductive Tails (p : Plan Q) : Q → Q → Nat → Nat → Prop where
+  | stop (q : Q) : Tails p q q 0 0
+  | step {q child last : Q} {count ticks : Nat}
+      (only : p.children q = [child])
+      (direct : ∀ w, p.finish q [w] = w)
+      (paid : 0 < p.interactions q)
+      (rest : Tails p child last count ticks) :
+      Tails p q last (count+1) (p.interactions q + ticks)
+
+theorem tail_exact {p : Plan Q} {q last : Q} {count ticks : Nat}
+    (chain : Tails p q last count ticks) (depth : Nat) :
+    serial p (depth+count) q =
+      (serial p depth last).map (fun x => ⟨x.word, ticks + x.ticks⟩) := by
+  induction chain with
+  | stop q => cases serial p depth q <;> simp
+  | @step q child last count ticks only direct _ _ ih =>
+    rw [← Nat.add_assoc, serial, only, gather, ih]
+    cases serial p depth last <;> simp [gather, settle, total, direct, Nat.add_assoc]
+
+theorem tail_progress {p : Plan Q} {q last : Q} {count ticks : Nat}
+    (chain : Tails p q last count ticks) {budget : Nat} (fits : ticks ≤ budget) :
+    count ≤ budget := by
+  suffices count ≤ ticks by omega
+  clear fits
+  induction chain with
+  | stop => exact Nat.le_refl _
+  | step _ _ _ _ ih => omega
+
+theorem tail_destination {p : Plan Q} {q last : Q} {count ticks : Nat}
+    (chain : Tails p q last count ticks) {depth : Nat} {child : Answer}
+    (ready : serial p depth last = some child) (store : List Word) (dest : Nat) :
+    (serial p (depth+count) q).map (fun x => store.set dest x.word) =
+      some (store.set dest child.word) := by
+  rw [tail_exact chain, ready]
+  rfl
+
+theorem tail_capacity (held first second limit : Nat) :
+    held + max first second ≤ limit ↔
+    held + first ≤ limit ∧ (held + first - first) + second ≤ limit := by omega
+
+theorem tail_counter {p : Plan Q} {q last : Q} {count ticks : Nat}
+    (chain : Tails p q last count ticks) (parent : Q) (past future : List Q) :
+    continuation (past ++ q :: future) (past.length+1) parent =
+    continuation (past ++ last :: future) (past.length+1) parent ∧
+    count ≤ ticks := by
+  refine ⟨?_, tail_progress chain (Nat.le_refl _)⟩
+  simp [continuation, List.drop_add_one_eq_tail_drop]
+
 #print axioms cut_and_run
 #print axioms resume
 #print axioms account
@@ -147,4 +198,9 @@ theorem bounded_open (depth width : Nat) (layers : depth ≤ 24) (frontier : wid
 #print axioms team_limit
 #print axioms disjoint_lanes
 #print axioms bounded_open
+#print axioms tail_exact
+#print axioms tail_progress
+#print axioms tail_destination
+#print axioms tail_capacity
+#print axioms tail_counter
 end Sator.ForkExecution

@@ -13,6 +13,7 @@ const SPACE: &str = "net node limit exhausted during call";
 pub(super) struct Shape {
     pub inputs: usize,
     pub calls: usize,
+    pub tail: bool,
     pub nodes: usize,
     pub wires: usize,
     pub cost: usize,
@@ -139,7 +140,8 @@ struct Return {
 }
 
 struct Lane {
-    root: Query,
+    // The root, or the child of a tail frame whose words were released.
+    pending: Option<Query>,
     stack: Vec<Return>,
     words: Vec<u32>,
     capacity: usize,
@@ -150,7 +152,7 @@ struct Lane {
 impl Lane {
     fn new(root: Query, capacity: usize) -> Result<Self> {
         Ok(Self {
-            root,
+            pending: Some(root),
             stack: space(capacity)?,
             words: space(2 * capacity)?,
             capacity,
@@ -159,11 +161,14 @@ impl Lane {
         })
     }
 
-    // A paused lane still owns every frame. Its parent counter points
-    // to the next unpaid call. A resumed lane never repeats a paid action.
+    // A paused lane owns its pending query and all retained frames.
+    // Resuming a forwarded call leaves the sibling counter untouched.
     fn advance(&mut self, code: &impl Code, credit: &mut usize) -> Result<()> {
         while self.answer.is_none() {
-            let q = if let Some(top) = self.stack.last() {
+            let q = if let Some(q) = self.pending {
+                q
+            } else {
+                let top = self.stack.last().expect("active continuation");
                 if top.next == top.calls {
                     let v = code.finish(top.id, &mut self.words[top.start..]);
                     self.words.truncate(top.start);
@@ -178,8 +183,6 @@ impl Lane {
                     continue;
                 }
                 code.child(top.id, top.next, &self.words[top.start..])
-            } else {
-                self.root
             };
             let shape = code.shape(q.id);
             if shape.cost > *credit {
@@ -190,11 +193,17 @@ impl Lane {
             }
             *credit -= shape.cost;
             self.used += shape.nodes;
-            if let Some(parent) = self.stack.last_mut() {
-                parent.next += 1;
+            if self.pending.take().is_none() {
+                self.stack.last_mut().expect("active continuation").next += 1;
             }
             let start = prepare(code, q, shape, &mut self.words);
-            if shape.calls == 0 {
+            if shape.tail {
+                let mut child = code.child(q.id, 0, &self.words[start..]);
+                child.out = q.out;
+                self.pending = Some(child);
+                self.words.truncate(start);
+                self.used -= shape.nodes;
+            } else if shape.calls == 0 {
                 let v = code.finish(q.id, &mut self.words[start..]);
                 self.words.truncate(start);
                 self.used -= shape.nodes;

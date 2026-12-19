@@ -54,8 +54,8 @@ pub(in crate::dynamic) fn emit(plan: &Plan, limits: Limits) -> Result<String> {
         let s = plan.shape(id);
         let _ = writeln!(
             out,
-            "Shape {{inputs:{},calls:{},nodes:{},wires:{},cost:{}}},",
-            s.inputs, s.calls, s.nodes, s.wires, s.cost
+            "Shape {{inputs:{},calls:{},tail:{},nodes:{},wires:{},cost:{}}},",
+            s.inputs, s.calls, s.tail, s.nodes, s.wires, s.cost
         );
     }
     out.push_str("]; TABLE[id] }\n");

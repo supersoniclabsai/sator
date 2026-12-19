@@ -54,6 +54,8 @@ impl Code for Plan {
         Shape {
             inputs: frame.params.len(),
             calls: frame.calls.len(),
+            tail: matches!(frame.calls.as_slice(), [only]
+                if frame.finish.is_empty() && frame.result == only.out),
             nodes: frame.nodes,
             wires: frame.wires,
             cost: frame.cost.interactions,
