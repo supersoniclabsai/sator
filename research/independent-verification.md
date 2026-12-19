@@ -475,10 +475,11 @@ physical routing and actual devices outside the theorem.
 ## Universal binary64 arithmetic translations
 
 Use `--all-inputs` for the exact direct Wasm translation of a kernel
-returning `x + y`, `x - y`, `x * y` or `x / y`. Both parameters and the
-result must be F64. The operands must be the distinct parameters in
-declaration order. The [example](../examples/arithmetic64/main.sator)
-includes all four operations. Select one export per module.
+returning `x + y`, `x - y`, `x * y`, `x / y`, `min(x, y)` or `max(x, y)`.
+Both parameters and the result must be F64. The operands must be the
+distinct parameters in declaration order. Select one export per module from the
+[arithmetic](../examples/arithmetic64/main.sator) or
+[extrema](../examples/extrema64/main.sator) examples.
 
 ```sh
 export SATOR_LEAN="$(elan which lean)"
@@ -499,6 +500,13 @@ does not establish IEEE conformance of Soft64, execution by an external
 engine, other functions in the module, device code or general F64 laws.
 The [execution test](../tools/check_all_inputs.py) compares synthetic
 boundary and random inputs in Node with host arithmetic.
+[Extrema.run](../proof/FloatExtrema.lean) checks the comparison and
+selection instructions for min and max. If exactly one operand is NaN,
+the other wins. A tie retains the left operand, including the sign of
+zero. Two NaNs yield a canonical NaN on return. The
+[extrema test](../tools/check_extrema.py) changes a comparison in a
+synthetic module, runs it to observe the changed sign and requires
+the independent verifier to reject it.
 
 This mode rejects contracts, result observations, other targets, and
 unsupported shapes including reversed operands, calls and nested
