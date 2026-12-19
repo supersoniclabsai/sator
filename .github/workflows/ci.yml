@@ -94,6 +94,21 @@ jobs:
       - name: Compare every target with Node and reject a defective compiler
         run: python3 tools/check_rebuild.py target/debug/opera ${{ matrix.family }}
 
+  unified-targets:
+    name: Verify unified F64 targets and reject altered files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - *review-checkout
+      - *review-tools
+      - *review-build
+      - name: Review the ELF writer and executable
+        run: python3 tools/check_unified_targets.py target/debug/tenet elf
+      - name: Review the PTX writer and register program
+        run: python3 tools/check_unified_targets.py target/debug/tenet ptx
+      - name: Review the RTL writer, ROM and hardware sources
+        run: python3 tools/check_unified_targets.py target/debug/tenet verilog
+
   bootstrap:
     name: OPERA bootstrap and replay
     runs-on: ubuntu-24.04
