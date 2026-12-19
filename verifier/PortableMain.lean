@@ -8,6 +8,7 @@ run_cmd do
   for decl in [`Sator.OperaPipeline.Portable.law_results,
                `Sator.OperaPipeline.Portable.reviewLaws_sound,
                `Sator.OperaPipeline.Portable.reviewSlots_sound,
+               `Sator.OperaPipeline.Portable.reviewSlotReference_sound,
                `Sator.OperaPipeline.Portable.slotTrace_sound,
                `Sator.OperaPipeline.Portable.reference_results,
                `Sator.OperaPipeline.Portable.reviewReference_sound,
@@ -47,7 +48,8 @@ def main (args : List String) : IO Unit := do
     return ← IO.println s!"TENET_ACCEPT portable-binary64-{kind} {count}"
   if let ["reference",path] := rest then
     let ref ← readSource path
-    unless Portable.reviewReference trusted seed src entry ref web cpu gpu rtl lib do
+    unless Portable.reviewReference trusted seed src entry ref web cpu gpu rtl lib ||
+        Portable.reviewSlotReference trusted seed src entry ref web cpu gpu rtl lib do
       throw (IO.userError "unsupported or mismatched F64 reference, source, portable compiler or artifact")
     return ← IO.println "TENET_ACCEPT portable-binary64-reference 0"
   if rest.isEmpty then

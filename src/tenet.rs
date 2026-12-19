@@ -362,6 +362,7 @@ pub(crate) fn portable_model() -> String {
         include_str!("../proof/OperaReference.lean"),
         include_str!("../proof/OperaLaws64.lean"),
         include_str!("../proof/OperaSlotLaws.lean"),
+        include_str!("../proof/OperaSlotReference.lean"),
         include_str!("../proof/FloatAgreement.lean"),
         include_str!("../proof/OperaUnifiedTargets.lean"),
         include_str!("../proof/OperaPortableFloat.lean"),
