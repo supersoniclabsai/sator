@@ -471,6 +471,10 @@ agree on this input.
 The binary64 Wasm subset applies, with a 128 KiB intermediate, at most
 256 functions, 64 arguments per function, 4 to 255 local slots per
 function including scratch space, and at most 16378 fixed 64-byte blocks.
+[FloatX86Layout](../proof/FloatX86Layout.lean) proves a total size of
+384 bytes plus 64 per block, bounded by 1 MiB for every successful encoding.
+It also proves that reading the four displacement bytes recovers the
+intended block index for in-range relative targets, including backward jumps.
 The runtime checks 1024 data slots, 63 nested calls and 2000000 executed
 blocks. Other compiler, source and replay budgets can reject inputs earlier.
 
