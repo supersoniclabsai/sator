@@ -5,23 +5,7 @@ use sator::kernel;
 use std::process::Command;
 use support::{Scratch, SATOR};
 
-const MATRIX: &str = "kernel def cell(i:Fin(rows*width), rows:U32, width:U32):U32
-  return (i*7+3) % 11
-end
-kernel def dot(r:Fin(rows), data:Vec(U32,rows*width), rows:U32, width:U32):U32
-  total = 0.0
-  for c in 0...width
-    total = total + float(data[r*width+c]) * float(1+c%5)
-  end
-  return word(total)
-end
-kernel def matrix(rows:U32, width:U32):U32
-  flat = par_map(width*rows,cell,rows,width)
-  return par_sum(rows,dot,flat,rows,width)
-end
-kernel def main():U32
-  return matrix(33,129)
-end";
+const MATRIX: &str = include_str!("../examples/row_dot.sator");
 
 // Lane 128 is valid at the word boundary. Lane 129 would wrap to zero.
 // Check this case in the second private storage emission pass too.
