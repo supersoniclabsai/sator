@@ -53,6 +53,8 @@ impl Ty {
 struct Expr {
     ty: Ty,
     kind: Node,
+    // Only trees of unsuffixed integers can inherit a type from their use.
+    contextual: bool,
 }
 
 #[derive(Clone, Debug)]

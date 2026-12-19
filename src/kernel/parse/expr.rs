@@ -16,7 +16,12 @@ fn height(expr: &Expr) -> usize {
 
 impl<'a> Parser<'a, '_> {
     pub(super) fn make(&mut self, pos: usize, ty: Ty, kind: Node) -> Result<Expr> {
-        let value = Expr { kind, ty };
+        let contextual = literals::contextual(&kind);
+        let value = Expr {
+            kind,
+            ty,
+            contextual,
+        };
         self.budget
             .charge(&value.ty)
             .map_err(|e| self.input.source.error(pos, e))?;
@@ -34,6 +39,7 @@ impl<'a> Parser<'a, '_> {
             return self.input.fail("expression nesting limit exceeded");
         }
         let mut lhs = self.atom(depth)?;
+        let mut comparison = false;
         loop {
             let op = self.input.peek();
             if self.input.take("[") {
@@ -47,7 +53,7 @@ impl<'a> Parser<'a, '_> {
                 let Some(element) = array(&lhs.ty) else {
                     return Err(self.input.source.error(op.pos, "index requires an array"));
                 };
-                if index.ty != Ty::U32 {
+                if !literals::extent(&index) {
                     return Err(self.input.source.error(op.pos, "index must be U32"));
                 }
                 lhs = self.make(
@@ -78,15 +84,24 @@ impl<'a> Parser<'a, '_> {
                 lhs = self.make(op.pos, ty.clone(), Node::Field(Box::new(lhs), id))?;
                 continue;
             }
-            let Some(prec) = precedence(op.text) else {
+            let Some(prec) = precedence(op.text, self.implicit) else {
                 break;
             };
             if prec < min {
                 break;
             }
+            if self.implicit && prec == 3 {
+                if comparison {
+                    return self.input.fail("chained comparisons require parentheses");
+                }
+                comparison = true;
+            }
             self.input.next();
             let mut rhs = self.expr(prec + 1, depth + 1)?;
             if matches!(op.text, "<<" | ">>") {
+                if rhs.ty == Ty::U32 && !literals::extent(&rhs) {
+                    return self.input.fail("negative shift distance");
+                }
                 if rhs.ty == Ty::U64 {
                     literals::at_type(&mut lhs, &Ty::U64);
                 }
@@ -122,7 +137,10 @@ impl<'a> Parser<'a, '_> {
                 Ok(expr)
             }
             "!" | "~" | "-" => {
-                let child = self.expr(11, depth + 1)?;
+                let mut child = self.expr(11, depth + 1)?;
+                if self.implicit && text == "-" && child.ty == Ty::U32 {
+                    literals::at_type(&mut child, &Ty::I32);
+                }
                 if !matches!(
                     (text, &child.ty),
                     ("!", Ty::Bool)
@@ -269,7 +287,7 @@ impl<'a> Parser<'a, '_> {
 
     fn parallel(&mut self, token: Token<'_>, depth: usize) -> Result<Expr> {
         let count = self.expr(1, depth)?;
-        if count.ty != Ty::U32 {
+        if !literals::extent(&count) {
             return Err(self
                 .input
                 .source
@@ -348,6 +366,12 @@ impl<'a> Parser<'a, '_> {
             ("min" | "max", [x, y]) | ("select", [_, x, y]) => literals::pair(x, y),
             ("I32", [v]) => literals::at_type(v, &Ty::I32),
             ("I64", [v]) => literals::at_type(v, &Ty::I64),
+            ("abs", [v]) if v.ty == Ty::U32 => literals::at_type(v, &Ty::I32),
+            ("Nat", [v]) if v.contextual && v.ty.signed() => {
+                return self
+                    .input
+                    .fail("a signed literal cannot be inferred as Nat");
+            }
             ("Nat", [v]) => literals::at_type(v, &Ty::Nat),
             ("U64" | "as_double", [v]) => {
                 literals::at_type(v, &Ty::U64);
@@ -367,7 +391,7 @@ impl<'a> Parser<'a, '_> {
             ("F64", [v]) if numeric(&v.ty) && v.ty != Ty::Nat => Ty::F64,
             ("bits64", [v]) if v.ty == Ty::F64 => Ty::U64,
             ("as_double", [v]) if v.ty == Ty::U64 => Ty::F64,
-            ("buffer", [n, v]) if n.ty == Ty::U32 && copyable(&v.ty) => {
+            ("buffer", [n, v]) if literals::extent(n) && copyable(&v.ty) => {
                 Ty::Array(Box::new(v.ty.clone()))
             }
             ("len", [v]) if array(&v.ty).is_some() => Ty::U32,

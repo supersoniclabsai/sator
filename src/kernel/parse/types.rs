@@ -225,7 +225,19 @@ pub(super) fn annotation(input: &mut Cursor<'_>, result: bool) -> Result<(Ty, Op
     Ok((ty, bound))
 }
 
-pub(super) fn precedence(op: &str) -> Option<u8> {
+pub(super) fn precedence(op: &str, ordinary: bool) -> Option<u8> {
+    // Preserve the binding powers of ordinary scalar definitions, translated
+    // above the two additional logical operators. Explicit kernels have an
+    // independent grammar used by binary64 replay.
+    if ordinary {
+        match op {
+            "==" | "!=" | "<" | ">" | "<=" | ">=" => return Some(3),
+            "|" => return Some(4),
+            "^" => return Some(5),
+            "&" => return Some(6),
+            _ => {}
+        }
+    }
     Some(match op {
         "||" => 1,
         "&&" => 2,

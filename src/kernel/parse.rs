@@ -20,22 +20,57 @@ const MAX_METHODS: usize = 8192;
 const MAX_NODES: usize = 1 << 18;
 const MAX_TYPES: usize = 1 << 20;
 
-/// Route ordinary definitions with signed or natural values through the
-/// numerical front end. Avoid substring matches and skip comments.
+/// A number type in an annotation, a conversion, or a suffix selects
+/// structured arithmetic. Scalar code can use these names as identifiers.
+fn numeric_tokens<'a>(files: impl Iterator<Item = &'a [Token<'a>]>) -> bool {
+    let mut conversions = HashSet::new();
+    let mut names = HashSet::new();
+    for tokens in files {
+        let mut previous = "";
+        let mut header = false;
+        for (i, token) in tokens.iter().enumerate() {
+            let t = token.text;
+            if t == "def" {
+                header = true;
+            } else if t == "\n" {
+                header = false;
+            }
+            if matches!(t, "I32" | "I64" | "Nat") {
+                let next = tokens.get(i + 1).map(|t| t.text);
+                if matches!(previous, "def" | "law") {
+                    names.insert(t);
+                } else if next == Some("(") {
+                    conversions.insert(t);
+                } else if header && next != Some(":") && matches!(previous, ":" | "(" | ",") {
+                    return true;
+                }
+            } else if t.as_bytes().first().is_some_and(u8::is_ascii_digit)
+                && ["i32", "i64", "nat"]
+                    .iter()
+                    .any(|suffix| t.ends_with(suffix))
+            {
+                return true;
+            }
+            previous = t;
+        }
+    }
+    !conversions.is_subset(&names)
+}
+
 pub(crate) fn numeric_source(sources: &[(&str, &str)]) -> bool {
-    sources.iter().any(|(_, source)| {
-        source.lines().any(|line| {
-            line.split('#')
-                .next()
-                .unwrap_or("")
-                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-                .any(|token| {
-                    matches!(token, "Nat" | "I32" | "I64")
-                        || (token.as_bytes().first().is_some_and(u8::is_ascii_digit)
-                            && ["i32", "i64", "nat"].iter().any(|s| token.ends_with(s)))
-                })
-        })
-    })
+    if !sources.iter().any(|(_, s)| {
+        ["I32", "I64", "Nat", "i32", "i64", "nat"]
+            .iter()
+            .any(|t| s.contains(t))
+    }) {
+        return false;
+    }
+    let mut left = 1_000_000;
+    let files = sources
+        .iter()
+        .map(|&(file, text)| kernel_tokens(Source { file, text }, &mut left))
+        .collect::<Result<Vec<_>>>();
+    files.is_ok_and(|files| numeric_tokens(files.iter().map(Vec::as_slice)))
 }
 
 /// Check a closed group of kernel methods. Recursive calls are legal.
@@ -52,6 +87,13 @@ pub fn parse(sources: &[(&str, &str)]) -> Result<Module> {
         if !stream.is_empty() {
             files.push((source, stream));
         }
+    }
+    if !files
+        .iter()
+        .any(|(_, stream)| stream.iter().any(|t| t.text == "kernel"))
+        && !numeric_tokens(files.iter().map(|(_, stream)| stream.as_slice()))
+    {
+        return Err("expected a kernel method or a numeric definition".into());
     }
     let mut module = Module::default();
     let mut bodies = Vec::new();
@@ -276,7 +318,7 @@ impl<'a, 'm> Parser<'a, 'm> {
         } else {
             None
         };
-        let body = parser.block(0, false)?;
+        let body = parser.block(0, false, implicit && method.ret != Ty::Unit)?;
         let law = claim
             .map(|(label, eq, key)| {
                 Law::check(method, id, &body, label.text, eq, key.text)
@@ -309,7 +351,28 @@ impl<'a, 'm> Parser<'a, 'm> {
         }
     }
 
-    fn block(&mut self, depth: usize, in_loop: bool) -> Result<Vec<Stmt>> {
+    // Check the enclosing continuation before making branch results implicit.
+    // Only terminal conditionals need this bounded lookahead.
+    fn final_if(&self) -> bool {
+        let mut cursor = self.input;
+        let mut nested = 1usize;
+        loop {
+            match cursor.next().text {
+                "if" | "while" | "for" => nested += 1,
+                "end" => {
+                    nested -= 1;
+                    if nested == 0 {
+                        cursor.skip_lines();
+                        return matches!(cursor.peek().text, "end" | "else");
+                    }
+                }
+                "kernel" | "def" | "" => return false,
+                _ => {}
+            }
+        }
+    }
+
+    fn block(&mut self, depth: usize, in_loop: bool, terminal: bool) -> Result<Vec<Stmt>> {
         if depth >= MAX_DEPTH {
             return self.input.fail("kernel block nesting limit exceeded");
         }
@@ -322,7 +385,7 @@ impl<'a, 'm> Parser<'a, 'm> {
             self.budget
                 .charge(&Ty::Unit)
                 .map_err(|e| self.input.source.error(self.input.peek().pos, e))?;
-            statements.push(self.statement(depth, in_loop)?);
+            statements.push(self.statement(depth, in_loop, terminal)?);
             self.input.newline()?;
         }
         self.leave(mark);
@@ -331,7 +394,7 @@ impl<'a, 'm> Parser<'a, 'm> {
 
     fn returned(&self, pos: usize, mut value: Expr) -> Result<Stmt> {
         literals::at_type(&mut value, self.ret);
-        literals::check(&value).map_err(|e| self.input.source.error(pos, e))?;
+        literals::check(&value, self.implicit).map_err(|e| self.input.source.error(pos, e))?;
         if &value.ty != self.ret {
             return Err(self.input.source.error(
                 pos,
@@ -350,7 +413,7 @@ impl<'a, 'm> Parser<'a, 'm> {
         Ok(Stmt::Return(Some(value)))
     }
 
-    fn statement(&mut self, depth: usize, in_loop: bool) -> Result<Stmt> {
+    fn statement(&mut self, depth: usize, in_loop: bool, terminal: bool) -> Result<Stmt> {
         let token = self.input.peek();
         match token.text {
             "return" => {
@@ -365,14 +428,15 @@ impl<'a, 'm> Parser<'a, 'm> {
                 self.input.next();
                 let cond = self.required(Ty::Bool)?;
                 self.input.newline()?;
-                let first = self.block(depth + 1, in_loop || token.text == "while")?;
+                let final_arms = terminal && token.text == "if" && self.final_if();
+                let first = self.block(depth + 1, in_loop || token.text == "while", final_arms)?;
                 if token.text == "while" {
                     self.input.require("end")?;
                     return Ok(Stmt::While(cond, first));
                 }
                 let second = if self.input.take("else") {
                     self.input.newline()?;
-                    self.block(depth + 1, in_loop)?
+                    self.block(depth + 1, in_loop, final_arms)?
                 } else {
                     Vec::new()
                 };
@@ -392,10 +456,13 @@ impl<'a, 'm> Parser<'a, 'm> {
                 let lo = self.required(Ty::U32)?;
                 self.input.require("...")?;
                 let hi = self.required(Ty::U32)?;
+                if !literals::extent(&lo) || !literals::extent(&hi) {
+                    return self.input.fail("negative loop bound");
+                }
                 self.input.newline()?;
                 let mark = self.scope.len();
                 self.declare(counter.text, Ty::U32, Access::Counter);
-                let body = self.block(depth + 1, true)?;
+                let body = self.block(depth + 1, true, false)?;
                 self.leave(mark);
                 self.input.require("end")?;
                 Ok(Stmt::For(counter.text.into(), lo, hi, body))
@@ -449,18 +516,15 @@ impl<'a, 'm> Parser<'a, 'm> {
             }
             _ => {
                 let lhs = self.expr(1, 0)?;
-                if self.implicit
-                    && !in_loop
-                    && self.ret != &Ty::Unit
-                    && self.input.peek().text == "\n"
-                {
+                if terminal && self.input.peek().text == "\n" {
                     let mut rest = self.input;
                     rest.skip_lines();
                     if matches!(rest.peek().text, "end" | "else") {
                         return self.returned(token.pos, lhs);
                     }
                 }
-                literals::check(&lhs).map_err(|e| self.input.source.error(token.pos, e))?;
+                literals::check(&lhs, self.implicit)
+                    .map_err(|e| self.input.source.error(token.pos, e))?;
                 if !self.input.take("=") {
                     if !matches!(lhs.kind, Node::Call(..)) {
                         return Err(self
@@ -506,7 +570,7 @@ impl<'a, 'm> Parser<'a, 'm> {
         if let Some(ty) = target {
             literals::at_type(&mut e, ty);
         }
-        literals::check(&e).map_err(|err| self.input.source.error(pos, err))?;
+        literals::check(&e, self.implicit).map_err(|err| self.input.source.error(pos, err))?;
         Ok(e)
     }
 

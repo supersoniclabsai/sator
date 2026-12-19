@@ -62,7 +62,7 @@ impl<'a> Parser<'a, '_> {
                 source.error(token.pos, "invalid or overflowing hexadecimal literal")
             })?;
             let (ty, node) = word(value);
-            return self.make(token.pos, ty, node);
+            return self.integer(token.pos, ty, node, !explicit);
         }
         if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
             return Err(source.error(token.pos, "expected a decimal or hexadecimal literal"));
@@ -104,22 +104,45 @@ impl<'a> Parser<'a, '_> {
         } else {
             let Ok(value) = raw.parse::<u64>() else {
                 // Defer the contextual choice until the expression is complete.
-                return self.make(token.pos, target, Node::BigNat(raw.into()));
+                return self.integer(token.pos, target, Node::BigNat(raw.into()), !explicit);
             };
             let (ty, node) = word(value);
-            self.make(token.pos, ty, node)
+            self.integer(token.pos, ty, node, !explicit)
         }
+    }
+
+    fn integer(&mut self, pos: usize, ty: Ty, kind: Node, contextual: bool) -> Result<Expr> {
+        let mut e = self.make(pos, ty, kind)?;
+        e.contextual = contextual;
+        Ok(e)
     }
 }
 
-fn plain(e: &Expr) -> bool {
-    match &e.kind {
-        Node::Word(_) | Node::WideWord(_) | Node::BigNat(_) => true,
-        Node::Unary(_, arg) => plain(arg),
-        Node::Binary(op, a, b) => plain(a) && (matches!(op.as_str(), "<<" | ">>") || plain(b)),
-        Node::Builtin(op, args) if matches!(op.as_str(), "min" | "max") => args.iter().all(plain),
-        Node::Builtin(op, args) if op == "select" => plain(&args[1]) && plain(&args[2]),
+pub(super) fn contextual(node: &Node) -> bool {
+    match node {
+        Node::Unary(_, arg) => arg.contextual,
+        Node::Binary(op, a, b) => {
+            a.contextual && (matches!(op.as_str(), "<<" | ">>") || b.contextual)
+        }
+        Node::Builtin(op, args) if matches!(op.as_str(), "abs" | "min" | "max") => {
+            args.iter().all(|x| x.contextual)
+        }
+        Node::Builtin(op, args) if op == "select" => args[1].contextual && args[2].contextual,
         _ => false,
+    }
+}
+
+// Negative typed variables still need an explicit unsigned cast. Do not
+// silently turn a bare negative bound into a multi-gigabyte allocation.
+pub(super) fn extent(e: &Expr) -> bool {
+    if e.ty != Ty::U32 {
+        return false;
+    }
+    match &e.kind {
+        Node::Unary(op, x) => op != "-" || !x.contextual,
+        Node::Builtin(op, args) if op == "select" => extent(&args[1]) && extent(&args[2]),
+        Node::Builtin(op, args) if matches!(op.as_str(), "min" | "max") => args.iter().all(extent),
+        _ => true,
     }
 }
 
@@ -134,6 +157,13 @@ pub(super) fn at_type(e: &mut Expr, expected: &Ty) {
                 e.ty = Ty::Array(Box::new(args[1].ty.clone()));
                 return;
             }
+            ("select", Ty::Tuple(_)) => {
+                for arg in &mut args[1..] {
+                    at_type(arg, expected);
+                }
+                e.ty = args[1].ty.clone();
+                return;
+            }
             ("pack", Ty::Tuple(ts)) if ts.len() == args.len() => {
                 for (arg, t) in args.iter_mut().zip(ts) {
                     at_type(arg, t);
@@ -144,12 +174,20 @@ pub(super) fn at_type(e: &mut Expr, expected: &Ty) {
             _ => {}
         }
     }
-    if e.ty != Ty::U32 || !matches!(expected, Ty::U64 | Ty::I32 | Ty::I64 | Ty::Nat) || !plain(e) {
+    if !e.contextual || !matches!(expected, Ty::U64 | Ty::I32 | Ty::I64 | Ty::Nat) {
+        return;
+    }
+    // A negative or absolute literal in an ordinary method has provisional
+    // I32 type. Only a wider signed context can change its interpretation.
+    if (e.ty.signed() && !expected.signed()) || e.ty == Ty::Nat || e.ty == Ty::Bool {
         return;
     }
     match &mut e.kind {
         Node::Word(w) if matches!(expected, Ty::U64 | Ty::I64) => {
             e.kind = Node::WideWord(u64::from(*w))
+        }
+        Node::WideWord(w) if expected == &Ty::I32 && u32::try_from(*w).is_ok() => {
+            e.kind = Node::Word(*w as u32)
         }
         Node::Word(_) | Node::WideWord(_) | Node::BigNat(_) => {}
         Node::Unary(_, arg) => at_type(arg, expected),
@@ -171,17 +209,19 @@ pub(super) fn at_type(e: &mut Expr, expected: &Ty) {
 }
 
 pub(super) fn pair(a: &mut Expr, b: &mut Expr) {
-    if a.ty != b.ty {
-        at_type(a, &b.ty);
-        at_type(b, &a.ty);
+    if a.ty == b.ty {
+        return;
     }
+    at_type(a, &b.ty);
+    at_type(b, &a.ty);
 }
 
-pub(super) fn check(e: &Expr) -> Result<()> {
-    check_magnitude(e, false)
+pub(super) fn check(e: &Expr, ordinary: bool) -> Result<()> {
+    check_magnitude(e, false, ordinary)
 }
 
-fn check_magnitude(e: &Expr, negated: bool) -> Result<()> {
+fn check_magnitude(e: &Expr, negated: bool, ordinary: bool) -> Result<()> {
+    let check = |child: &Expr| check(child, ordinary);
     match &e.kind {
         Node::Word(n) if e.ty == Ty::I32 && *n > i32::MAX as u32 + u32::from(negated) => {
             Err("I32 literal overflow".into())
@@ -198,7 +238,19 @@ fn check_magnitude(e: &Expr, negated: bool) -> Result<()> {
         {
             Err("invalid Nat operator".into())
         }
-        Node::Unary(op, arg) => check_magnitude(arg, op == "-"),
+        Node::Binary(op, _, b)
+            if matches!(op.as_str(), "<<" | ">>")
+                && e.ty == Ty::U32
+                && (b.ty != Ty::U32 || (ordinary && !matches!(b.kind, Node::Word(0..=31)))) =>
+        {
+            Err("U32 shift amount must be a literal below 32 in an ordinary method".into())
+        }
+        Node::Builtin(name, args)
+            if name == "select" && (args[1].ty != e.ty || args[2].ty != e.ty) =>
+        {
+            Err("select arms must have the same type".into())
+        }
+        Node::Unary(op, arg) => check_magnitude(arg, op == "-", ordinary),
         Node::Field(arg, _) => check(arg),
         Node::Binary(_, a, b) | Node::Index(a, b) => check(a).and_then(|_| check(b)),
         Node::Builtin(_, args) | Node::Call(_, args) => args.iter().try_for_each(check),
