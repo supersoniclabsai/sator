@@ -31,3 +31,20 @@ Every invocation, including warmups and diagnostic runs, must return the entire 
 The runner pins the one-worker variants to the first core and the four-worker variants to all four. For each case and timing boundary it keeps two warmup rounds and twelve measured rounds, rotating four configurations and three input seeds. Every configuration occupies every position once for each measured seed. The JSON retains all elapsed times in nanoseconds, medians, minima, maxima, order, seeds, group diagnostics, compiler versions, host topology and SHA-256 digests. Temporary binaries are removed after each case.
 
 Use matched worker limits and timing boundaries to compare the two schedules. At four slots, fusion can also change the selected team size. Process latency can be dominated by transfers. Inspect the individual samples and host contention before interpreting small differences.
+
+## Measurements
+
+The [sample log](results.json) contains twelve measured runs per configuration after two warmups on an Intel Xeon Platinum 8488C running Linux 7.0.0-1021-aws. CPU affinity covered cores 0 through 3 on one socket. The host also ran jobs on other cores. The toolchain used Rust 1.100.0 and Lean 4.36.0. All results at 262,143 rows matched the independent calculation byte for byte.
+
+Each pair of medians goes from separate to fused. The worker column lists one count per group, including the caller. The factor divides separate update time by fused update time.
+
+| Case | Limit | Workers | Update (ms) | Factor | Process (ms) |
+| --- | ---: | --- | ---: | ---: | ---: |
+| shift | 1 | 1, 1 → 1 | 0.640 → 0.321 | 1.99× | 19.570 → 19.149 |
+| shift | 4 | 1, 1 → 1 | 0.616 → 0.312 | 1.97× | 17.596 → 17.729 |
+| light | 1 | 1 → 1 | 0.075 → 0.074 | 1.01× | 4.781 → 4.796 |
+| light | 4 | 1 → 1 | 0.066 → 0.072 | 0.92× | 3.681 → 3.640 |
+| mixed | 1 | 1, 1, 1, 1, 1, 1 → 1, 1 | 1.133 → 0.511 | 2.22× | 11.496 → 10.540 |
+| mixed | 4 | 1, 1, 1, 1, 1, 1 → 3, 3 | 1.066 → 0.418 | 2.55× | 10.322 → 9.703 |
+
+The mixed update at a limit of four used three workers for each fused group. It reached about 627 million rows per second inside `apply`. Its process latency fell by about 6%. At the same limit the shift update took half as long inside `apply`, while process latency rose slightly. The light workload always executes the same single sweep on the caller. Its timing differences show why small changes deserve repeat measurements.
