@@ -474,7 +474,7 @@ physical routing and actual devices outside the theorem.
 
 ## Universal binary64 arithmetic translations
 
-Use `--all-inputs` for the exact direct Wasm translation of a kernel
+Use `--all-inputs` to check the direct Wasm translation of a kernel
 returning `x + y`, `x - y`, `x * y`, `x / y`, `min(x, y)` or `max(x, y)`.
 Both parameters and the result must be F64. The operands must be the
 distinct parameters in declaration order. Select one export per module from the
@@ -489,15 +489,70 @@ target/debug/tenet verify "$src" --entry product --binary64 --all-inputs --wasm 
 python3 tools/verify.py "$src" --entry product --binary64 --all-inputs --wasm product.wasm
 ```
 
-Add `--unified-wasm portable.wasm` to check a compiler invocation too.
+Supply one additional artifact with `--elf`, `--ptx` or `--verilog`.
+The intermediate Wasm is mandatory when verifying a supplied file.
+For checked compilation, OPERA produces the intermediate in a private
+directory and writes the requested artifact only after acceptance.
+To include the portable compiler in the review, build
+[portable.wasm](../opera/README.md#portable-compiler-with-device-writers)
+and pass all three device outputs in ELF, PTX, Verilog order.
+
+```sh
+for target in elf ptx verilog; do
+  python3 tools/compile_sator.py "$src" --entry product --binary64 --all-inputs \
+    "--$target" -o "product.$target"
+done
+target/debug/tenet verify "$src" --entry product --binary64 --all-inputs \
+  --unified-wasm portable.wasm --wasm product.wasm \
+  --all-targets product.elf product.ptx product.verilog
+python3 tools/verify.py "$src" --entry product --binary64 --all-inputs \
+  --unified-wasm portable.wasm --wasm product.wasm \
+  --all-targets product.elf product.ptx product.verilog
+```
+
 [Primitive.sound](../proof/FloatPrimitive.lean) checks the source entry,
 the complete canonical bytes, the decoded signature, locals and exact
 arithmetic and normalization instructions. For every pair of 64-bit
 patterns it relates the ordinary source evaluator to the ordinary
 decoded Wasm machine with canonical NaN observation at return.
-The proof uses [Soft64](../proof/Soft64.lean) for both semantics. It
-does not establish IEEE conformance of Soft64, execution by an external
-engine, other functions in the module, device code or general F64 laws.
+
+Each device check uses the very same operator witness as the source
+and Wasm check. The following results apply to the selected entry.
+
+* [PTX](../proof/FloatPtxPrimitive.lean) reconstructs the register
+  schedule from the Wasm and checks the complete text. For a logical
+  batch of size `n`, lane `i < n` reads columns at `i` and `n + i`.
+  Other lanes preserve their output. The [tests](../tools/check_ptx_all_inputs.py)
+  change the stride, bounds, arithmetic and an unselected method.
+* [Verilog](../proof/FloatCircuitPrimitive.lean) checks the entire wrapper
+  and reviewer-supplied RTL library. The theorem runs the flat ROM from
+  the decoded entry and checks the header, jump, stack and return.
+  [Icarus tests](../tools/check_rom_all_inputs.py) separately simulate
+  synthetic inputs on the generated RTL.
+* [ELF](../proof/FloatX86Primitive.lean) requires the complete canonical
+  executable and decodes the actual x86-64 groups, entry, argument
+  mask and local offsets. Both the grouped instruction model and the
+  flat program must give the Wasm result. The [Linux tests](../tools/check_elf_all_inputs.py)
+  execute trusted generated fixtures and submit mutations only as data.
+
+[Portable.all_inputs](../proof/OperaAllInputs.lean) combines these
+three accepted reviews with the four executions of a single portable
+OPERA module. Its hypotheses share the source, entry, seed, intermediate
+and target bytes. With `--all-targets`, [Portable.review_sound](../proof/OperaReview.lean)
+establishes these hypotheses in one verdict. Lean reads each file into
+memory once, checks the supplied Verilog suffix against its own RTL
+library and replays the portable compiler on the wrapper alone. The
+compact compiler cannot supply these traces. The guarantee is about
+the bytes read, and does not protect paths from later replacement.
+The [joint test](../tools/check_joint_all_inputs.py) mixes outputs and
+substitutes a complete valid compilation of a different synthetic program.
+
+All four models use [Soft64](../proof/Soft64.lean). IEEE conformance of
+Soft64, external Wasm engines, the OS loader and argument parsing, PTX
+assembly and hardware, RTL timing, arithmetic unit implementation,
+synthesis and routing remain outside the theorem. It does not certify
+other entry points, the compiler on arbitrary programs or general F64 laws.
+
 The [execution test](../tools/check_all_inputs.py) compares synthetic
 boundary and random inputs in Node with host arithmetic.
 [Extrema.run](../proof/FloatExtrema.lean) checks the comparison and
@@ -508,7 +563,7 @@ zero. Two NaNs yield a canonical NaN on return. The
 synthetic module, runs it to observe the changed sign and requires
 the independent verifier to reject it.
 
-This mode rejects contracts, result observations, other targets, and
+This mode rejects contracts, result observations and
 unsupported shapes including reversed operands, calls and nested
 expressions. Use the invocation checker below for those source forms
 within its accepted subset.

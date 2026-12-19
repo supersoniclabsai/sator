@@ -82,6 +82,17 @@ theorem fp_device {t : Target} {compiler src entry : String} {seed wasm file : D
   obtain ⟨emitted,events⟩ := Trace.sound (shared web device)
   exact ⟨generated,emitted,seen,events⟩
 
+def Emission (compiler : String) (seed : Data) (src name : String)
+    (file : Data) (plan : List Trace.Stage) : Prop :=
+  Compilation.Generates compiler seed src name file ∧ Trace.Observed compiler seed src name file plan
+
+def traceOK : Except String Unit → Bool
+  | .ok () => true
+  | .error _ => false
+
+theorem traceOK_ok {r : Except String Unit} (h : traceOK r) : r = .ok () := by
+  cases r <;> simp_all [traceOK]
+
 #print axioms scalar_device
 #print axioms fp_device
 end Sator.OperaPipeline.Portable

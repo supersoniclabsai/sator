@@ -27,9 +27,11 @@ def verifier(
     kernel=False,
     seed=False,
     pipeline=False,
+    portable=False,
+    portable_scalar=False,
     tensor=False,
 ):
-    if sum((bootstrap, binary64, kernel, seed, pipeline, tensor)) > 1:
+    if sum((bootstrap, binary64, kernel, seed, pipeline, portable, portable_scalar, tensor)) > 1:
         raise ValueError("choose only one verifier model")
     lean = os.environ.get("SATOR_LEAN", "lean")
     if os.path.dirname(lean):
@@ -61,7 +63,18 @@ def verifier(
                 visit(dep)
             modules.append(re.sub(r"^(import |#print ).*$", "", source, flags=re.M))
 
-        if pipeline:
+        if portable_scalar:
+            visit("ScalarReplay")
+            visit("OperaFiles")
+            visit("OperaScalarReview")
+            driver = ROOT / "verifier/PortableScalarMain.lean"
+        elif portable:
+            visit("OperaFiles")
+            visit("OperaReview")
+            visit("OperaCallReview")
+            driver = ROOT / "verifier/PortableMain.lean"
+        elif pipeline:
+            visit("OperaFiles")
             visit("OperaPortable")
             driver = ROOT / "verifier/CompileMain.lean"
         elif seed:
@@ -74,14 +87,10 @@ def verifier(
             visit("TensorPortable")
             driver = ROOT / "verifier/TensorMain.lean"
         elif binary64:
-            visit("FloatElf")
-            visit("FloatPtxPrimitive")
+            visit("FloatX86Primitive")
             driver = ROOT / "verifier/FloatMain.lean"
         else:
-            visit("Bootstrap")
-            visit("Observation")
-            visit("ArithmeticRewrite")
-            visit("TruthTable")
+            visit("ScalarReplay")
             driver = ROOT / "verifier/Main.lean"
         Path(tmp, "Verdict.lean").write_text("\n".join(modules), encoding="utf8")
         flags = ["-M4096", "-DwarningAsError=true"]
@@ -93,7 +102,7 @@ def verifier(
                    wasm=None, elf=None, verilog=None, ptx=None, self_host=False, replay=None,
                    compiler_wasm=None, unified_wasm=None, all_inputs=False):
             files = [(k, f) for k, f in (("elf", elf), ("verilog", verilog), ("ptx", ptx)) if f is not None]
-            if all_inputs and (not binary64 or not wasm or elf is not None or verilog is not None or observation is not None
+            if all_inputs and (not binary64 or not wasm or observation is not None
                                or bundle is not None or contracts):
                 raise ValueError("all-input review requires binary64 Wasm without contracts or observations")
             device64 = binary64 and bool(files)
@@ -238,7 +247,21 @@ def verifier(
                 raise SystemExit("unexpected compiler response")
             return data
 
-        if pipeline:
+        def review_portable(source, entry, compiler, wasm, elf, ptx, verilog, *, contracts=(), observation=None):
+            if len(contracts) >= 64 or (portable_scalar and observation is not None):
+                raise ValueError("invalid portable contract or observation request")
+            if portable and observation is None and contracts:
+                raise ValueError("binary64 contracts require a concrete invocation")
+            files = [str(Path(p).absolute()) for p in (compiler, wasm, elf, ptx, verilog, *contracts)]
+            if observation is not None:
+                result, inputs = observation
+                files.extend(["observe", str(result), *map(str, inputs)])
+            relay = [lean] if portable_scalar else []
+            return run(*flags, "--run", driver, *relay, ROOT / "opera", str(Path(source).absolute()), entry, *files)
+
+        if portable or portable_scalar:
+            yield review_portable
+        elif pipeline:
             yield compile_source
         elif seed:
             yield make_seed
@@ -263,6 +286,8 @@ def main():
                         help="check resolved tensor sources against an entire Wasm module")
     parser.add_argument("--wasm")
     standalone = parser.add_mutually_exclusive_group()
+    standalone.add_argument("--all-targets", nargs=3, metavar=("ELF", "PTX", "VERILOG"),
+                            help="check all four portable scalar or binary64 outputs together")
     standalone.add_argument("--elf", help="standalone Linux x86-64 stack executable")
     standalone.add_argument("--verilog", help="combinational scalar or sequential binary64 Verilog")
     standalone.add_argument("--ptx", help="integer or binary64 PTX batch kernel")
@@ -301,7 +326,7 @@ def main():
         parser.error(f"--{target} requires only scalar sources, contracts and an entry")
     if target is None and args.evidence is None and (args.wasm is None or (not args.binary64 and args.result is not None)):
         parser.error("expected --evidence DIR or a standalone --wasm FILE")
-    if args.all_inputs and (not args.binary64 or not args.wasm or target not in (None, "ptx") or args.evidence is not None
+    if args.all_inputs and (not args.binary64 or not args.wasm or args.evidence is not None
                             or args.contract or args.result is not None or args.arg):
         parser.error("--all-inputs requires --binary64 and direct Wasm without contracts or observations")
     if args.binary64 and args.result is None and not args.all_inputs:
@@ -309,6 +334,18 @@ def main():
     if args.arg and args.result is None:
         parser.error("--arg requires --result")
     obs = None if args.result is None else (args.result, args.arg)
+    if args.all_targets:
+        if not args.unified_wasm or args.kernel or (not args.binary64 and obs is not None):
+            parser.error("--all-targets requires a portable scalar or binary64 --unified-wasm request")
+        with verifier(portable=args.binary64, portable_scalar=not args.binary64) as review:
+            result = review(args.sources[0], args.entry, args.unified_wasm, args.wasm, *args.all_targets,
+                            contracts=args.contract, observation=obs)
+        kind = "binary64-all-inputs" if args.all_inputs else "binary64" if args.binary64 else "scalar"
+        count = "0" if args.all_inputs else "[1-9][0-9]*" if args.contract else "(?:0|[1-9][0-9]*)"
+        if result.returncode or not re.fullmatch(rf"TENET_ACCEPT portable-{kind} {count}\n", result.stdout):
+            raise SystemExit(result.stdout or "missing joint portable verdict")
+        print(result.stdout, end="")
+        return
     kind = "scalar" if obs is None else "observation"
     if args.kernel:
         kind = "self-host" if args.self_host else "kernel-replay" if args.replay else "kernel-wasm"

@@ -285,8 +285,11 @@ a Linux ELF, PTX or Verilog file alongside the application Wasm.
 Binary64 laws cover the supplied invocation.
 [Universal arithmetic review](research/independent-verification.md#universal-binary64-arithmetic-translations)
 checks direct F64 addition, subtraction, multiplication, division,
-minimum and maximum in Wasm for every input pair. The [portable compiler](opera/README.md#portable-compiler-with-device-writers)
-includes all six device writers in its Wasm module.
+minimum and maximum for every input pair. It checks Wasm alone or with
+a matching Linux x86-64 ELF, PTX or Verilog file. With the
+[portable compiler](opera/README.md#portable-compiler-with-device-writers),
+`--all-targets ELF PTX VERILOG` checks all four outputs and the compiler
+traces together in Lean.
 
 ### What Lean checks
 

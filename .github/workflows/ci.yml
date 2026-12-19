@@ -124,6 +124,21 @@ jobs:
         if: matrix.family == 'binary64'
         run: python3 tools/check_ptx_all_inputs.py target/debug/tenet
 
+  universal-targets:
+    name: All F64 inputs / ${{ matrix.target }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [elf, rom, joint]
+    steps:
+      - *review-checkout
+      - *review-tools
+      - *review-build
+      - name: Check universal F64 verdicts and reject altered outputs
+        run: python3 tools/check_${{ matrix.target }}_all_inputs.py target/debug/tenet
+
   scalar-targets:
     name: Verify unified scalar targets and reject swapped outputs
     runs-on: ubuntu-24.04
