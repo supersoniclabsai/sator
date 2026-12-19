@@ -400,6 +400,124 @@ fn tail_chains_preserve_the_original_destination_and_exact_charge() {
 }
 
 #[test]
+fn compiled_net_preserves_leaf_tail_and_join_at_the_local_boundary() {
+    for width in [31, 32, 33] {
+        let padding = |n| {
+            (0..n)
+                .map(|i| format!("  x{i} = {i}\n"))
+                .collect::<String>()
+        };
+        let source = format!(
+            "net def main(n : U32) : U32
+  forward(n) - join(n + 7)
+end
+net def forward(n : U32) : U32
+{}  leaf(n)
+end
+net def join(n : U32) : U32
+  leaf(n) + 5
+end
+net def leaf(n : U32) : U32
+{}  n + 17
+end",
+            padding(width - 2),
+            padding(width - 3)
+        );
+        let m = compile(&source);
+        let plan = program(&m);
+        let shapes: Vec<_> = (0..plan.defs.len()).map(|id| plan.shape(id)).collect();
+        assert!(shapes.iter().any(|s| s.tail && s.wires == width));
+        assert!(shapes.iter().any(|s| s.calls == 0 && s.wires == width));
+        assert!(shapes.iter().any(|s| s.calls == 1 && !s.tail));
+        let (v, stats) = m.run("main", &[u32::MAX], Limits::default()).unwrap();
+        assert_eq!(v, 0u32.wrapping_sub(12));
+        // Force the root into a lane so the whole tree uses the stack.
+        let exact = Limits {
+            nodes: 2 * plan.max_nodes() + 32,
+            steps: stats.interactions,
+        };
+        let got = execute(&plan, &[u32::MAX], exact, 4).unwrap();
+        assert_eq!(
+            (got.frontier, got.value, got.interactions),
+            (1, v, exact.steps)
+        );
+        let short = Limits {
+            steps: exact.steps - 1,
+            ..exact
+        };
+        assert!(m
+            .run_auto("main", &[u32::MAX], short)
+            .unwrap_err()
+            .contains("interaction limit"));
+        with_native(&m.rust_auto("main", exact).unwrap(), |app| {
+            let output = std::process::Command::new(app)
+                .env("ROTAS_THREADS", "4")
+                .env("ROTAS_NET_CPU_STATS", "1")
+                .arg(u32::MAX.to_string())
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            assert_eq!(output.stdout, format!("{v}\n").as_bytes());
+            assert_eq!(
+                output.stderr,
+                format!(
+                    "recursive CPU workers=1 frontier=1 interactions={}\n",
+                    exact.steps
+                )
+                .as_bytes()
+            );
+        });
+    }
+}
+
+#[test]
+fn native_forwarding_uses_constant_space_and_exact_credit() {
+    let m = compile(TAIL);
+    let plan = program(&m);
+    let depth = 24_000u32;
+    let limits = Limits {
+        nodes: 64,
+        steps: MAX_STEPS,
+    };
+    let exact = execute(&plan, &[1, depth], limits, 4).unwrap();
+    let native = m
+        .rust_auto(
+            "main",
+            Limits {
+                steps: exact.interactions,
+                ..limits
+            },
+        )
+        .unwrap();
+    with_native(&native, |app| {
+        for (split, n) in [(0, depth), (1, depth), (1, depth + 1)] {
+            let output = std::process::Command::new(app)
+                .env("ROTAS_THREADS", "4")
+                .env("ROTAS_NET_CPU_STATS", "1")
+                .args([split.to_string(), n.to_string()])
+                .output()
+                .unwrap();
+            if n > depth {
+                assert!(!output.status.success() && output.stdout.is_empty());
+                assert_eq!(output.stderr, b"net interaction limit exhausted\n");
+                continue;
+            }
+            let result = execute(&plan, &[split, n], limits, 4).unwrap();
+            assert!(output.status.success());
+            assert_eq!(output.stdout, format!("{}\n", result.value).as_bytes());
+            assert_eq!(
+                output.stderr,
+                format!(
+                    "recursive CPU workers={} frontier={} interactions={}\n",
+                    result.workers, result.frontier, result.interactions
+                )
+                .as_bytes()
+            );
+        }
+    });
+}
+
+#[test]
 fn strict_erased_calls_and_selector_cost_are_preserved() {
     let text = "sator net 1
 net main(c:Bool) -> U32
