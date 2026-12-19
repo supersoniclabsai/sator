@@ -504,6 +504,13 @@ assembly, cubin bytes, driver behavior, actual device execution, allocation,
 timing or stack capacity. The [CI test](../tools/check_ptx64.py) checks
 Wasm in Node and PTX in the Lean model. It injects a synthetic compiler
 fault in an isolated copy and requires rejection before output creation.
+A separate [test simulator](../tools/simulate_ptx64.mjs) interprets the
+printed PTX instructions for synthetic batches and compares output bits
+with Wasm in Node. It exercises loads, stores, calls, predicates, masked
+threads, empty batches and traps. It models a small instruction subset
+with JavaScript arithmetic and plays no role in the verdict. The [raw
+writer tests](../tools/check_ptx64_input.mjs) also compare all 256 possible
+fifth bytes of a synthetic i32 constant with Wasm validation.
 
 ## Regression checks
 
