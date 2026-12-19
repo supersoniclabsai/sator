@@ -1,0 +1,9 @@
+build do
+  name "adder"
+  version "0.1.0"
+  source "ripple.sator"
+  contract "spec.sator"
+  entry :ripple
+  verify
+  emit :binary, :object, :wasm, :verilog, :ptx, :proof, :certificate
+end

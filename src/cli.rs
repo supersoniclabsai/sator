@@ -1,0 +1,843 @@
+mod arepo;
+mod opera;
+use crate::{
+    assembly, dynamic, emit, ffi, hir, kernel, mir, native, physics, service, tenet, tensor,
+};
+use std::env;
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::path::Path;
+use std::process::ExitCode;
+
+const HELP: &str = "\
+SATOR
+  sator build [file.sator | directory]
+  sator run [file.sator] [-- values...]
+
+Use sator.sator for project settings or start with a single main.sator.
+Build products go under build/. Use require \"math\" for local modules.
+Use opera to compile, tenet to verify proofs and arepo to manage local packages.
+Use sator help tools for individual compiler stages.";
+
+const TOOLS: &str = "\
+SATOR tools
+  sator check file.sator ...
+  sator prove file.sator ... [--contract reviewed.sator]
+  sator equiv file.sator ... [--entry name] [-o checked.lean]
+  sator certificate file.sator ... [--entry name] [-o proof.lean]
+  sator serve file.sator ... [--bind 127.0.0.1:8080] [--workers 4]
+  sator lib file.sator ... [--target os-arch] [--link object] -o file.so|file.dll|file.dylib
+  sator obj file.sator ... [--target os-arch] [--entry name] [--verified] -o file.o|file.obj
+  sator build foreign.sator ... --link file.o [--entry name] -o program
+  sator c|header|rust file.sator ... [-o file]
+  sator tensor file.sator --entry name -- row-major-values ...
+  sator cuda file.sator --entry name [-o file.cu]
+  sator lean file.sator ... [--contract reviewed.sator]
+  sator run file.sator ... [--entry name] [--stats] [--no-opt] [-- values...]
+  sator net file.sator ... [--entry name] [--no-opt]
+  sator asm file.sator ... [-o module.sasm]
+  sator link file.sasm ... [-o linked.sasm]
+  sator reduce file.sasm ... [--entry name] [--steps N] [--nodes N] [--stats] [-- values...]
+  sator run recursive.sator ... [--steps N] [--nodes N] [--stats] [-- values...]
+  sator build recursive.sator|recursive.sasm|kernel.sator [--entry name] -o program
+  sator build kernel.sator --target cuda [--entry name] -o program
+  sator build|obj|lib|header|rust scalar.sator --target cuda [--entry name] -o file
+  sator cuda kernel.sator [--entry name] [-o program.cu]
+  sator build file.sator ... [--target linux-x64|windows-x64|wasm] [--entry name] [--verified] -o program
+  sator verilog|ptx file.sator ... [--entry name] [-o file]
+  sator x86 file.sator ... [--entry name] -o body.bin
+  sator --version
+
+check validates syntax and types. run evaluates the selected net (default main).
+equiv checks the scalar backend certificate in Lean. certificate only emits it.
+--verified on scalar build or obj requires laws and the backend certificate.
+Integer arguments are unsigned decimal words. Boolean arguments are 0 or 1.
+Tensor inputs use one comma-separated list of floats per argument.
+Output files must be new. Use --contract file.sator for independent proof obligations.";
+
+type Result<T> = std::result::Result<T, String>;
+
+#[derive(Clone, Default)]
+struct Options {
+    command: String,
+    inputs: Vec<String>,
+    links: Vec<String>,
+    contracts: Vec<String>,
+    output: Option<String>,
+    target: Option<String>,
+    gpu: Option<u8>,
+    bind: Option<String>,
+    workers: Option<usize>,
+    limits: dynamic::Limits,
+    limit_set: bool,
+    verified: bool,
+    explicit_entry: bool,
+    entry: String,
+    args: Vec<String>,
+    no_opt: bool,
+    stats: bool,
+}
+
+impl Options {
+    fn from_args() -> Result<Self> {
+        let mut it = env::args_os()
+            .skip(1)
+            .map(|s| {
+                s.into_string()
+                    .map_err(|_| "expected UTF-8 command arguments".to_owned())
+            })
+            .collect::<Result<Vec<_>>>()?
+            .into_iter();
+        let mut options = Self {
+            command: it.next().unwrap_or_else(|| "--help".into()),
+            entry: "main".into(),
+            ..Self::default()
+        };
+        while let Some(arg) = it.next() {
+            match arg.as_str() {
+                "--contract" => options
+                    .contracts
+                    .push(it.next().ok_or("missing contract file")?),
+                "-o" => options.output = Some(it.next().ok_or("missing output file")?),
+                "--target" => options.target = Some(it.next().ok_or("missing target")?),
+                "--bind" => options.bind = Some(it.next().ok_or("missing address")?),
+                "--link" => options.links.push(it.next().ok_or("missing object file")?),
+                "--steps" => {
+                    options.limit_set = true;
+                    options.limits.steps = it
+                        .next()
+                        .ok_or("missing steps")?
+                        .parse()
+                        .map_err(|_| "invalid step bound")?
+                }
+                "--nodes" => {
+                    options.limit_set = true;
+                    options.limits.nodes = it
+                        .next()
+                        .ok_or("missing nodes")?
+                        .parse()
+                        .map_err(|_| "invalid node bound")?
+                }
+                "--workers" => {
+                    options.workers = Some(
+                        it.next()
+                            .ok_or("missing workers")?
+                            .parse()
+                            .map_err(|_| "invalid worker count")?,
+                    )
+                }
+                "--verified" => options.verified = true,
+                "--entry" => {
+                    options.entry = it.next().ok_or("missing entry name")?;
+                    options.explicit_entry = true;
+                }
+                "--stats" => options.stats = true,
+                "--no-opt" => options.no_opt = true,
+                "--" => {
+                    options.args.extend(it);
+                    break;
+                }
+                flag if flag.starts_with('-') => return Err(format!("unknown option {flag}")),
+                _ => options.inputs.push(arg),
+            }
+        }
+        if options.entry.starts_with('$') {
+            return Err("a private symbol cannot be the entry point".into());
+        }
+        if (options.bind.is_some() || options.workers.is_some())
+            && !matches!(options.command.as_str(), "serve" | "build")
+        {
+            return Err("--bind and --workers require serve or build".into());
+        }
+        if !matches!(options.command.as_str(), "run" | "tensor" | "reduce")
+            && (!options.args.is_empty() || options.stats)
+        {
+            return Err("unexpected program arguments or --stats".into());
+        }
+        if !options.links.is_empty() && !matches!(options.command.as_str(), "lib" | "build") {
+            return Err("--link requires lib or build".into());
+        }
+        let gpu_binding = matches!(options.command.as_str(), "header" | "rust")
+            && options.target.as_deref() == Some("cuda");
+        if options.target.is_some()
+            && !gpu_binding
+            && !matches!(options.command.as_str(), "lib" | "obj" | "build")
+        {
+            return Err("--target requires lib, obj, build or a CUDA binding".into());
+        }
+        if options.output.is_some()
+            && matches!(
+                options.command.as_str(),
+                "check" | "prove" | "run" | "serve" | "reduce" | "tensor"
+            )
+        {
+            return Err("unexpected output path".into());
+        }
+        Ok(options)
+    }
+
+    fn words(&self) -> Result<Vec<u32>> {
+        self.args
+            .iter()
+            .map(|s| s.parse().map_err(|_| format!("invalid U32 argument {s}")))
+            .collect()
+    }
+}
+
+fn load(inputs: &[String], ext: &str) -> Result<Vec<(String, String)>> {
+    if inputs.is_empty() {
+        return Err("expected a source file".into());
+    }
+    let mut budget = 16 * 1024 * 1024u64;
+    let mut files = Vec::new();
+    for name in inputs {
+        if Path::new(name).extension().and_then(|x| x.to_str()) != Some(ext) {
+            return Err(format!("expected .{ext} file, got {name}"));
+        }
+        let mut text = String::new();
+        File::open(name)
+            .and_then(|f| f.take(budget + 1).read_to_string(&mut text))
+            .map_err(|e| format!("{name} ({e})"))?;
+        budget = budget
+            .checked_sub(text.len() as u64)
+            .ok_or("input exceeds 16 MiB")?;
+        files.push((name.clone(), text));
+    }
+    Ok(files)
+}
+
+fn write_file(path: &str, data: &[u8], executable: bool) -> Result<String> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    if executable {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o755);
+    }
+    #[cfg(not(unix))]
+    let _ = executable;
+    opts.open(path)
+        .and_then(|mut f| f.write_all(data))
+        .map_err(|e| format!("{path} ({e})"))?;
+    Ok(format!("wrote {path}"))
+}
+
+fn output(o: &Options, text: String) -> Result<String> {
+    match &o.output {
+        Some(path) => write_file(path, text.as_bytes(), false),
+        None => Ok(text),
+    }
+}
+
+fn tensor_command(o: &Options, sources: &[(&str, &str)], session: &mut Session) -> Result<String> {
+    if o.verified || !o.contracts.is_empty() {
+        return Err("tensor methods do not support scalar proof contracts".into());
+    }
+    let m = tensor::parse(sources)?;
+    if o.command == "check" {
+        return Ok(format!("checked {} tensor methods", m.functions().len()));
+    }
+    let f = if !o.explicit_entry && m.functions().len() == 1 {
+        &m.functions()[0]
+    } else {
+        m.function(&o.entry)?
+    };
+    match o.command.as_str() {
+        "c" => return output(o, f.emit_c()?),
+        "lib" | "obj" if opera::target(o) == "cuda" => {
+            let image = session.assemble(o, f.emit_ptx()?)?;
+            return opera::gpu_artifact(o, &f.emit_driver(image)?);
+        }
+        "lib" | "obj" => return opera::artifact(o, &f.emit_c()?),
+        "cuda" => return output(o, f.emit_cuda()?),
+        "ptx" | "cubin" | "sass" => return session.gpu_output(o, f.emit_ptx()?),
+        "run" | "tensor" => {}
+        _ => {
+            return Err(
+                "tensor modules support check, run, tensor, c, cuda, ptx, cubin, sass, obj and lib"
+                    .into(),
+            )
+        }
+    }
+    if o.args.len() != f.inputs().len() {
+        return Err(format!("{} expects {} matrices", o.entry, f.inputs().len()));
+    }
+    let mut data = Vec::new();
+    for (xs, (name, shape)) in o.args.iter().zip(f.inputs()) {
+        let row = xs
+            .split(',')
+            .map(|x| {
+                x.trim()
+                    .parse::<f32>()
+                    .map_err(|_| format!("invalid F32 in {name}"))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        if row.len() != shape.len() {
+            return Err(format!("{name} needs {shape}, got {} elements", row.len()));
+        }
+        data.push(row);
+    }
+    let parts = data.iter().map(Vec::as_slice).collect::<Vec<_>>();
+    let result = f.run(&parts)?;
+    if o.stats {
+        eprintln!(
+            "output {}, {} kernels, {} scratch floats",
+            f.output(),
+            f.kernel_count(),
+            f.workspace_len()
+        );
+    }
+    let mut text = String::new();
+    for (i, v) in result.iter().enumerate() {
+        if i != 0 {
+            text.push(if i % f.output().cols == 0 { '\n' } else { ',' });
+        }
+        text.push_str(&v.to_string());
+    }
+    Ok(text)
+}
+
+fn net_command(o: &Options, sources: &[(&str, &str)], is_asm: bool) -> Result<String> {
+    if o.verified || !o.contracts.is_empty() {
+        return Err("dynamic nets do not support scalar proof contracts".into());
+    }
+    if o.entry.starts_with("__st_") {
+        return Err("private net cannot be the entry point".into());
+    }
+    if matches!(o.command.as_str(), "asm" | "net") && !is_asm {
+        return output(o, hir::net::assembly(sources)?);
+    }
+    let m = if is_asm {
+        dynamic::parse(sources)?
+    } else {
+        hir::net::parse(sources)?
+    };
+    match o.command.as_str() {
+        "check" => Ok(format!("checked {} net definitions", m.len())),
+        "run" | "reduce" => {
+            let (value, stats) = m.run(&o.entry, &o.words()?, o.limits)?;
+            if o.stats {
+                eprintln!("{stats:?}");
+            }
+            Ok(value.to_string())
+        }
+        "build" | "rust" => opera::standalone(o, &m.rust(&o.entry, o.limits)?, false),
+        _ => Err("net modules support check, run, asm, net, reduce, rust and build".into()),
+    }
+}
+
+fn kernel_command(o: &Options, sources: &[(&str, &str)], session: &mut Session) -> Result<String> {
+    if o.verified || !o.contracts.is_empty() || o.stats {
+        return Err("kernels do not support net statistics or scalar proof contracts".into());
+    }
+    let m = kernel::parse(sources)?;
+    match o.command.as_str() {
+        "check" => Ok(format!("checked {} kernel methods", m.len())),
+        "cuda" => output(o, m.cuda(&o.entry)?),
+        "ptx" | "cubin" | "sass" => session.gpu_output(o, m.ptx(&o.entry)?),
+        "build" if o.target.as_deref() == Some("cuda") => {
+            if o.no_opt {
+                return Err("CUDA does not support --no-opt".into());
+            }
+            let image = session.assemble(o, m.ptx(&o.entry)?)?;
+            opera::standalone(o, &m.gpu_host(&o.entry, image)?, true)
+        }
+        "run" | "build" | "rust" => opera::standalone(o, &m.rust(&o.entry)?, false),
+        _ => {
+            Err("kernel modules support check, run, build, ptx, cubin, sass, cuda and rust".into())
+        }
+    }
+}
+
+fn verified_output(o: &Options, checked: &tenet::Translations) -> Result<String> {
+    match o.command.as_str() {
+        "equiv" if o.output.is_none() => {
+            return Ok(format!(
+                "Lean verified scalar result bytes, fusion and emitted payloads for {}",
+                o.entry
+            ))
+        }
+        "equiv" => return output(o, checked.proof.script().into()),
+        "verilog" => return output(o, checked.verilog.clone()),
+        "c" => return output(o, checked.c.clone()),
+        _ => {}
+    }
+    let out = o.output.as_deref().ok_or("expected -o output file")?;
+    let (data, executable) = match (o.command.as_str(), opera::target(o)) {
+        ("x86", _) => (&checked.x86, false),
+        ("obj", "windows-x64") => (&checked.coff_object, false),
+        ("obj", "linux-x64") => (&checked.elf_object, false),
+        ("build", "wasm") => (&checked.wasm, false),
+        ("build", "linux-x64") => (&checked.elf, true),
+        ("build", "windows-x64") => (&checked.pe, true),
+        _ => return Err("no checked artifact for this target".into()),
+    };
+    write_file(out, data, executable)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Tool {
+    Sator,
+    Opera,
+    Tenet,
+    Arepo,
+}
+
+impl Tool {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Sator => "sator",
+            Self::Opera => "opera",
+            Self::Tenet => "tenet",
+            Self::Arepo => "arepo",
+        }
+    }
+    fn help(self) -> &'static str {
+        match self {
+            Self::Sator=>HELP,
+            Self::Opera=>"OPERA · SATOR compiler\n  opera build [file.sator | directory]\n  opera check [file.sator]\n  opera help tools",
+            Self::Tenet=>"TENET · SATOR proof checker\n  tenet prove [file.sator | directory] [--contract spec.sator]\n  tenet equiv [file.sator] [--entry name]\n  tenet certificate file.sator [-o proof.lean]",
+            Self::Arepo=>"AREPO · SATOR local package manager\n  arepo new NAME\n  arepo list [directory]\n  arepo check [directory]\n  arepo build [directory]"
+        }
+    }
+}
+
+fn run(tool: Tool) -> Result<String> {
+    let o = Options::from_args()?;
+    match o.command.as_str() {
+        "-h" | "--help" | "help" if o.inputs.is_empty() => return Ok(tool.help().into()),
+        "--version" | "-V" => return Ok(format!("{} {}", tool.name(), env!("CARGO_PKG_VERSION"))),
+        "new" | "list" if tool == Tool::Arepo => return arepo::package(o),
+        "prove" | "equiv" | "certificate" | "lean" if tool == Tool::Tenet => {
+            return arepo::execute(o)
+        }
+        "check" | "build" if tool == Tool::Arepo => return arepo::execute(o),
+        _ if matches!(tool, Tool::Tenet | Tool::Arepo) => {
+            return Err(format!("unknown command {}\n{}", o.command, tool.help()))
+        }
+        _ => {}
+    }
+    match o.command.as_str() {
+        "help" if o.inputs == ["tools"] => {
+            return Ok(TOOLS.replace("sator ", &format!("{} ", tool.name())))
+        }
+        "check" | "run" | "net" | "prove" | "equiv" | "certificate" | "lean" | "asm" | "link"
+        | "build" | "x86" | "verilog" | "ptx" | "serve" | "lib" | "obj" | "c" | "header"
+        | "rust" | "cuda" | "cubin" | "sass" | "tensor" | "reduce" => {}
+        s => return Err(format!("unknown command {s}\n{HELP}")),
+    }
+    arepo::execute(o)
+}
+
+/// Only one immutable project and one entry per session. Never share
+/// evidence between invocations or read a contract twice during a build.
+struct Session {
+    contracts: Vec<(String, String)>,
+    laws: Option<tenet::Obligations>,
+    checked: Option<tenet::Translations>,
+    certify_build: bool,
+    image: Option<opera::Image>,
+}
+impl Session {
+    fn new(contracts: &[String]) -> Result<Self> {
+        Ok(Self {
+            contracts: if contracts.is_empty() {
+                Vec::new()
+            } else {
+                load(contracts, "sator")?
+            },
+            laws: None,
+            checked: None,
+            certify_build: false,
+            image: None,
+        })
+    }
+    fn assemble(&mut self, o: &Options, ptx: String) -> Result<&[u8]> {
+        let sm = o.gpu.unwrap_or(75);
+        if !self.image.as_ref().is_some_and(|im| im.matches(sm, &ptx)) {
+            self.image = Some(opera::Image::assemble(sm, ptx)?);
+        }
+        Ok(self
+            .image
+            .as_ref()
+            .ok_or("GPU assembly unavailable")?
+            .bytes())
+    }
+    fn gpu_output(&mut self, o: &Options, ptx: String) -> Result<String> {
+        match o.command.as_str() {
+            "ptx" => output(o, ptx),
+            "cubin" => write_file(
+                o.output.as_deref().ok_or("a cubin needs -o output")?,
+                self.assemble(o, ptx)?,
+                false,
+            ),
+            "sass" => output(o, opera::disassemble(self.assemble(o, ptx)?)?),
+            _ => Err("expected a GPU product".into()),
+        }
+    }
+    fn laws(&mut self, p: &crate::ir::Program) -> Result<&tenet::Obligations> {
+        if self.laws.is_none() {
+            let obligations = tenet::obligations(p)?;
+            obligations.verify()?;
+            self.laws = Some(obligations);
+        }
+        self.laws.as_ref().ok_or_else(|| "proof unavailable".into())
+    }
+}
+
+fn has_tensor(sources: &[(&str, &str)]) -> bool {
+    sources.iter().flat_map(|(_, s)| s.lines()).any(|l| {
+        l.split('#')
+            .next()
+            .unwrap_or("")
+            .split(':')
+            .skip(1)
+            .any(|ty| {
+                ty.trim_start()
+                    .strip_prefix("Tensor")
+                    .is_some_and(|s| s.trim_start().starts_with('('))
+            })
+    })
+}
+
+fn compile(o: Options, files: &[(String, String)], session: &mut Session) -> Result<String> {
+    let is_asm = o.inputs.first().is_some_and(|s| s.ends_with(".sasm"));
+    if o.command == "link" && !is_asm {
+        return Err("link expects .sasm modules".into());
+    }
+    let sources: Vec<_> = files
+        .iter()
+        .map(|(n, s)| (n.as_str(), s.as_str()))
+        .collect();
+    let first_line = sources
+        .iter()
+        .flat_map(|(_, s)| s.lines())
+        .map(|l| l.split('#').next().unwrap_or("").trim())
+        .find(|s| !s.is_empty())
+        .unwrap_or("");
+    let first = first_line.split_whitespace().next();
+    let foreign = !is_asm
+        && sources
+            .iter()
+            .flat_map(|(_, s)| s.lines())
+            .any(|line| line.split_whitespace().next() == Some("extern"));
+    let laws = sources
+        .iter()
+        .flat_map(|(_, s)| s.lines())
+        .any(|line| line.split_whitespace().next() == Some("law"));
+    if (o.workers.is_some() || o.bind.is_some())
+        && o.command != "serve"
+        && !matches!(first, Some("get" | "post"))
+    {
+        return Err("bind and workers require a service".into());
+    }
+    if !o.links.is_empty() && !foreign {
+        return Err("--link requires explicit extern declarations".into());
+    }
+    let dynamic_source = (!is_asm && first == Some("net"))
+        || (is_asm && first_line.split_whitespace().eq(["sator", "net", "1"]));
+    if o.limit_set
+        && !(dynamic_source && matches!(o.command.as_str(), "run" | "reduce" | "build" | "rust"))
+    {
+        return Err("--steps and --nodes apply only to dynamic net execution".into());
+    }
+    if dynamic_source {
+        return net_command(&o, &sources, is_asm);
+    }
+    if o.command == "reduce" {
+        return Err("reduce expects a dynamic net".into());
+    }
+    if !is_asm && first == Some("kernel") {
+        return kernel_command(&o, &sources, session);
+    }
+    if !is_asm && (matches!(o.command.as_str(), "tensor" | "cuda") || has_tensor(&sources)) {
+        return tensor_command(&o, &sources, session);
+    }
+    if foreign
+        || (matches!(o.command.as_str(), "lib" | "header" | "rust" | "c")
+            && opera::target(&o) != "cuda"
+            && !matches!(first, Some("get" | "post"))
+            && !o.explicit_entry
+            && !is_asm
+            && !o.verified
+            && !laws
+            && o.contracts.is_empty())
+    {
+        if opera::target(&o) == "cuda" {
+            return Err(
+                "scalar CUDA batches require a closed program without foreign calls".into(),
+            );
+        }
+        if o.verified || !o.contracts.is_empty() || is_asm {
+            return Err(
+                "foreign libraries require explicit .sator sources without proof claims".into(),
+            );
+        }
+        if o.command == "build" {
+            return opera::artifact(&o, &ffi::executable(&sources, &o.entry)?);
+        }
+        let lib = ffi::emit(&sources)?;
+        return match o.command.as_str() {
+            "lib" | "obj" => opera::artifact(&o, &lib.c),
+            "header" => output(&o, lib.header),
+            "rust" => output(&o, lib.rust),
+            "c" => output(&o, lib.c),
+            "check" => Ok("checked foreign signatures (external symbols unverified)".into()),
+            _ => {
+                Err("foreign declarations require build, obj, lib, c, header, rust or check".into())
+            }
+        };
+    }
+    if first == Some("physics") {
+        if sources.len() != 1 || !o.contracts.is_empty() {
+            return Err("expected one self-contained physical theory".into());
+        }
+        let proof = physics::obligations(sources[0].0, sources[0].1)?;
+        match o.command.as_str() {
+            "lean" => {
+                if o.verified {
+                    proof.verify()?;
+                }
+                return output(&o, proof.script().to_owned());
+            }
+            "check" => {
+                return Ok(format!(
+                    "checked dimensions of {} laws (unproved)",
+                    proof.laws().len()
+                ))
+            }
+            "prove" => {
+                proof.verify()?;
+                return Ok(format!(
+                    "Lean verified consistency, domains and physical deductions for {}",
+                    proof.laws().join(", ")
+                ));
+            }
+            _ => return Err("physical theories support check, lean and prove".into()),
+        }
+    }
+    if o.command == "serve" || matches!(first, Some("get" | "post")) {
+        if is_asm {
+            return Err("expected .sator service source".into());
+        }
+        let svc = if o.contracts.is_empty() {
+            service::compile(&sources)?
+        } else {
+            let specs: Vec<_> = session
+                .contracts
+                .iter()
+                .map(|(n, s)| (n.as_str(), s.as_str()))
+                .collect();
+            service::compile_contract(&sources, &specs)?
+        };
+        match o.command.as_str() {
+            "check" => {
+                return Ok(format!(
+                    "checked service with {} laws (unproved)",
+                    svc.program().laws.len()
+                ))
+            }
+            "lean" => {
+                if o.verified {
+                    return output(&o, session.laws(svc.program())?.script().into());
+                }
+                return output(&o, tenet::obligations(svc.program())?.script().into());
+            }
+            "serve" | "prove" | "build" | "rust" => {}
+            _ => {
+                return Err(
+                    "service modules support build, serve, check, prove, lean and rust".into(),
+                )
+            }
+        }
+        if o.command == "prove"
+            || !svc.program().laws.is_empty()
+            || !o.contracts.is_empty()
+            || o.verified
+        {
+            session.laws(svc.program())?;
+        }
+        if o.command == "prove" {
+            return Ok("Lean verified service function laws".into());
+        }
+        let address = o.bind.as_deref().unwrap_or("127.0.0.1:8080");
+        if matches!(o.command.as_str(), "build" | "rust") {
+            return opera::standalone(&o, &svc.standalone(address, o.workers.unwrap_or(4))?, false);
+        }
+        let listener = std::net::TcpListener::bind(address).map_err(|e| e.to_string())?;
+        eprintln!(
+            "listening on {}",
+            listener.local_addr().map_err(|e| e.to_string())?
+        );
+        svc.serve(
+            listener,
+            o.workers.unwrap_or(4),
+            &std::sync::atomic::AtomicBool::new(false),
+        )?;
+        return Ok("stopped".into());
+    }
+    let p = if is_asm {
+        if !o.contracts.is_empty() {
+            return Err("a separate .sator contract requires .sator implementations".into());
+        }
+        assembly::link(&sources)?
+    } else if o.contracts.is_empty() {
+        hir::parse(&sources)?
+    } else {
+        let specs: Vec<_> = session
+            .contracts
+            .iter()
+            .map(|(n, s)| (n.as_str(), s.as_str()))
+            .collect();
+        hir::parse_contract(&sources, &specs)?
+    };
+    if (o.verified || !o.contracts.is_empty())
+        && !matches!(o.command.as_str(), "check" | "lean" | "prove")
+    {
+        session.laws(&p)?;
+    }
+    if matches!(o.command.as_str(), "asm" | "link") {
+        return output(&o, assembly::emit(&p)?);
+    }
+    if matches!(o.command.as_str(), "prove" | "lean") {
+        if o.command == "lean" && !o.verified {
+            return output(&o, tenet::obligations(&p)?.script().to_owned());
+        }
+        let proof = session.laws(&p)?;
+        if o.command == "lean" {
+            return output(&o, proof.script().to_owned());
+        }
+        return Ok(format!(
+            "Lean verified laws and fusion for {}",
+            proof.laws().join(", ")
+        ));
+    }
+    if o.command == "check" {
+        return Ok(format!(
+            "methods checked = {}, laws typed = {} (unproved)",
+            p.functions.len(),
+            p.laws.len()
+        ));
+    }
+    let f = mir::lower(&p, p.function(&o.entry)?, !o.no_opt)?;
+    if o.command == "certificate" {
+        let certificate = tenet::backends_with_registers(&p, &f, !o.no_opt)?;
+        return output(&o, certificate.proof.script().into());
+    }
+    let batch = opera::target(&o) == "cuda"
+        && matches!(
+            o.command.as_str(),
+            "build" | "lib" | "obj" | "header" | "rust"
+        );
+    if batch && matches!(o.command.as_str(), "header" | "rust") {
+        return output(&o, opera::batch::bindings(&f, o.command == "rust")?);
+    }
+    if o.command == "equiv"
+        || ((o.verified || session.certify_build || !o.contracts.is_empty())
+            && (batch
+                || matches!(
+                    o.command.as_str(),
+                    "obj" | "build" | "x86" | "c" | "ptx" | "cubin" | "sass" | "verilog"
+                )))
+    {
+        if session.checked.is_none() {
+            let checked = tenet::backends_with_registers(&p, &f, !o.no_opt)?;
+            checked.proof.verify()?;
+            session.checked = Some(checked);
+        }
+        let checked = session.checked.as_ref().ok_or("certificate unavailable")?;
+        if matches!(o.command.as_str(), "ptx" | "cubin" | "sass") {
+            if o.command != "ptx" {
+                eprintln!("Lean checked the PTX. The NVIDIA assembler is trusted.");
+            }
+            return session.gpu_output(&o, checked.ptx.clone());
+        }
+        if !batch {
+            return verified_output(&o, checked);
+        }
+    }
+    if batch {
+        let ptx = if let Some(checked) = &session.checked {
+            eprintln!("Lean checked the PTX. The NVIDIA assembler and host wrapper are trusted.");
+            checked.ptx.clone()
+        } else {
+            emit::cuda(&f)?
+        };
+        let image = session.assemble(&o, ptx)?;
+        let source = opera::batch::host(&f, image, o.command == "build")?;
+        return opera::gpu_artifact(&o, &source);
+    }
+    if o.command == "obj" {
+        return opera::object(&o, &f);
+    }
+    if o.command == "c" {
+        return output(&o, emit::c(&f)?);
+    }
+    if matches!(o.command.as_str(), "lib" | "header" | "rust") {
+        if o.verified || !o.contracts.is_empty() {
+            return Err("the external ABI toolchain is outside verified scalar builds".into());
+        }
+        let lib = ffi::bindings(&f)?;
+        return match o.command.as_str() {
+            "lib" => opera::artifact(&o, &lib.c),
+            "rust" => output(&o, lib.rust),
+            _ => output(&o, lib.header),
+        };
+    }
+    if o.command == "verilog" {
+        return output(&o, emit::verilog(&f)?);
+    }
+    if matches!(o.command.as_str(), "ptx" | "cubin" | "sass") {
+        return session.gpu_output(&o, emit::cuda(&f)?);
+    }
+    if o.command == "build" || o.command == "x86" {
+        let path = o.output.as_deref().ok_or("expected -o output file")?;
+        if o.command == "x86" {
+            let bytes = if o.no_opt {
+                native::stack_body(&f)?
+            } else {
+                native::body(&f)?
+            };
+            return write_file(path, &bytes, false);
+        }
+        let target = match opera::target(&o) {
+            "wasm" => return write_file(path, &emit::wasm(&f)?, false),
+            "macos-arm64" | "macos-x64" => {
+                return opera::artifact(&o, &ffi::scalar_executable(&f)?)
+            }
+            "linux-x64" => native::Target::Linux,
+            "windows-x64" => native::Target::Windows,
+            _ => return Err("choose --target linux-x64 or windows-x64".into()),
+        };
+        return write_file(
+            path,
+            &native::executable_with_registers(&f, target, !o.no_opt)?,
+            true,
+        );
+    }
+    if o.command == "net" {
+        return output(&o, mir::dump(&f)?);
+    }
+    let (v, stats) = mir::reduce_with_stats(&f, &o.words()?)?;
+    if o.stats {
+        eprintln!("{stats:?}");
+    }
+    Ok(v.to_string())
+}
+
+pub fn main(tool: Tool) -> ExitCode {
+    match run(tool) {
+        Ok(text) => match write!(
+            io::stdout().lock(),
+            "{text}{}",
+            if text.ends_with('\n') { "" } else { "\n" }
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        },
+        Err(e) => {
+            let _ = writeln!(io::stderr().lock(), "{}: {e}", tool.name());
+            ExitCode::FAILURE
+        }
+    }
+}

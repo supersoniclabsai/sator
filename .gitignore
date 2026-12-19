@@ -1,0 +1,9 @@
+/target/
+build/
+/references/
+/.lake/
+*.olean
+*.ilean
+*.olean.*
+*.ir
+__pycache__/

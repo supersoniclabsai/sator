@@ -1,0 +1,341 @@
+<h1 align="center"><img src="media/sator.png" width="100%" alt="SATOR by Supersonic Labs"></h1>
+
+SATOR is an experimental language for software and digital circuits. A pure function can produce a native executable, a WebAssembly module and combinational Verilog. You can specify a law separately and ask TENET to check it with Lean.
+
+[Quick start](#quick-start) · [Benchmarks](#cpu-benchmarks) · [Interaction nets](#interaction-nets) · [Bit masks](#bit-masks-and-comparisons) · [Proofs and circuits](#proofs-and-circuits) · [CPU and GPU kernels](#parallel-kernels) · [Tensors](#tensors) · [Services and libraries](#services-and-libraries) · [Research](research/README.md)
+
+## Quick start
+
+Start on Linux x86-64, Windows x64 or macOS with Git and a recent stable [Rust toolchain](https://rustup.rs/). Put Cargo's bin directory on your `PATH`. The first build works without Lean or a GPU.
+
+```sh
+git clone https://github.com/supersoniclabsai/sator.git
+cd sator
+cargo install --path . --locked
+opera check
+sator run
+opera build
+```
+
+`sator run` evaluates the net and prints **42**. To run the native executable, use `./build/soma` on Linux or macOS, or `.\build\soma.exe` on Windows. Both print **42**. The build also produces a native object, `soma.wasm` and `soma.v`.
+
+| Component | Role | Try it |
+| --- | --- | --- |
+| [SATOR](examples/soma.sator) | Language and command line | `sator run` |
+| [TENET](src/tenet.rs) | Proof checker backed by Lean | `tenet prove examples/adder` |
+| [OPERA](src/cli/opera.rs) | Compiler | `opera build` |
+| [ROTAS](src/kernel/rotas.rs) | Parallel kernel runtime | `ROTAS_THREADS=4 sator run examples/recursive_sum.sator` |
+| [AREPO](src/cli/arepo.rs) | Local package manager | `arepo list` |
+
+Create a local package with `arepo new demo`. Run `arepo list demo` to see its resolved sources, then `arepo check demo` and `arepo build demo`. AREPO resolves local `require` declarations inside the package root. There is no remote registry yet.
+
+On macOS, OPERA compiles ordinary scalar executables through Clang. For a verified executable choose `--target linux-x64` or `--target windows-x64`. The macOS toolchain falls outside the native proof.
+
+## CPU benchmarks
+
+These are historical measurements from before the current toolchain and naming changes. The archived samples use the current labels for readability. They do not measure this checkout.
+
+How long does the same loop take with one worker and with four? Each [kernel](benchmarks/kernels.sator) visits 2,097,152 rows and performs 128 steps per row. Bars show median elapsed time in milliseconds. The moving dots show the 12 individual runs. Each workload uses the same scale for both worker counts. Shorter bars are faster.
+
+<p align="center">
+  <img src="media/benchmark.gif" width="900" alt="CPU process times for SATOR, C, Rust and Go with one and four workers. The table below gives all median times for dot products, nearest point search and damped springs.">
+</p>
+
+**Median process time in milliseconds** on an Intel Xeon Platinum 8488C running Linux.
+
+| CPU workload | Workers | SATOR | C | Rust | Go |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 8-bit dot products | 1 | 97.4 | 216.6 | 120.4 | 327.8 |
+| 8-bit dot products | 4 | 22.9 | 55.1 | 31.0 | 80.7 |
+| Nearest point in 2D | 1 | 223.3 | 324.5 | 297.6 | 510.2 |
+| Nearest point in 2D | 4 | 48.9 | 80.8 | 75.6 | 128.9 |
+| Damped springs | 1 | 967.1 | 969.6 | 964.0 | 965.4 |
+| Damped springs | 4 | 247.0 | 245.2 | 244.4 | 246.3 |
+
+Two warmup rounds preceded 12 timed rounds in balanced order across three seeds. Timing includes startup, computation and output. Compilation and [checksum validation](benchmarks/oracle.py) run outside the timer.
+
+SATOR recorded the lowest medians for dot products and nearest point search at both worker counts. The spring medians were within 1.1% of each other at each worker count.
+
+SATOR compiles these CPU kernels through `rustc`. The other implementations use C with GCC and OpenMP, handwritten Rust and Go. These measurements cover three numerical workloads on one machine. Small differences can change between runs.
+
+[Reproduce the benchmark](benchmarks/README.md#reproduce) · [Read the measurement protocol](benchmarks/README.md#measurement-protocol) · [Inspect every sample](benchmarks/results.json)
+
+## Projects and targets
+
+The project file is [sator.sator](sator.sator). Its build block declares what to produce without running shell commands.
+
+```ruby
+build do
+  name "soma"
+  version "0.1.0"
+  source "examples/soma.sator"
+  emit :binary, :object, :wasm, :verilog
+end
+```
+
+`sator build` looks for `sator.sator`, then `main.sator`. Pass a directory to build another project. An explicit source path such as `sator build main.sator` bypasses the directory's manifest and its proof settings. Put `require "math"` at the top of a file to load a local `math.sator`. See [build settings](research/build.md) for contracts, targets and output names.
+
+To cross-compile a pure scalar function, choose the target directly. The compiler writes these formats itself. Each explicit `-o` path must be new.
+
+```sh
+sator build examples/soma.sator --target linux-x64 -o soma-linux
+sator build examples/soma.sator --target windows-x64 -o soma.exe
+sator build examples/soma.sator --target wasm -o soma.wasm
+```
+
+Use `def` for pure scalar functions, `net def` for recursion and closures, and `kernel def` for array programs and parallel loops. Each example below is a separate module. Run `sator help tools` to explore the compiler stages.
+
+## Interaction nets
+
+The [starter program](examples/soma.sator) adds two unsigned words. If the sum wraps below the first input, the function returns the largest `U32`. The law expresses a property of every input pair.
+
+```ruby
+def soma_saturada(a : U32, b : U32) : U32
+  total = a + b
+  if total < a
+    4294967295
+  else
+    total
+  end
+end
+
+def main() : U32
+  soma_saturada(40, 2)
+end
+
+law soma_nao_diminui(a : U32, b : U32)
+  soma_saturada(a, b) >= a
+end
+```
+
+Each wire has one consumer. When the program needs a value twice, a copy node supplies two wires. Here `a` feeds the addition and the overflow test. The switch chooses the result.
+
+<p align="center">
+  <img src="media/net.gif" width="900" alt="The net copies 40, adds 2 and compares 42 with 40. The false branch of the switch returns 42.">
+</p>
+
+```sh
+sator run examples/soma.sator --entry soma_saturada -- 4294967295 1
+sator net examples/soma.sator --no-opt
+sator net examples/soma.sator
+sator asm examples/soma.sator -o soma.sasm
+sator run soma.sasm
+```
+
+The first command prints `4294967295`. The next two show the work behind `main` before and after optimization. Both inputs are constants, so the whole call folds to one word, `42`. Inspect `soma.sasm` to see the [assembly](research/assembly.md). Use `sator link` to [link modules](research/link.md) with explicit imports and exports.
+
+Scalar methods use `Bool` and [unsigned words](research/widths.md) from `U1` to `U32`. Arithmetic wraps at the declared width. The x86-64 backend keeps live values in registers when possible and spills others into a private stack frame. The [allocator](src/native/reg.rs) can combine a comparison and its only switch into a compare and conditional move.
+
+### Bit masks and comparisons
+
+SATOR can remove a branch even when both inputs arrive at runtime. Save this as `infer.sator`.
+
+```ruby
+def main(x : U32, y : U32) : U32
+  offset = (x & 15) * 4
+  if offset <= (y | 60)
+    offset & 63
+  else
+    0
+  end
+end
+```
+
+```sh
+sator net infer.sator --no-opt
+sator net infer.sator
+sator run infer.sator -- 255 0
+sator build infer.sator
+```
+
+`x & 15` keeps four bits, so `offset` ranges from 0 to 60 in steps of four. Setting the bits in `y | 60` makes it at least 60. The comparison always holds, and every possible bit of `offset` already fits in `63`. The optimized net keeps just the first AND and the multiply. It still accepts both arguments. The example prints **60**, right at the shared boundary. Changing `<=` to `<` makes that case return zero. See [how SATOR infers these bounds](research/inference.md).
+
+### Recursion and functions
+
+Use `net def` for recursive calls and first-class functions. Save this as `factorial.sator`. Only the selected branch runs, so recursion stops at zero.
+
+```ruby
+net def factorial(n : U32) : U32
+  if n == 0
+    1
+  else
+    n * factorial(n - 1)
+  end
+end
+```
+
+```sh
+sator run factorial.sator --entry factorial --steps 1000 --nodes 1000 -- 6
+sator asm factorial.sator -o factorial.sasm
+sator reduce factorial.sasm --entry factorial -- 6
+sator build factorial.sator --entry factorial -o fact
+./fact 6
+```
+
+Each execution returns `720`. The [recursive runtime](research/dynamic.md) supports unary word functions and closures. It schedules calls on a work queue. Exhausting the step or node budget returns an error. The defaults are 1,048,576 interactions and 8,192 nodes. The [standalone build](research/dynamic-aot.md) uses `rustc`.
+
+### Memory and ownership
+
+The net runtimes reclaim storage without a tracing garbage collector. A [prepared scalar net](src/mir/net/prepared.rs) reuses a scratch slot after its last read. A recursive call graph lives in an [arena](src/arena.rs) owned by one execution. Handles carry a region and a generation, so a stale handle fails even after the runtime reuses its slot. See [ownership and reclamation](research/ownership.md) for the model and its limits.
+
+## Proofs and circuits
+
+Install [Lean](https://lean-lang.org/install/) at the version pinned in [lean-toolchain](lean-toolchain). Ensure `lean --version` reports **4.36.0**. SATOR runs Lean in a temporary directory. With Elan, run `export SATOR_LEAN="$(elan which lean)"` from the checkout in a POSIX shell to keep that version selected.
+
+<p align="center">
+  <img src="media/carry.gif" width="900" alt="Adding 15 and 1 propagates a carry through all four bits and returns 16.">
+</p>
+
+The [four-bit adder](examples/adder/ripple.sator) computes its result one carry at a time. A separate [contract](examples/adder/spec.sator) states the answer using five-bit arithmetic.
+
+```ruby
+law sum(x : U4, y : U4, cin : U1)
+  ripple(x, y, cin) == U5(x) + U5(y) + U5(cin)
+end
+```
+
+```sh
+sator prove examples/soma.sator
+tenet prove examples/adder
+sator run examples/adder -- 15 1 0
+opera build examples/adder --target linux-x64
+```
+
+The result is **16**. The law covers all 16 × 16 × 2 input combinations. `U1` through `U32` keep the low bits at the declared width. Widening the operands to `U5` before adding preserves the final carry.
+
+The [adder project](examples/adder/sator.sator) declares `verify`. Its build checks the law and the scalar backend certificate before publishing the executable, object, Wasm, Verilog, PTX and proof files in `examples/adder/build/`. The combinational Verilog module `st_ripple` uses 32-bit ports and masks the narrow inputs. FPGA synthesis and timing analysis are separate steps. See the [truth table tests](tests/truth_tables.rs).
+
+### What Lean checks
+
+| Command | Purpose |
+| --- | --- |
+| `sator check` | Check syntax, names and types. Laws remain unproved. |
+| `sator prove` | Prove declared laws and scalar fusion obligations, or the obligations of a physical theory. |
+| `sator equiv` | Check the [scalar translation certificate](research/byte-equivalence.md) for the selected method. |
+| `sator certificate` | Write the certificate for inspection without checking it. |
+| `sator build --verified` | Require the scalar laws and translation certificate to pass before writing the build. |
+
+Run `sator equiv infer.sator -o infer.lean` to check the optimization above and save the proof. The [certificate](proof/Artifacts.lean) starts from a linked, call-free scalar method and checks two distinct claims.
+
+- **Same result for every valid input.** The original and optimized methods agree with the modeled backends on four result bytes in little-endian order. A Boolean encodes as zero or one. For x86-64, Lean [decodes the instructions](proof/RegisterBytes.lean) after [register allocation](research/registers.md), including stack spills. It checks the scalar body, the [private frame](proof/FrameSafety.lean) and the modeled [System V and Windows calling conventions](proof/Calling.lean).
+- **Exact bytes within each format.** A second emitter in Lean reconstructs complete ELF and COFF [objects](proof/ObjectBytes.lean) (`.o` and `.obj`), Linux ELF and Windows PE [executables](proof/Startup.lean), the [WebAssembly module](proof/WasmBytes.lean) and the [C, PTX and Verilog text](proof/TextBytes.lean). It compares every byte with the compiler output for that same format, including file headers and padding.
+
+The byte checks include startup and I/O code. The native execution proof stops at the scalar body and its modeled ABI. The loader, OS calls and actual I/O remain outside that proof. So do the source parser, external compilers and assemblers, linkers, drivers and physical hardware.
+
+The current [proof generator](src/tenet/backends.rs) rejects a method if its parameter count plus the instruction counts of both schedules exceeds 512. The scalar certificate gives no general guarantee for foreign code, recursive nets, services or floating-point kernels. See the [evidence policy](research/README.md#evidence-policy).
+
+### Physical laws
+
+In [capacitor.sator](examples/capacitor.sator), stored energy is `c × v² / 2`. Halving the voltage leaves a quarter of the energy. The checker tracks dimensions and generates obligations for the assumptions, witnesses, domains and conclusion. The deduction depends on the stated [physical model](research/physics.md).
+
+Physical theories also need the pinned [Mathlib](lakefile.toml) environment. From the checkout, run the following once to fetch it and then check the law.
+
+```sh
+lake update
+lake exe cache get
+lake env sator prove examples/capacitor.sator
+```
+
+## Parallel kernels
+
+A `kernel def` can use loops, arrays, tuples and mutable local state. The [borrow checker](research/kernel-hir.md) allows shared reads through `Array(T)` and requires exclusive access for `Mut(T)`. Parallel workers receive an index and read-only inputs. Here `par_sum` evaluates `term` at each index from 0 through 4095 and adds the results modulo 2³². Save this as `series.sator`.
+
+```ruby
+kernel def term(i : U32) : U32
+  return i + 1
+end
+
+kernel def main() : U32
+  return par_sum(4096, term)
+end
+```
+
+```sh
+sator run series.sator
+sator build series.sator -o series
+./series
+```
+
+Both executions print **8390656**. The CPU backend translates kernels to Rust and invokes `rustc`. Use `par_map` for an array of results or `par_sum` for a wrapping `U32` sum. Workers own disjoint output chunks. The compiler can [group four independent inputs](proof/Dispatch.lean) while keeping the operations within each input in order.
+
+Set `ROTAS_THREADS` from 1 to 256 to cap the [CPU worker count](research/threading.md). By default the runtime uses available parallelism up to 256. Nested maps run locally, and small jobs like this sum can run on one worker.
+
+### Binary64 and recursive sums
+
+Use `F64` in kernel parameters, results, tuples and buffers. Write `1.0000000000000002f64` to parse directly at binary64 precision. Unsuffixed decimal literals are `F32`. Use `double(x)` to widen a `U32` or `F32`, `float(x)` to narrow and `word(x)` for a saturating conversion to `U32`. Mixed-width arithmetic requires an explicit conversion. `as_double(lo, hi)` reconstructs a value from two words. `bits_lo` and `bits_hi` expose its bits, with NaNs normalized to `0x7ff8000000000000`. GPU workers store two words per double. Floating-point remainder is CPU-only. The tensor dialect still uses `F32`.
+
+```sh
+sator run examples/f64.sator
+opera ptx examples/f64.sator -o f64.ptx
+sator run examples/recursive_sum.sator
+```
+
+The [precision example](examples/f64.sator) returns 65537. The [recursive example](examples/recursive_sum.sator) returns 2147778563. OPERA recognizes a balanced sum over a wrapping `U32` interval, preserves the original base case and dispatches independent leaves with ROTAS. The [Lean proof](proof/RecursiveSum.lean) covers the split and reordered modular sum for total leaf functions. The [compiler pass](src/kernel/recursive.rs) only matches the exact split, addition and unchanged read-only captures. Other recursive calls stay sequential on the CPU.
+
+### Direct GPU assembly
+
+Use the same file to target an NVIDIA GPU. Device workers require bounded private storage, read-only inputs and a call graph without recursion or nested parallel launches.
+
+```sh
+sator ptx series.sator -o series.ptx
+sator cubin series.sator -o series.cubin
+sator build series.sator --target cuda -o series-gpu
+```
+
+SATOR emits [PTX directly](research/worker-ptx.md) on the CPU. `ptxas` assembles the device image. The [host executable](research/worker-host.md) embeds that image and loads it through the CUDA Driver API. The `sator sass` command uses `nvdisasm` to inspect assembled instructions.
+
+On Linux the GPU build needs a C++17 compiler, CUDA headers, `ptxas` on your `PATH` and the driver library. Set `CUDA_HOME` to the toolkit directory. Running the executable requires a GPU compatible with the assembled image. The default target is `sm_75`. Set `gpu :sm_80` in a build block to target SM 8.0, for example.
+
+For eligible private arrays, SATOR [packs values](research/compact-buffers.md) into one or sixteen bits when it can bound every write. The host can also [download results directly](research/host-download.md) into a destination buffer. For many inputs to one pure function, see [scalar batches](research/scalar-gpu.md).
+
+## Tensors
+
+Save the following as `layer.sator`. The compiler checks the matrix dimensions before execution. The layer multiplies the input by the weights, adds the bias and applies ReLU.
+
+```ruby
+def layer(x : Tensor(F32, 1, 2), w : Tensor(F32, 2, 2), b : Tensor(F32, 1, 2)) : Tensor(F32, 1, 2)
+  relu(add(matmul(x, w), b))
+end
+```
+
+```sh
+sator tensor layer.sator -- 2,-1 3,1,2,4 1,0
+sator ptx layer.sator -o layer.ptx
+sator lib layer.sator --target cuda -o liblayer.so
+```
+
+Each argument is one row-major tensor. The output is **`5,0`**. [Tensor methods](research/tensors.md) support fixed two-dimensional `F32` shapes, broadcasting, transpose and row or column sums. The [PTX backend](research/tensor-ptx.md) can fuse this layer while rounding multiplication and addition separately. The [CUDA library](research/tensor-driver.md) exposes a host C interface.
+
+## Services and libraries
+
+Save this as `api.sator`. The route binds query fields by name to typed arguments.
+
+```ruby
+get "/sum" => sum
+
+def sum(x : U32, y : U32) : U32
+  x + y
+end
+```
+
+Run `sator serve api.sator` and request `http://127.0.0.1:8080/sum?x=40&y=2`. The response is `{"result":42}`. GET reads the query string. POST accepts form-encoded fields up to a 64 KiB body. Use `sator build api.sator -o sum-server` for a standalone [HTTP service](research/service-build.md) built with `rustc`. See [request limits](research/backend.md) before deployment.
+
+To call SATOR from C or Rust, generate a header, Rust bindings and a shared library. These Linux commands export `st_soma_saturada`.
+
+```sh
+sator header examples/soma.sator --entry soma_saturada -o soma.h
+sator rust examples/soma.sator --entry soma_saturada -o soma.rs
+sator lib examples/soma.sator --entry soma_saturada -o libsoma.so
+```
+
+Shared libraries require a C toolchain for the target. The driver supports `.so` on Linux, `.dll` on Windows and `.dylib` on macOS. To call existing code from SATOR, declare `extern c` or `extern rust` functions with a C ABI and supply trusted objects with `--link`. Use `extern sator` for a [typed scalar object](research/objects.md). See [foreign calls and exports](research/interop.md) for the ABI and safety requirements.
+
+## Development
+
+```sh
+cargo test --locked
+python3 tools/proofs.py --core
+lake env python3 tools/proofs.py
+```
+
+The Rust crate forbids `unsafe` code. Generated foreign bindings and externally linked objects require their own review. The [audit tool](tools/proofs.py) checks theorem dependencies. Use `--core` for Lean-only modules or the Lake environment for the full audit. Browse [research](research/README.md), [compiler sources](src/), [tests](tests/) and [examples](examples/) to follow a feature from design to execution.

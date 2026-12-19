@@ -1,0 +1,195 @@
+//! Bounded source and inferred kernel types.
+
+use super::{Cursor, Result, Token, Ty};
+
+pub(super) const MAX_FIELDS: usize = 12;
+const MAX_TYPE_DEPTH: usize = 8;
+const MAX_TYPE_SIZE: usize = 128;
+
+pub(super) fn builtin(s: &str) -> bool {
+    matches!(
+        s,
+        "buffer"
+            | "len"
+            | "pack"
+            | "float"
+            | "double"
+            | "bits_lo"
+            | "bits_hi"
+            | "as_double"
+            | "word"
+            | "bits"
+            | "as_float"
+            | "abs"
+            | "sqrt"
+            | "min"
+            | "max"
+            | "select"
+            | "par_map"
+            | "par_sum"
+            | "swap"
+    )
+}
+
+pub(super) fn name<'a>(input: &mut Cursor<'a>) -> Result<Token<'a>> {
+    let text = input.peek().text;
+    if builtin(text)
+        || matches!(
+            text,
+            "F32"
+                | "F64"
+                | "Unit"
+                | "Tuple"
+                | "Array"
+                | "Mut"
+                | "kernel"
+                | "for"
+                | "in"
+                | "while"
+                | "return"
+                | "continue"
+                | "break"
+        )
+    {
+        return input.fail("reserved kernel identifier");
+    }
+    if text.len() > 128 {
+        return input.fail("kernel identifier exceeds 128 bytes");
+    }
+    input.name()
+}
+
+pub(super) fn numeric(t: &Ty) -> bool {
+    matches!(t, Ty::U32 | Ty::F32 | Ty::F64)
+}
+
+// A tuple contains only scalar or tuple elements. No hidden borrows.
+pub(super) fn copyable(t: &Ty) -> bool {
+    matches!(t, Ty::U32 | Ty::F32 | Ty::F64 | Ty::Bool | Ty::Tuple(_))
+}
+
+pub(super) fn array(t: &Ty) -> Option<&Ty> {
+    match t {
+        Ty::Mut(element) | Ty::Array(element) => Some(element),
+        _ => None,
+    }
+}
+
+pub(super) fn weight(ty: &Ty) -> Result<usize> {
+    fn walk(t: &Ty, depth: usize, left: &mut usize) -> Result<()> {
+        if depth > MAX_TYPE_DEPTH || *left == 0 {
+            return Err("kernel type size or depth limit exceeded".into());
+        }
+        *left -= 1;
+        match t {
+            Ty::Tuple(fields) => {
+                for part in fields {
+                    walk(part, depth + 1, left)?;
+                }
+            }
+            Ty::Array(element) | Ty::Mut(element) => walk(element, depth + 1, left)?,
+            _ => {}
+        }
+        Ok(())
+    }
+    let mut left = MAX_TYPE_SIZE;
+    walk(ty, 1, &mut left)?;
+    Ok(MAX_TYPE_SIZE - left)
+}
+
+fn read(input: &mut Cursor<'_>, depth: usize) -> Result<Ty> {
+    if depth >= MAX_TYPE_DEPTH {
+        return input.fail("kernel type nesting limit exceeded");
+    }
+    let token = input.next();
+    match token.text {
+        "U32" => Ok(Ty::U32),
+        "F32" => Ok(Ty::F32),
+        "F64" => Ok(Ty::F64),
+        "Bool" => Ok(Ty::Bool),
+        "Unit" if depth == 0 => Ok(Ty::Unit),
+        "Tuple" => {
+            input.require("(")?;
+            let mut fields = Vec::new();
+            loop {
+                if fields.len() >= MAX_FIELDS {
+                    return input.fail("tuple exceeds 12 fields");
+                }
+                let field = read(input, depth + 1)?;
+                if !copyable(&field) {
+                    return input.fail("tuple elements must be copyable");
+                }
+                fields.push(field);
+                if input.take(")") {
+                    break;
+                }
+                input.require(",")?;
+            }
+            if fields.len() < 2 {
+                return input.fail("tuple requires at least two fields");
+            }
+            Ok(Ty::Tuple(fields))
+        }
+        "Array" | "Mut" => {
+            if token.text == "Mut" && depth != 0 {
+                return Err(input
+                    .source
+                    .error(token.pos, "Mut is only valid as a parameter"));
+            }
+            input.require("(")?;
+            let element = Box::new(read(input, depth + 1)?);
+            input.require(")")?;
+            Ok(if token.text == "Mut" {
+                Ty::Mut(element)
+            } else {
+                Ty::Array(element)
+            })
+        }
+        _ => Err(input.source.error(token.pos, "expected a kernel type")),
+    }
+}
+
+pub(super) fn annotation(input: &mut Cursor<'_>, result: bool) -> Result<Ty> {
+    input.require(":")?;
+    let pos = input.peek().pos;
+    let ty = read(input, 0)?;
+    if result && matches!(ty, Ty::Mut(_)) {
+        return Err(input.source.error(pos, "cannot return a mutable slice"));
+    }
+    if !result && ty == Ty::Unit {
+        return Err(input.source.error(pos, "Unit is only a result type"));
+    }
+    weight(&ty).map_err(|e| input.source.error(pos, e))?;
+    Ok(ty)
+}
+
+pub(super) fn precedence(op: &str) -> Option<u8> {
+    Some(match op {
+        "||" => 1,
+        "&&" => 2,
+        "|" => 3,
+        "^" => 4,
+        "&" => 5,
+        "==" | "!=" => 6,
+        "<" | ">" | "<=" | ">=" => 7,
+        "<<" | ">>" => 8,
+        "+" | "-" => 9,
+        "*" | "/" | "%" => 10,
+        _ => return None,
+    })
+}
+
+pub(super) fn binary(op: &str, l: &Ty, r: &Ty) -> Option<Ty> {
+    if l != r {
+        return None;
+    }
+    match op {
+        "||" | "&&" if *l == Ty::Bool => Some(Ty::Bool),
+        "|" | "^" | "&" if matches!(l, Ty::Bool | Ty::U32) => Some(l.clone()),
+        "==" | "!=" if numeric(l) || *l == Ty::Bool => Some(Ty::Bool),
+        "<" | ">" | "<=" | ">=" if numeric(l) => Some(Ty::Bool),
+        "<<" | ">>" if *l == Ty::U32 => Some(Ty::U32),
+        "+" | "-" | "*" | "/" | "%" if numeric(l) => Some(l.clone()),
+        _ => None,
+    }
+}

@@ -1,0 +1,74 @@
+def short(a:U32,b:U32,c:U32,d:U32,e:U32,f:U32):U32
+  low = f * 4294967168
+  wide = e * 4294967167
+  q = d < 4294967295
+  r = q ^ (low > wide)
+  x = (a | b) & c
+  if r
+    x
+  else
+    wide
+  end
+end
+
+def swapped(a:U32,b:U32,c:U32):U32
+  x = a - 128
+  y = b + 127
+  z = x ^ y
+  if x < c
+    z
+  else
+    4294967295
+  end
+end
+
+def choices(a:U32,b:U32,c:Bool):U32
+  u = if c
+    a
+  else
+    b
+  end
+  v = if 123 >= a
+    200
+  else
+    b
+  end
+  if v == u
+    v
+  else
+    b
+  end
+end
+
+def pressure(a:U32,b:U32,c:U32,d:U32,e:U32,f:U32,g:U32):U32
+  a + b + c + d + e + f + g
+end
+
+def spill(x:U32):U32
+  a = x * 3
+  b = x * 5
+  c = x * 7
+  d = x * 11
+  e = x * 13
+  f = x * 17
+  g = x * 19
+  h = x * 23
+  pick = if g < h
+    f
+  else
+    e
+  end
+  ((a + b) ^ (c + d)) + ((e ^ f) + (g ^ h)) + (pick ^ a)
+end
+
+def predicate(a:U32,b:U32,c:U32,d:U32,e:U32,f:U32):Bool
+  (f >= 128) & (d != e) | ((a == c) ^ (b <= d))
+end
+
+def positions(a:Bool,b:U32,c:U32,d:U32,e:Bool,f:U32,g:U32,h:Bool,i:U32):U32
+  if (a ^ e) ^ h
+    b + i
+  else
+    g
+  end
+end

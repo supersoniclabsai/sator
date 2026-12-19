@@ -1,0 +1,17 @@
+# One ULP at 1.0 in binary64. Rounding through F32 would give zero.
+kernel def term(i: U32, offset: F64): Tuple(U32, F64)
+  x = double(i) + offset
+  return pack(i, sqrt(x * x) / 2.0f64)
+end
+
+kernel def read_term(i: U32, data: Array(Tuple(U32, F64))): U32
+  item = data[i]
+  return word(max(0.0f64, item.1 * 2.0f64 - double(item.0)))
+end
+
+kernel def main(): U32
+  delta = 1.0000000000000002f64 - 1.0f64
+  offset = delta * 4503599627370496.0f64
+  values = par_map(65537, term, offset)
+  return par_sum(65537, read_term, values)
+end

@@ -1,0 +1,92 @@
+//! Structured kernels for stateful loops with owned buffers. See Kernel.lean.
+//! Only the checked trees below may be passed to the host code generator.
+use std::collections::HashMap;
+type Result<T> = std::result::Result<T, String>;
+
+mod cuda;
+mod parse;
+mod recursive;
+mod rust;
+pub use parse::parse;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Ty {
+    U32,
+    F32,
+    F64,
+    Bool,
+    Unit,
+    Tuple(Vec<Ty>),
+    Array(Box<Ty>),
+    Mut(Box<Ty>),
+}
+
+#[derive(Clone, Debug)]
+struct Expr {
+    ty: Ty,
+    kind: Node,
+}
+
+#[derive(Clone, Debug)]
+enum Node {
+    Word(u32),
+    Float(f32),
+    Double(f64),
+    Bool(bool),
+    Var(String),
+    Unary(String, Box<Expr>),
+    Binary(String, Box<Expr>, Box<Expr>),
+    Index(Box<Expr>, Box<Expr>),
+    Field(Box<Expr>, usize),
+    Call(usize, Vec<Expr>),
+    Builtin(String, Vec<Expr>),
+    Parallel {
+        sum: bool,
+        count: Box<Expr>,
+        worker: usize,
+        args: Vec<Expr>,
+    },
+}
+
+#[derive(Clone, Debug)]
+enum Stmt {
+    Let(String, Expr),
+    Assign(Expr, Expr),
+    Eval(Expr),
+    Return(Option<Expr>),
+    If(Expr, Vec<Stmt>, Vec<Stmt>),
+    While(Expr, Vec<Stmt>),
+    For(String, Expr, Expr, Vec<Stmt>),
+    Break,
+    Continue,
+    Swap(String, String),
+}
+
+#[derive(Clone, Debug)]
+struct Function {
+    name: String,
+    params: Vec<(String, Ty)>,
+    ret: Ty,
+    body: Vec<Stmt>,
+}
+
+#[derive(Debug, Default)]
+pub struct Module {
+    functions: Vec<Function>,
+    names: HashMap<String, usize>,
+}
+
+impl Module {
+    pub fn len(&self) -> usize {
+        self.names.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.functions.is_empty()
+    }
+    fn entry(&self, name: &str) -> Result<usize> {
+        self.names
+            .get(name)
+            .copied()
+            .ok_or_else(|| format!("unknown kernel method {name}"))
+    }
+}

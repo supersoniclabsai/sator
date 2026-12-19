@@ -1,0 +1,18 @@
+[package]
+name = "sator"
+version = "0.1.0"
+default-run = "sator"
+edition = "2021"
+description = "SATOR compiler and interaction-net runtime"
+publish = false
+
+[dev-dependencies]
+httparse = "=1.10.1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
+[lints.rust]
+unsafe_code = "forbid"

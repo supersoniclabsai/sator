@@ -1,0 +1,61 @@
+# Each job visits 64 rows. Only the group sums are shared.
+kernel def dot_group(group : U32, steps : U32, seed : U32) : U32
+  total = 0
+  for lane in 0...64
+    row = (group * 64 + lane) & 65535
+    a = row * 37 + seed
+    b = (row * 13) ^ (seed >> 16)
+    score = 0
+    for j in 0...steps
+      x = ((a + j * 109) >> 3) & 255
+      y = (b + j * 47) & 255
+      score = score + x * y
+    end
+    total = total + score * (2 * row + 1)
+  end
+  return total
+end
+
+kernel def nearest_group(group : U32, steps : U32, seed : U32) : U32
+  total = 0
+  for lane in 0...64
+    row = (group * 64 + lane) & 65535
+    x = (row * 37 + seed) & 4095
+    y = (((row * 83) >> 4) ^ (seed >> 16)) & 4095
+    best = 4294967295
+    for j in 0...steps
+      dx = x - ((j * 113 + (seed >> 8)) & 4095)
+      dy = y - ((j * 67 + seed) & 4095)
+      best = min(best, dx * dx + dy * dy)
+    end
+    total = total + best * (2 * row + 1)
+  end
+  return total
+end
+
+kernel def spring_group(group : U32, steps : U32, seed : U32) : U32
+  total = 0
+  for lane in 0...64
+    row = (group * 64 + lane) & 65535
+    x = float((row * 17 + seed) & 65535) * 0.000030517578125 - 1.0
+    v = float(((row * 29) ^ (seed >> 16)) & 255) * 0.000244140625 - 0.03125
+    for j in 0...steps
+      v = (v - x * 0.015625) * 0.99609375
+      x = x + v
+    end
+    total = total + bits(x) * (2 * row + 1)
+  end
+  return total
+end
+
+kernel def dot(groups : U32, steps : U32, seed : U32) : U32
+  return par_sum(groups, dot_group, steps, seed)
+end
+
+kernel def nearest(groups : U32, steps : U32, seed : U32) : U32
+  return par_sum(groups, nearest_group, steps, seed)
+end
+
+kernel def spring(groups : U32, steps : U32, seed : U32) : U32
+  return par_sum(groups, spring_group, steps, seed)
+end

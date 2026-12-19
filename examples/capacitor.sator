@@ -1,0 +1,9 @@
+physics capacitor
+  given c : F witness 0.000002
+  given v : V witness 4
+  assume capacitancia : c > 0
+
+  armazenada = c * v^2 / 2
+  metade = c * (v / 2)^2 / 2
+  law energia : metade == armazenada / 4
+end

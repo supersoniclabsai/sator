@@ -1,0 +1,16 @@
+def soma_saturada(a : U32, b : U32) : U32
+  total = a + b
+  if total < a
+    4294967295
+  else
+    total
+  end
+end
+
+def main() : U32
+  soma_saturada(40, 2)
+end
+
+law soma_nao_diminui(a : U32, b : U32)
+  soma_saturada(a, b) >= a
+end

@@ -1,0 +1,417 @@
+//! Parse signatures before checking bodies. Each live name is either a
+//! value binding, an owned array, or a method parameter borrowing storage.
+//! See proof/KernelHir.lean for the loan and assignment rules.
+
+mod expr;
+#[cfg(test)]
+mod tests;
+mod types;
+
+use super::{Expr, Function, Module, Node, Result, Stmt, Ty};
+use crate::hir::lex::{kernel_tokens, Cursor, Source, Token};
+use std::collections::{HashMap, HashSet};
+use types::{annotation, array, copyable, name};
+
+const MAX_DEPTH: usize = 48;
+const MAX_ARITY: usize = 64;
+const MAX_METHODS: usize = 8192;
+const MAX_NODES: usize = 1 << 18;
+const MAX_TYPES: usize = 1 << 20;
+
+/// Check a closed group of kernel methods. Recursive calls are legal.
+pub fn parse(sources: &[(&str, &str)]) -> Result<Module> {
+    let mut files = Vec::new();
+    let mut bytes = 16 * 1024 * 1024usize;
+    let mut tokens = 1_000_000;
+    for &(file, text) in sources {
+        let source = Source { file, text };
+        bytes = bytes
+            .checked_sub(text.len())
+            .ok_or_else(|| source.error(0, "kernel group exceeds size limit"))?;
+        let stream = kernel_tokens(source, &mut tokens)?;
+        if !stream.is_empty() {
+            files.push((source, stream));
+        }
+    }
+    let mut module = Module::default();
+    let mut bodies = Vec::new();
+    let mut budget = Budget {
+        nodes: MAX_NODES,
+        types: MAX_TYPES,
+    };
+    for (source, tokens) in &files {
+        let mut input = Cursor {
+            source: *source,
+            tokens,
+        };
+        input.skip_lines();
+        while !input.tokens.is_empty() {
+            let f = signature(&mut input, &mut module)?;
+            for ty in f.params.iter().map(|p| &p.1).chain([&f.ret]) {
+                budget
+                    .charge(ty)
+                    .map_err(|e| input.source.error(input.peek().pos, e))?;
+            }
+            bodies.push(input);
+            module.functions.push(f);
+            // "kernel" is reserved and can only begin a new declaration.
+            while !matches!(input.peek().text, "kernel" | "") {
+                input.next();
+            }
+        }
+    }
+    if module.is_empty() {
+        return Err("expected at least one kernel method".into());
+    }
+    for (id, input) in bodies.into_iter().enumerate() {
+        let body = Parser::method(input, &module, id, &mut budget)?;
+        module.functions[id].body = body;
+    }
+    super::recursive::lower(&mut module);
+    Ok(module)
+}
+
+fn signature(input: &mut Cursor<'_>, module: &mut Module) -> Result<Function> {
+    input.require("kernel")?;
+    input.require("def")?;
+    if module.len() >= MAX_METHODS {
+        return input.fail("kernel method limit exceeded");
+    }
+    let id = name(input)?;
+    if module.names.insert(id.text.into(), module.len()).is_some() {
+        return Err(input
+            .source
+            .error(id.pos, format_args!("duplicate method '{}'", id.text)));
+    }
+    input.require("(")?;
+    let mut params = Vec::new();
+    let mut used = HashSet::new();
+    if !input.take(")") {
+        loop {
+            if params.len() >= MAX_ARITY {
+                return input.fail("kernel parameter limit exceeded");
+            }
+            let param = name(input)?;
+            if !used.insert(param.text) {
+                return Err(input.source.error(param.pos, "duplicate parameter"));
+            }
+            params.push((param.text.to_string(), annotation(input, false)?));
+            if input.take(")") {
+                break;
+            }
+            input.require(",")?;
+        }
+    }
+    let ret = annotation(input, true)?;
+    input.newline()?;
+    Ok(Function {
+        name: id.text.into(),
+        params,
+        ret,
+        body: Vec::new(),
+    })
+}
+
+struct Budget {
+    nodes: usize,
+    types: usize,
+}
+
+impl Budget {
+    fn charge(&mut self, ty: &Ty) -> Result<()> {
+        self.nodes = self
+            .nodes
+            .checked_sub(1)
+            .ok_or("kernel node limit exceeded")?;
+        self.types = self
+            .types
+            .checked_sub(types::weight(ty)?)
+            .ok_or("kernel type budget exceeded")?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Access {
+    Local,
+    Shared,
+    Exclusive,
+    Counter,
+}
+
+struct Binding {
+    ty: Ty,
+    access: Access,
+}
+
+struct Parser<'a, 'm> {
+    input: Cursor<'a>,
+    module: &'m Module,
+    ret: &'m Ty,
+    budget: &'m mut Budget,
+    locals: HashMap<String, Binding>,
+    scope: Vec<String>,
+    loans: Vec<(String, bool)>,
+}
+
+fn root(x: &Expr) -> Option<&str> {
+    match &x.kind {
+        Node::Var(key) => Some(key),
+        Node::Index(base, _) => root(base),
+        _ => None,
+    }
+}
+
+// Array results of these operations are fresh and owned. A slice or an
+// indexed row cannot be silently copied out into a new binding.
+fn fresh(x: &Expr) -> bool {
+    matches!(
+        x.kind,
+        Node::Call(..) | Node::Parallel { .. } | Node::Builtin(..)
+    )
+}
+
+fn exits(stmts: &[Stmt]) -> bool {
+    matches!(
+        stmts.last(),
+        Some(Stmt::Return(_) | Stmt::Break | Stmt::Continue)
+    ) || matches!(stmts.last(), Some(Stmt::If(_, yes, no)) if exits(yes) && exits(no))
+}
+
+impl<'a, 'm> Parser<'a, 'm> {
+    fn method(
+        input: Cursor<'a>,
+        module: &'m Module,
+        id: usize,
+        budget: &'m mut Budget,
+    ) -> Result<Vec<Stmt>> {
+        let method = &module.functions[id];
+        let mut parser = Self {
+            input,
+            module,
+            budget,
+            ret: &method.ret,
+            locals: HashMap::new(),
+            scope: Vec::new(),
+            loans: Vec::new(),
+        };
+        for (key, ty) in &method.params {
+            let access = match ty {
+                Ty::Array(_) => Access::Shared,
+                Ty::Mut(_) => Access::Exclusive,
+                _ => Access::Local,
+            };
+            parser.declare(key, ty.clone(), access);
+        }
+        let body = parser.block(0, false)?;
+        if method.ret != Ty::Unit && !exits(&body) {
+            return parser
+                .input
+                .fail("kernel method may finish without a return value");
+        }
+        parser.input.require("end")?;
+        if !parser.input.tokens.is_empty() {
+            parser.input.newline()?;
+            if !matches!(parser.input.peek().text, "" | "kernel") {
+                return parser.input.fail("unexpected text after 'end'");
+            }
+        }
+        Ok(body)
+    }
+
+    fn declare(&mut self, key: &str, ty: Ty, access: Access) {
+        self.locals.insert(key.into(), Binding { ty, access });
+        self.scope.push(key.into());
+    }
+
+    fn leave(&mut self, mark: usize) {
+        for key in self.scope.drain(mark..) {
+            self.locals.remove(&key);
+        }
+    }
+
+    fn block(&mut self, depth: usize, in_loop: bool) -> Result<Vec<Stmt>> {
+        if depth >= MAX_DEPTH {
+            return self.input.fail("kernel block nesting limit exceeded");
+        }
+        let mark = self.scope.len();
+        let mut statements = Vec::new();
+        while !matches!(self.input.peek().text, "" | "else" | "end") {
+            if exits(&statements) {
+                return self.input.fail("unreachable statement");
+            }
+            self.budget
+                .charge(&Ty::Unit)
+                .map_err(|e| self.input.source.error(self.input.peek().pos, e))?;
+            statements.push(self.statement(depth, in_loop)?);
+            self.input.newline()?;
+        }
+        self.leave(mark);
+        Ok(statements)
+    }
+
+    fn statement(&mut self, depth: usize, in_loop: bool) -> Result<Stmt> {
+        let token = self.input.peek();
+        match token.text {
+            "return" => {
+                self.input.next();
+                if self.ret == &Ty::Unit && self.input.peek().text == "\n" {
+                    return Ok(Stmt::Return(None));
+                }
+                let value = self.expression()?;
+                if &value.ty != self.ret {
+                    return Err(self.input.source.error(
+                        token.pos,
+                        format_args!("expected return type {:?}, found {:?}", self.ret, value.ty),
+                    ));
+                }
+                if array(&value.ty).is_some()
+                    && !fresh(&value)
+                    && !matches!(&value.kind, Node::Var(key) if self.locals[key].access == Access::Local)
+                {
+                    return Err(self
+                        .input
+                        .source
+                        .error(token.pos, "cannot return borrowed array storage"));
+                }
+                Ok(Stmt::Return(Some(value)))
+            }
+            "if" | "while" => {
+                self.input.next();
+                let cond = self.required(Ty::Bool)?;
+                self.input.newline()?;
+                let first = self.block(depth + 1, in_loop || token.text == "while")?;
+                if token.text == "while" {
+                    self.input.require("end")?;
+                    return Ok(Stmt::While(cond, first));
+                }
+                let second = if self.input.take("else") {
+                    self.input.newline()?;
+                    self.block(depth + 1, in_loop)?
+                } else {
+                    Vec::new()
+                };
+                self.input.require("end")?;
+                Ok(Stmt::If(cond, first, second))
+            }
+            "for" => {
+                self.input.next();
+                let counter = name(&mut self.input)?;
+                if self.locals.contains_key(counter.text) {
+                    return Err(self
+                        .input
+                        .source
+                        .error(counter.pos, "loop counter shadows a live binding"));
+                }
+                self.input.require("in")?;
+                let lo = self.required(Ty::U32)?;
+                self.input.require("...")?;
+                let hi = self.required(Ty::U32)?;
+                self.input.newline()?;
+                let mark = self.scope.len();
+                self.declare(counter.text, Ty::U32, Access::Counter);
+                let body = self.block(depth + 1, true)?;
+                self.leave(mark);
+                self.input.require("end")?;
+                Ok(Stmt::For(counter.text.into(), lo, hi, body))
+            }
+            "break" | "continue" if in_loop => {
+                self.input.next();
+                Ok(if token.text == "break" {
+                    Stmt::Break
+                } else {
+                    Stmt::Continue
+                })
+            }
+            "break" | "continue" => self.input.fail("loop control outside a loop"),
+            "swap" => {
+                self.input.next();
+                self.input.require("(")?;
+                let a = name(&mut self.input)?;
+                self.input.require(",")?;
+                let b = name(&mut self.input)?;
+                self.input.require(")")?;
+                let writable = |s: &str| self.locals.get(s).filter(|v| v.access == Access::Local);
+                let (Some(x), Some(y)) = (writable(a.text), writable(b.text)) else {
+                    return Err(self
+                        .input
+                        .source
+                        .error(token.pos, "swap requires two writable bindings"));
+                };
+                if x.ty != y.ty || a.text == b.text {
+                    return Err(self.input.source.error(
+                        token.pos,
+                        "swap requires different bindings of the same type",
+                    ));
+                }
+                Ok(Stmt::Swap(a.text.into(), b.text.into()))
+            }
+            _ if token.is_name()
+                && self.input.tokens.get(1).is_some_and(|t| t.text == "=")
+                && !self.locals.contains_key(token.text) =>
+            {
+                let local = name(&mut self.input)?;
+                self.input.require("=")?;
+                let init = self.expression()?;
+                if !copyable(&init.ty) && !(array(&init.ty).is_some() && fresh(&init)) {
+                    return Err(self
+                        .input
+                        .source
+                        .error(local.pos, "binding requires a value or fresh owned array"));
+                }
+                self.declare(local.text, init.ty.clone(), Access::Local);
+                Ok(Stmt::Let(local.text.into(), init))
+            }
+            _ => {
+                let lhs = self.expression()?;
+                if !self.input.take("=") {
+                    if !matches!(lhs.kind, Node::Call(..)) {
+                        return Err(self
+                            .input
+                            .source
+                            .error(token.pos, "expected assignment or method call"));
+                    }
+                    return Ok(Stmt::Eval(lhs));
+                }
+                let key = root(&lhs).ok_or_else(|| {
+                    self.input.source.error(
+                        token.pos,
+                        "assignment requires a writable binding or array element",
+                    )
+                })?;
+                let access = self.locals[key].access;
+                let whole = matches!(lhs.kind, Node::Var(_));
+                if access != Access::Local && (whole || access != Access::Exclusive) {
+                    return Err(self
+                        .input
+                        .source
+                        .error(token.pos, "cannot write to this binding"));
+                }
+                let rhs = self.required(lhs.ty.clone())?;
+                if !copyable(&rhs.ty) && !(whole && fresh(&rhs)) {
+                    return Err(self
+                        .input
+                        .source
+                        .error(token.pos, "assignment would alias array storage"));
+                }
+                Ok(Stmt::Assign(lhs, rhs))
+            }
+        }
+    }
+
+    fn expression(&mut self) -> Result<Expr> {
+        self.expr(1, 0)
+    }
+
+    fn required(&mut self, expected: Ty) -> Result<Expr> {
+        let pos = self.input.peek().pos;
+        let e = self.expression()?;
+        if e.ty != expected {
+            return Err(self
+                .input
+                .source
+                .error(pos, format_args!("expected {expected:?}, found {:?}", e.ty)));
+        }
+        Ok(e)
+    }
+}

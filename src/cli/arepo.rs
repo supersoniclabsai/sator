@@ -1,0 +1,299 @@
+//! File-local build plans. See proof/Build.lean.
+mod header;
+mod inputs;
+mod publish;
+
+use crate::cli::{opera, Options, Result};
+use inputs::Files;
+use std::path::Path;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Product {
+    Binary,
+    Object,
+    Library,
+    Wasm,
+    Verilog,
+    Ptx,
+    Cubin,
+    Sass,
+    Cuda,
+    Assembly,
+    X86,
+    C,
+    Header,
+    Rust,
+    Proof,
+    Certificate,
+}
+
+impl Product {
+    fn parse(name: &str) -> Result<Self> {
+        Ok(match name {
+            "binary" => Self::Binary,
+            "object" => Self::Object,
+            "library" => Self::Library,
+            "wasm" => Self::Wasm,
+            "verilog" => Self::Verilog,
+            "ptx" => Self::Ptx,
+            "cubin" => Self::Cubin,
+            "sass" => Self::Sass,
+            "cuda" => Self::Cuda,
+            "asm" => Self::Assembly,
+            "x86" => Self::X86,
+            "c" => Self::C,
+            "header" => Self::Header,
+            "rust" => Self::Rust,
+            "proof" => Self::Proof,
+            "certificate" => Self::Certificate,
+            _ => return Err(format!("unknown build product ':{name}'")),
+        })
+    }
+
+    fn configure(self, o: &mut Options) -> Result<&'static str> {
+        let win = opera::target(o) == "windows-x64";
+        let (command, ext) = match self {
+            Self::Binary if opera::target(o) == "wasm" => ("build", ".wasm"),
+            Self::Binary => (
+                "build",
+                if win || cfg!(windows) && opera::target(o) == "cuda" {
+                    ".exe"
+                } else {
+                    ""
+                },
+            ),
+            Self::Object => (
+                "obj",
+                if win || cfg!(windows) && opera::target(o) == "cuda" {
+                    ".obj"
+                } else {
+                    ".o"
+                },
+            ),
+            Self::Library => (
+                "lib",
+                match opera::target(o) {
+                    "windows-x64" => ".dll",
+                    "cuda" if cfg!(windows) => ".dll",
+                    "macos-arm64" | "macos-x64" => ".dylib",
+                    _ => ".so",
+                },
+            ),
+            Self::Wasm => {
+                o.target = Some("wasm".into());
+                ("build", ".wasm")
+            }
+            Self::Verilog => ("verilog", ".v"),
+            Self::Ptx => ("ptx", ".ptx"),
+            Self::Cubin => ("cubin", ".cubin"),
+            Self::Sass => ("sass", ".sass"),
+            Self::Cuda => ("cuda", ".cu"),
+            Self::Assembly => ("asm", ".sasm"),
+            Self::X86 => ("x86", ".bin"),
+            Self::C => ("c", ".c"),
+            Self::Header => ("header", ".h"),
+            Self::Rust => ("rust", ".rs"),
+            Self::Proof => {
+                o.verified = true;
+                ("lean", ".lean")
+            }
+            Self::Certificate => ("equiv", ".certificate.lean"),
+        };
+        o.command = command.into();
+        if !matches!(self, Self::Binary | Self::Library) {
+            o.links.clear();
+        }
+        if !matches!(self, Self::Binary | Self::Rust) {
+            o.limit_set = false;
+        }
+        let gpu_binding = matches!(self, Self::Header | Self::Rust) && opera::target(o) == "cuda";
+        if !gpu_binding
+            && !matches!(
+                self,
+                Self::Binary | Self::Library | Self::Wasm | Self::Object
+            )
+        {
+            o.target = None;
+        }
+        Ok(ext)
+    }
+}
+
+#[derive(Default)]
+struct Plan {
+    declared: bool,
+    source: Option<String>,
+    version: Option<String>,
+    name: Option<String>,
+    entry: Option<String>,
+    target: Option<String>,
+    gpu: Option<u8>,
+    products: Vec<Product>,
+    verify: bool,
+    no_opt: bool,
+    links: Vec<String>,
+    contracts: Vec<String>,
+    bind: Option<String>,
+    workers: Option<usize>,
+    steps: Option<usize>,
+    nodes: Option<usize>,
+}
+
+fn basename(root: &str, declared: Option<&str>) -> Result<String> {
+    let name = declared
+        .or_else(|| Path::new(root).file_stem()?.to_str())
+        .ok_or("missing output name")?;
+    let device = name.split('.').next().unwrap_or("").to_ascii_uppercase();
+    if name.is_empty()
+        || name.starts_with('.')
+        || name.ends_with(['.', ' '])
+        || name
+            .chars()
+            .any(|c| c.is_control() || "/\\:<>\"|?*".contains(c))
+        || matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || device.len() == 4
+            && (device.starts_with("COM") || device.starts_with("LPT"))
+            && device.as_bytes()[3].is_ascii_digit()
+    {
+        return Err(format!(
+            "expected a portable output name without a directory, got '{name}'"
+        ));
+    }
+    Ok(name.into())
+}
+
+fn defaults(files: &Files) -> Product {
+    let src: Vec<_> = files
+        .iter()
+        .map(|(n, s)| (n.as_str(), s.as_str()))
+        .collect();
+    let first = src
+        .iter()
+        .flat_map(|(_, s)| s.lines())
+        .filter_map(|l| l.split('#').next()?.split_whitespace().next())
+        .next();
+    if first == Some("physics") {
+        Product::Proof
+    } else if crate::cli::has_tensor(&src) {
+        Product::Library
+    } else {
+        Product::Binary
+    }
+}
+
+pub(super) fn execute(mut o: Options) -> Result<String> {
+    inputs::discover(&mut o)?;
+    let mut plan = Plan::default();
+    let files = inputs::read(&mut o, &mut plan)?;
+    if !o.explicit_entry {
+        if let Some(entry) = plan.entry.take() {
+            o.entry = entry;
+            o.explicit_entry = true;
+        }
+    }
+    if !o.limit_set && matches!(o.command.as_str(), "build" | "reduce" | "run" | "rust") {
+        if let Some(n) = plan.steps {
+            o.limits.steps = n;
+            o.limit_set = true;
+        }
+        if let Some(n) = plan.nodes {
+            o.limits.nodes = n;
+            o.limit_set = true;
+        }
+    }
+    if matches!(o.command.as_str(), "serve" | "build" | "rust") {
+        o.bind = o.bind.or(plan.bind);
+        o.workers = o.workers.or(plan.workers);
+    }
+    if matches!(o.command.as_str(), "obj" | "lib" | "build")
+        || (matches!(o.command.as_str(), "header" | "rust")
+            && plan.target.as_deref() == Some("cuda"))
+    {
+        o.target = o.target.or(plan.target);
+    }
+    o.gpu = plan.gpu;
+    o.no_opt |= plan.no_opt;
+    if !matches!(o.command.as_str(), "check" | "lean" | "certificate") {
+        o.verified |= plan.verify;
+    }
+    let mut session = crate::cli::Session::new(&o.contracts)?;
+    if o.command != "build" {
+        return crate::cli::compile(o, &files, &mut session);
+    }
+    if plan.products.is_empty() {
+        plan.products.push(defaults(&files));
+    }
+    session.certify_build = plan.products.contains(&Product::Certificate);
+    if !o.links.is_empty()
+        && !plan
+            .products
+            .iter()
+            .any(|p| matches!(p, Product::Binary | Product::Library))
+    {
+        return Err("link needs a binary or library product".into());
+    }
+    if o.output.is_some() {
+        if plan.products.len() != 1 {
+            return Err("a single -o path cannot hold several products".into());
+        }
+        plan.products[0].configure(&mut o)?;
+        return crate::cli::compile(o, &files, &mut session);
+    }
+    let name = basename(&o.inputs[0], plan.name.as_deref())?;
+    let mut batch = publish::Batch::new(&o.inputs[0])?;
+    let mut jobs = Vec::new();
+    for product in plan.products {
+        let mut job = o.clone();
+        let ext = product.configure(&mut job)?;
+        job.output = Some(batch.path(&format!("{name}{ext}"))?);
+        jobs.push(job);
+    }
+    for job in jobs {
+        crate::cli::compile(job, &files, &mut session)?;
+    }
+    let report = batch.publish()?;
+    Ok(match plan.version {
+        Some(v) => format!("{name} v{v}\n{report}"),
+        None => report,
+    })
+}
+
+/// Manage local packages using exactly the same manifest and dependency
+/// resolver used by the compiler. Never run project build hooks.
+pub(super) fn package(mut o: Options) -> Result<String> {
+    if std::env::args_os().len() != 2 + o.inputs.len() || o.inputs.len() > 1 {
+        return Err("expected one package name or directory".into());
+    }
+    if o.command == "new" {
+        use std::fs;
+        use std::io::Write;
+        let name = o.inputs.first().ok_or("expected a package name")?;
+        basename(name, Some(name))?;
+        if !name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+        {
+            return Err("use letters, digits, underscores or hyphens for the package name".into());
+        }
+        let root = Path::new(name);
+        fs::create_dir(root).map_err(|e| format!("{name} ({e})"))?;
+        let create = |file: &str, content: &str| -> Result<()> {
+            fs::File::create_new(root.join(file))
+                .and_then(|mut f| f.write_all(content.as_bytes()))
+                .map_err(|e| format!("{name}/{file} ({e})"))
+        };
+        create("main.sator", "def main() : U32\n  42\nend\n")?;
+        create("sator.sator",&format!("build do\n  name \"{name}\"\n  version \"0.1.0\"\n  source \"main.sator\"\n  emit :binary\nend\n"))?;
+        return Ok(format!("created {name}/sator.sator"));
+    }
+    inputs::discover(&mut o)?;
+    let mut plan = Plan::default();
+    let files = inputs::read(&mut o, &mut plan)?;
+    let name = basename(&o.inputs[0], plan.name.as_deref())?;
+    let mut lines = vec![match plan.version {
+        Some(v) => format!("{name} v{v}"),
+        None => name,
+    }];
+    lines.extend(files.into_iter().map(|(path, _)| path));
+    Ok(lines.join("\n"))
+}

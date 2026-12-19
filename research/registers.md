@@ -1,0 +1,42 @@
+# Register allocation and instruction selection
+
+Early measurements on three scalar kernels showed repeated frame loads and stores in the inner loop. Eliminating a reload of the immediately preceding result left most of that traffic intact. On a comparison feeding a conditional, materializing the Boolean and testing it again added a dependency chain.
+
+Use a last-use pass over the call-free schedule. Keep a value in a caller-saved 32-bit register through its final read when space permits. Literals stay immediate, parameters may be read from the frame and a private slot can hold an evicted wire. A two-address operation may overwrite the left operand after its last use. A commutative operation may instead overwrite a dead right operand. Use an explicit temporary for a surviving input. Refuse to allocate a location shared with any live value.
+
+For a comparison used once as a guard, move its operand reads to the select, extend their lifetimes accordingly and emit CMP followed by a conditional move. A MOV may occur between them because it preserves flags. Do not defer any other use of a comparison. When the destination already holds the true operand, invert the move condition and load the false operand only if that condition holds. Preserve unsigned ordering and the truth table for equal inputs. A conditional move cannot read an immediate operand, so use a separate scratch register for that case.
+
+The [x86 instruction reference](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html) describes REX.R and REX.B, the signed immediate truncation rules and SETcc byte registers. Restrict the allocator to volatile registers shared by the Windows and System V conventions. Keep RSP unchanged and return the result in EAX. Use an unsigned low-word multiply for the language semantics. For IMUL, the low half of a product is independent of whether its operands were signed. Check register assignment, comparison polarity, truncation and immediate values against the scalar reference. Measure startup and warmed throughput separately, with each kernel exercised on the same changing inputs.
+
+## Validating the emitted body
+
+The local liveness proof permits a destructive update when the old value has no remaining readers. A bug in the computation of that last reader can still put a wrong register in the executable. Use translation validation on each requested scalar method. Decode the actual bounded byte sequence in Lean, then require its EAX to equal the result of the selected MIR schedule for arbitrary input words and initial register contents. The separate fusion proof relates this schedule to the original on every typed input.
+
+The decoder follows the ModR/M, SIB and REX formats in Intel SDM volume 2, chapter 2. Use only EAX, ECX, EDX and R8D through R11D. This avoids the legacy high-byte registers and excludes writes to RSP. Allow memory access only at aligned, nonnegative offsets in the frame. Require four available bytes for each disp32 and imm32. Opcode 83 and IMUL 6B sign-extend the low byte, including values 0x80 and 0xff. SETcc must be followed immediately by MOVZX of precisely that same low byte into the same register. Track the operands that set carry and zero on CMP. Invalidate that comparison on arithmetic and preserve it over moves. Reject incomplete or unrecognized instructions and leftover bytes. Keep the checked accumulator path for explicit `--no-opt` and as a fallback.
+
+To keep reduction in the Lean kernel small, allow hints for operand reversal, condition inversion and testing a Boolean against one. Each hint must be proved to preserve the decoded instruction for all inputs, including when a hint is wrong. A hint cannot provide a register, address, opcode or value. For a Boolean test the shortcut requires equality against the word one. The ordinary and inverted forms must agree even if the incoming word is noncanonical.
+
+The body boundary includes the complete bounded instruction stream and its return word. For each ABI, check the object text with that same body between the argument copies and the stack restoration, and verify the suffix after the body. [Calling.lean](../proof/Calling.lean) decodes these copies from the incoming ABI locations. Check that executable image construction uses the same body. The loader, startup, I/O, mapping of the stack and the physical processor remain platform assumptions. Differential tests should compare complete checked and ordinary artifacts, execute both ABIs and include corrupt immediates, condition codes, register extensions, displacements and truncated instructions.
+
+An early check reduced word operations directly inside the proof of register assignment. Multiplication involving the 32-bit encodings of −128 and −129 exhausted the proof budget even when decoding alone succeeded. Check wiring for arbitrary binary and selection functions, keeping these operations abstract during reduction. Instantiate them with the actual word operations only in the general correctness theorem. This separates the cost of checking operand placement from the numeric size of literal operands.
+
+## Register pressure
+
+The four-bit adder has over six simultaneously live values. Restarting it entirely on the accumulator produces a 1,153-byte body. A long sum with seven inputs has a similar cliff even though only two values are needed at a time. Use local spilling in the private frame. The [linear scan algorithm](https://doi.org/10.1145/330249.330250) motivates evicting a value with a distant last use. Reuse the existing last-use pass and bound candidate inspection by the six allocatable registers. Prefer a free or expired location, then use the last-use heuristic. Pin the current instruction's operands, including both inputs of a deferred comparison. Their maximum count is four, leaving room for the destination. R11D stays separate. A constant is always rematerializable. A parameter can always be fetched again. A computed wire needs at most one spill store because its value never changes. Save it in its assigned frame slot and reload only when used again. The last result may also need a reload. Preserve deterministic emission for both object conventions.
+
+Use a known-initialized set in the decoder's execution state. The only readable words at entry are the parameters. A new store must go to a non-parameter slot strictly below the end of the frame. A reload must observe a preceding store or a parameter. Fail on a read from an uninitialized slot, even if the loaded value is dead. Track all register and memory effects through the last operation. Require the physical instruction stream to produce the same answer and leave the parameter and caller regions intact.
+
+Use SIB 0x24 for RSP with no index. Mod 00 needs no displacement for slot zero. Mod 01 uses a signed byte when the nonnegative offset fits in seven bits, including slot 31. Mod 10 carries a nonnegative signed 32-bit displacement starting at slot 32. Test these boundaries, end-of-frame exclusions, negative displacements, dead loads and stores, and high pressure with repeated uses. Measure code size and native throughput separately. The original frame reservation stays available for every value.
+
+## Measured calls
+
+Link the objects into an optimized C caller on Linux x86-64. Pass changing words from a counter, accumulating returned words modulo 2³². Run 4,194,304 calls per sample on one fixed logical CPU. Alternate the two executables, discard two warmup pairs and compare eleven pairs. The accumulated values agreed for every pair. The times include the loop, argument setup and call overhead. Sizes below count the body alone, excluding argument setup and return.
+
+| Method | Previous bytes | Current bytes | Previous median ns per call | Current median ns per call |
+| --- | ---: | ---: | ---: | ---: |
+| Seven-argument sum | 126 | 41 | 2.84 | 2.50 |
+| Eight live products and a conditional | 518 | 123 | 6.16 | 2.53 |
+| Four-bit ripple adder | 1,153 | 327 | 13.42 | 5.86 |
+| Signed immediates and comparison | 96 | 77 | 2.59 | 2.52 |
+
+The previous compiler used a frame for the first three cases and a register path with full displacements for the fourth. Small timing differences can depend on alignment and the caller. The [register fixtures](../tests/support/registers.sator) and [adder](../examples/adder/ripple.sator) exercise these cases. The [ABI tests](../tests/objects.rs) compare individual returns as well as checking calls through a separately compiled caller.

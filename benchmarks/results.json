@@ -1,0 +1,1854 @@
+{
+ "provenance": "Historical run before the current toolchain. Labels and paths updated. Measured times, checksums and artifact hashes retained.",
+ "config": {
+  "cpus": [
+   8,
+   9,
+   10,
+   11
+  ],
+  "threads": [
+   1,
+   4
+  ],
+  "groups": 32768,
+  "steps": 128,
+  "seeds": [
+   7,
+   123456789,
+   4294967295
+  ],
+  "timeout_seconds": 60,
+  "reuse": false,
+  "build": {
+   "st-dot": [
+    "sator",
+    "build",
+    "kernels.sator",
+    "--entry",
+    "dot",
+    "-o",
+    "st-dot"
+   ],
+   "st-nearest": [
+    "sator",
+    "build",
+    "kernels.sator",
+    "--entry",
+    "nearest",
+    "-o",
+    "st-nearest"
+   ],
+   "st-spring": [
+    "sator",
+    "build",
+    "kernels.sator",
+    "--entry",
+    "spring",
+    "-o",
+    "st-spring"
+   ],
+   "c": [
+    "gcc",
+    "-std=c11",
+    "-O3",
+    "-fopenmp",
+    "-ffp-contract=off",
+    "kernels.c",
+    "-o",
+    "c"
+   ],
+   "rust": [
+    "rustc",
+    "--edition=2021",
+    "-O",
+    "-Ccodegen-units=1",
+    "-Cstrip=symbols",
+    "kernels.rs",
+    "-o",
+    "rust"
+   ],
+   "go": [
+    "go",
+    "build",
+    "-o",
+    "go",
+    "kernels.go"
+   ]
+  },
+  "build_env": {
+   "SATOR_RUSTC": "rustc",
+   "GOAMD64": "v1",
+   "CGO_ENABLED": "0",
+   "GOFLAGS": ""
+  },
+  "worker_env": {
+   "1": {
+    "ROTAS_THREADS": "1",
+    "OMP_NUM_THREADS": "1",
+    "GOMAXPROCS": "1",
+    "OMP_DYNAMIC": "FALSE"
+   },
+   "4": {
+    "ROTAS_THREADS": "4",
+    "OMP_NUM_THREADS": "4",
+    "GOMAXPROCS": "4",
+    "OMP_DYNAMIC": "FALSE"
+   }
+  }
+ },
+ "host": {
+  "os": "Linux",
+  "machine": "x86_64",
+  "cpu_model": "Intel(R) Xeon(R) Platinum 8488C",
+  "package_core": [
+   [
+    0,
+    8
+   ],
+   [
+    0,
+    9
+   ],
+   [
+    0,
+    10
+   ],
+   [
+    0,
+    11
+   ]
+  ]
+ },
+ "versions": {
+  "SATOR": "sator 0.1.0",
+  "C": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0",
+  "Rust": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "Go": "go version go1.27.5 linux/amd64",
+  "Python": "3.12.3"
+ },
+ "sha256": {
+  "sources": {
+   "kernels.sator": "c2f27da1375860e9fc588e1556d91db10849e1ff598a822ddceed94bb178ed8c",
+   "kernels.c": "d5d679549020fff03c289ba2cae0a9643d475a93bd7a66ce24adc58ebfe1d00c",
+   "kernels.rs": "9d43860a04a69cc6e82675ad638d3cfbcc5eed3caaa6651217307b0238504bed",
+   "kernels.go": "6b6cbb3fc0ed8ffdf404c2d6d6888fa2afb41a154c9ac31e0f18bb17f835ad35",
+   "oracle.py": "c2ebde2693d1b03b2c4afc21b6383b99ed6d2ecace6cda33b3a41e6616dfa9fb",
+   "run.py": "915472d34e3d651d9a7ed0a9832a6cba65ed5f737940870b228351d31a629899"
+  },
+  "executables": {
+   "st-dot": "7f958016d66f7725830564700e0bc02f96b474ec38e9329ad832f3c4925a007c",
+   "st-nearest": "5030319cf20645bd44ac72427897d177a426d23b82530f85a191dd01d62b949d",
+   "st-spring": "d111a10c734d8af8cca52c31ceacc3bf5930080fe2e847b0331a1effcca1daf1",
+   "c": "92bce78f0e370b76245505c35f388f5c52df402380b9ae038234f001546db29d",
+   "rust": "3225b17fa1aee9e14600aa942253e5c7e28849fb4ced4fd44eec3d1c0fad1a3b",
+   "go": "cb72917bccfebbef1022cb2ab69f5d325cf3bc2cac076ec3660684e083429fb6"
+  },
+  "sator_compiler": "8086fbfc57ae2dd5f419be4f605d09572a4bf97b9b74ac812787f66be4926f00"
+ },
+ "checks": {
+  "invocations": 168,
+  "vectors": [
+   {
+    "case": "dot",
+    "groups": 0,
+    "steps": 0,
+    "seed": 0,
+    "checksum": 0
+   },
+   {
+    "case": "dot",
+    "groups": 0,
+    "steps": 3,
+    "seed": 4294967295,
+    "checksum": 0
+   },
+   {
+    "case": "dot",
+    "groups": 1,
+    "steps": 0,
+    "seed": 4294967295,
+    "checksum": 0
+   },
+   {
+    "case": "dot",
+    "groups": 1,
+    "steps": 1,
+    "seed": 0,
+    "checksum": 72119040
+   },
+   {
+    "case": "dot",
+    "groups": 17,
+    "steps": 7,
+    "seed": 4294967295,
+    "checksum": 1803228568
+   },
+   {
+    "case": "dot",
+    "groups": 67,
+    "steps": 3,
+    "seed": 2147483648,
+    "checksum": 785151544
+   },
+   {
+    "case": "dot",
+    "groups": 257,
+    "steps": 9,
+    "seed": 7,
+    "checksum": 1262780800
+   },
+   {
+    "case": "nearest",
+    "groups": 0,
+    "steps": 0,
+    "seed": 0,
+    "checksum": 0
+   },
+   {
+    "case": "nearest",
+    "groups": 0,
+    "steps": 3,
+    "seed": 4294967295,
+    "checksum": 0
+   },
+   {
+    "case": "nearest",
+    "groups": 1,
+    "steps": 0,
+    "seed": 4294967295,
+    "checksum": 4294963200
+   },
+   {
+    "case": "nearest",
+    "groups": 1,
+    "steps": 1,
+    "seed": 0,
+    "checksum": 2875000096
+   },
+   {
+    "case": "nearest",
+    "groups": 17,
+    "steps": 7,
+    "seed": 4294967295,
+    "checksum": 87256084
+   },
+   {
+    "case": "nearest",
+    "groups": 67,
+    "steps": 3,
+    "seed": 2147483648,
+    "checksum": 921749478
+   },
+   {
+    "case": "nearest",
+    "groups": 257,
+    "steps": 9,
+    "seed": 7,
+    "checksum": 2200288900
+   },
+   {
+    "case": "spring",
+    "groups": 0,
+    "steps": 0,
+    "seed": 0,
+    "checksum": 0
+   },
+   {
+    "case": "spring",
+    "groups": 0,
+    "steps": 3,
+    "seed": 4294967295,
+    "checksum": 0
+   },
+   {
+    "case": "spring",
+    "groups": 1,
+    "steps": 0,
+    "seed": 4294967295,
+    "checksum": 646364160
+   },
+   {
+    "case": "spring",
+    "groups": 1,
+    "steps": 1,
+    "seed": 0,
+    "checksum": 1792092096
+   },
+   {
+    "case": "spring",
+    "groups": 17,
+    "steps": 7,
+    "seed": 4294967295,
+    "checksum": 2908710505
+   },
+   {
+    "case": "spring",
+    "groups": 67,
+    "steps": 3,
+    "seed": 2147483648,
+    "checksum": 2144243540
+   },
+   {
+    "case": "spring",
+    "groups": 257,
+    "steps": 9,
+    "seed": 7,
+    "checksum": 3671126312
+   }
+  ]
+ },
+ "results": [
+  {
+   "case": "dot",
+   "threads": 1,
+   "affinity": [
+    8
+   ],
+   "summary": {
+    "SATOR": {
+     "median_ns": 97427779.5,
+     "min_ns": 97193253,
+     "max_ns": 97765474
+    },
+    "C": {
+     "median_ns": 216647875.0,
+     "min_ns": 215751941,
+     "max_ns": 217183854
+    },
+    "Rust": {
+     "median_ns": 120374953.0,
+     "min_ns": 120262223,
+     "max_ns": 121061028
+    },
+    "Go": {
+     "median_ns": 327815532.0,
+     "min_ns": 326120870,
+     "max_ns": 328408356
+    }
+   },
+   "warmups": [
+    {
+     "seed": 7,
+     "checksum": 1207959552,
+     "order": [
+      "SATOR",
+      "C",
+      "Go",
+      "Rust"
+     ],
+     "ns": {
+      "SATOR": 97847411,
+      "C": 216444656,
+      "Go": 327817482,
+      "Rust": 120655699
+     }
+    },
+    {
+     "seed": 123456789,
+     "checksum": 3623878656,
+     "order": [
+      "C",
+      "Rust",
+      "SATOR",
+      "Go"
+     ],
+     "ns": {
+      "C": 215620204,
+      "Rust": 120056183,
+      "SATOR": 96911316,
+      "Go": 327039490
+     }
+    }
+   ],
+   "samples": [
+    {
+     "seed": 7,
+     "checksum": 1207959552,
+     "order": [
+      "SATOR",
+      "C",
+      "Go",
+      "Rust"
+     ],
+     "ns": {
+      "SATOR": 97284640,
+      "C": 215751941,
+      "Go": 326120870,
+      "Rust": 120360930
+     }
+    },
+    {
+     "seed": 123456789,
+     "checksum": 3623878656,
+     "order": [
+      "C",
+      "Rust",
+      "SATOR",
+      "Go"
+     ],
+     "ns": {
+      "C": 216461168,
+      "Rust": 120285463,
+      "SATOR": 97460229,
+      "Go": 327925916
+     }
+    },
+    {
+     "seed": 4294967295,
+     "checksum": 2080374784,
+     "order": [
+      "Rust",
+      "Go",
+      "C",
+      "SATOR"
+     ],
+     "ns": {
+      "Rust": 120684482,
+      "Go": 328262515,
+      "C": 217104864,
+      "SATOR": 97454018
+     }
+    },
+    {
+     "seed": 7,
+     "checksum": 1207959552,
+     "order": [
+      "Go",
+      "SATOR",
+      "Rust",
+      "C"
+     ],
+     "ns": {
+      "Go": 328301608,
+      "SATOR": 97765474,
+      "Rust": 121061028,
+      "C": 216638533
+     }
+    },
+    {
+     "seed": 123456789,
+     "checksum": 3623878656,
+     "order": [
+      "SATOR",
+      "C",
+      "Go",
+      "Rust"
+     ],
+     "ns": {
+      "SATOR": 97274288,
+      "C": 216657217,
+      "Go": 327473423,
+      "Rust": 120328876
+     }
+    },
+    {
+     "seed": 4294967295,
+     "checksum": 2080374784,
+     "order": [
+      "C",
+      "Rust",
+      "SATOR",
+      "Go"
+     ],
+     "ns": {
+      "C": 216941323,
+      "Rust": 120383703,
+      "SATOR": 97468904,
+      "Go": 326703614
+     }
+    },
+    {
+     "seed": 7,
+     "checksum": 1207959552,
+     "order": [
+      "Rust",
+      "Go",
+      "C",
+      "SATOR"
+     ],
+     "ns": {
+      "Rust": 120262223,
+      "Go": 326866379,
+      "C": 216375884,
+      "SATOR": 97207421
+     }
+    },
+    {
+     "seed": 123456789,
+     "checksum": 3623878656,
+     "order": [
+      "Go",
+      "SATOR",
+      "Rust",
+      "C"
+     ],
+     "ns": {
+      "Go": 327822876,
+      "SATOR": 97504226,
+      "Rust": 120366203,
+      "C": 216866713
+     }
+    },
+    {
+     "seed": 4294967295,
+     "checksum": 2080374784,
+     "order": [
+      "SATOR",
+      "C",
+      "Go",
+      "Rust"
+     ],
+     "ns": {
+      "SATOR": 97401541,
+      "C": 216473790,
+      "Go": 327808188,
+      "Rust": 120893447
+     }
+    },
+    {
+     "seed": 7,
+     "checksum": 1207959552,
+     "order": [
+      "C",
+      "Rust",
+      "SATOR",
+      "Go"
+     ],
+     "ns": {
+      "C": 217183854,
+      "Rust": 120540303,
+      "SATOR": 97203658,
+      "Go": 327682448
+     }
+    },
+    {
+     "seed": 123456789,
+     "checksum": 3623878656,
+     "order": [
+      "Rust",
+      "Go",
+      "C",
+      "SATOR"
+     ],
+     "ns": {
+      "Rust": 120537995,
+      "Go": 328408356,
+      "C": 217027320,
+      "SATOR": 97193253
+     }
+    },
+    {
+     "seed": 4294967295,
+     "checksum": 2080374784,
+     "order": [
+      "Go",
+      "SATOR",
+      "Rust",
+      "C"
+     ],
+     "ns": {
+      "Go": 328023695,
+      "SATOR": 97699563,
+      "Rust": 120360632,
+      "C": 216579304
+     }
+    }
+   ]
+  },
+  {
+   "case": "dot",
+   "threads": 4,
+   "affinity": [
+    8,
+    9,
+    10,
+    11
+   ],
+   "summary": {
+    "SATOR": {
+     "median_ns": 22936091.5,
+     "min_ns": 22801079,
+     "max_ns": 23310304
+    },
+    "C": {
+     "median_ns": 55106626.0,
+     "min_ns": 54709082,
+     "max_ns": 55427894
+    },
+    "Rust": {
+     "median_ns": 30974244.0,
+     "min_ns": 30743939,
+     "max_ns": 31156688
+    },
+    "Go": {
+     "median_ns": 80694622.5,
+     "min_ns": 73832184,
+     "max_ns": 87807409
+    }
+   },
+   "warmups": [
+    {
+     "seed": 7,
+     "checksum": 1207959552,
+     "order": [
+      "SATOR",
+      "C",
+      "Go",
+      "Rust"
+     ],
+     "ns": {
+      "SATOR": 22942530,
+      "C": 54651798,
+      "Go": 79652783,
+      "Rust": 30820878
+     }
+    },
+    {
+     "seed": 123456789,
+     "checksum": 3623878656,
+     "order": [
+      "C",
+      "Rust",
+      "SATOR",
+      "Go"
+     ],
+     "ns": {
+      "C": 55419843,
+      "Rust": 30817086,
+      "SATOR": 23077583,
+      "Go": 77077419
+     }
+    }
+   ],
+   "samples": [
+    {
+     "seed": 7,
+     "checksum": 1207959552,
+     "order": [
+      "SATOR",
+      "C",
+      "Go",
+      "Rust"
+     ],
+     "ns": {
+      "SATOR": 22954238,
+      "C": 54889999,
+      "Go": 84147865,
+      "Rust": 31134687
+     }
+    },
+    {
+     "seed": 123456789,
+     "checksum": 3623878656,
+     "order": [
+      "C",
+      "Rust",
+      "SATOR",
+      "Go"
+     ],
+     "ns": {
+      "C": 54977142,
+      "Rust": 30970544,
+      "SATOR": 22848956,
+      "Go": 86726885
+     }
+    },
+    {
+     "seed": 4294967295,
+     "checksum": 2080374784,
+     "order": [
+      "Rust",
+      "Go",
+      "C",
+      "SATOR"
+     ],
+     "ns": {
+      "Rust": 30876591,
+      "Go": 80790561,
+      "C": 55280846,
+      "SATOR": 22908026
+     }
+    },
+    {
+     "seed": 7,
+     "checksum": 1207959552,
+     "order": [
+      "Go",
+      "SATOR",
+      "Rust",
+      "C"
+     ],
+     "ns": {
+      "Go": 77616568,
+      "SATOR": 22907310,
+      "Rust": 30977944,
+      "C": 55135436
+     }
+    },
+    {
+     "seed": 123456789,
+     "checksum": 3623878656,
+     "order": [
+      "SATOR",
+      "C",
+      "Go",
+      "Rust"
+     ],
+     "ns": {
+      "SATOR": 23005127,
+      "C": 54709082,
+      "Go": 80598684,
+      "Rust": 30933729
+     }
+    },
+    {
+     "seed": 4294967295,
+     "checksum": 2080374784,
+     "order": [
+      "C",
+      "Rust",
+      "SATOR",
+      "Go"
+     ],
+     "ns": {
+      "C": 55072559,
+      "Rust": 30989645,
+      "SATOR": 22959021,
+      "Go": 78247696
+     }
+    },
+    {
+     "seed": 7,
+     "checksum": 1207959552,
+     "order": [
+      "Rust",
+      "Go",
+      "C",
+      "SATOR"
+     ],
+     "ns": {
+      "Rust": 30922509,
+      "Go": 83137244,
+      "C": 55335960,
+      "SATOR": 23142948
+     }
+    },
+    {
+     "seed": 123456789,
+     "checksum": 3623878656,
+     "order": [
+      "Go",
+      "SATOR",
+      "Rust",
+      "C"
+     ],
+     "ns": {
+      "Go": 76981143,
+      "SATOR": 23310304,
+      "Rust": 31156688,
+      "C": 55427894
+     }
+    },
+    {
+     "seed": 4294967295,
+     "checksum": 2080374784,
+     "order": [
+      "SATOR",
+      "C",
+      "Go",
+      "Rust"
+     ],
+     "ns": {
+      "SATOR": 22917945,
+      "C": 55006632,
+      "Go": 87536745,
+      "Rust": 30961858
+     }
+    },
+    {
+     "seed": 7,
+     "checksum": 1207959552,
+     "order": [
+      "C",
+      "Rust",
+      "SATOR",
+      "Go"
+     ],
+     "ns": {
+      "C": 55091807,
+      "Rust": 31146114,
+      "SATOR": 22801079,
+      "Go": 73832184
+     }
+    },
+    {
+     "seed": 123456789,
+     "checksum": 3623878656,
+     "order": [
+      "Rust",
+      "Go",
+      "C",
+      "SATOR"
+     ],
+     "ns": {
+      "Rust": 30743939,
+      "Go": 80543827,
+      "C": 55125706,
+      "SATOR": 22899895
+     }
+    },
+    {
+     "seed": 4294967295,
+     "checksum": 2080374784,
+     "order": [
+      "Go",
+      "SATOR",
+      "Rust",
+      "C"
+     ],
+     "ns": {
+      "Go": 87807409,
+      "SATOR": 23053434,
+      "Rust": 31008710,
+      "C": 55121445
+     }
+    }
+   ]
+  },
+  {
+   "case": "nearest",
+   "threads": 1,
+   "affinity": [
+    8
+   ],
+   "summary": {
+    "SATOR": {
+     "median_ns": 223261563.5,
+     "min_ns": 222597537,
+     "max_ns": 223770354
+    },
+    "C": {
+     "median_ns": 324490525.0,
+     "min_ns": 323715262,
+     "max_ns": 325142745
+    },
+    "Rust": {
+     "median_ns": 297576722.5,
+     "min_ns": 296728333,
+     "max_ns": 297834458
+    },
+    "Go": {
+     "median_ns": 510216779.5,
+     "min_ns": 509352853,
+     "max_ns": 511204141
+    }
+   },
+   "warmups": [
+    {
+     "seed": 7,
+     "checksum": 370862336,
+     "order": [
+      "SATOR",
+      "C",
+      "Go",
+      "Rust"
+     ],
+     "ns": {
+      "SATOR": 223391950,
+      "C": 324348099,
+      "Go": 510142951,
+      "Rust": 297262476
+     }
+    },
+    {
+     "seed": 123456789,
+     "checksum": 2704783168,
+     "order": [
+      "C",
+      "Rust",
+      "SATOR",
+      "Go"
+     ],
+     "ns": {
+      "C": 324283905,
+      "Rust": 296981038,
+      "SATOR": 223796861,
+      "Go": 510168914
+     }
+    }
+   ],
+   "samples": [
+    {
+     "seed": 7,
+     "checksum": 370862336,
+     "order": [
+      "SATOR",
+      "C",
+      "Go",
+      "Rust"
+     ],
+     "ns": {
+      "SATOR": 223157041,
+      "C": 324540012,
+      "Go": 510090663,
+      "Rust": 297697895
+     }
+    },
+    {
+     "seed": 123456789,
+     "checksum": 2704783168,
+     "order": [
+      "C",
+      "Rust",
+      "SATOR",
+      "Go"
+     ],
+     "ns": {
+      "C": 324204020,
+      "Rust": 297548985,
+      "SATOR": 223101173,
+      "Go": 510462612
+     }
+    },
+    {
+     "seed": 4294967295,
+     "checksum": 3669151744,
+     "order": [
+      "Rust",
+      "Go",
+      "C",
+      "SATOR"
+     ],
+     "ns": {
+      "Rust": 297700204,
+      "Go": 509694615,
+      "C": 323715262,
+      "SATOR": 223448001
+     }
+    },
+    {
+     "seed": 7,
+     "checksum": 370862336,
+     "order": [
+      "Go",
+      "SATOR",
+      "Rust",
+      "C"
+     ],
+     "ns": {
+      "Go": 510803242,
+      "SATOR": 223290051,
+      "Rust": 296845151,
+      "C": 324083575
+     }
+    },
+    {
+     "seed": 123456789,
+     "checksum": 2704783168,
+     "order": [
+      "SATOR",
+      "C",
+      "Go",
+      "Rust"
+     ],
+     "ns": {
+      "SATOR": 222952138,
+      "C": 323768419,
+      "Go": 510026475,
+      "Rust": 297792940
+     }
+    },
+    {
+     "seed": 4294967295,
+     "checksum": 3669151744,
+     "order": [
+      "C",
+      "Rust",
+      "SATOR",
+      "Go"
+     ],
+     "ns": {
+      "C": 324441038,
+      "Rust": 297834458,
+      "SATOR": 223271283,
+      "Go": 510342896
+     }
+    },
+    {
+     "seed": 7,
+     "checksum": 370862336,
+     "order": [
+      "Rust",
+      "Go",
+      "C",
+      "SATOR"
+     ],
+     "ns": {
+      "Rust": 297301069,
+      "Go": 509738126,
+      "C": 324740943,
+      "SATOR": 223498429
+     }
+    },
+    {
+     "seed": 123456789,
+     "checksum": 2704783168,
+     "order": [
+      "Go",
+      "SATOR",
+      "Rust",
+      "C"
+     ],
+     "ns": {
+      "Go": 510726369,
+      "SATOR": 223770354,
+      "Rust": 297507629,
+      "C": 324856995
+     }
+    },
+    {
+     "seed": 4294967295,
+     "checksum": 3669151744,
+     "order": [
+      "SATOR",
+      "C",
+      "Go",
+      "Rust"
+     ],
+     "ns": {
+      "SATOR": 222927399,
+      "C": 324782388,
+      "Go": 511204141,
+      "Rust": 297723938
+     }
+    },
+    {
+     "seed": 7,
+     "checksum": 370862336,
+     "order": [
+      "C",
+      "Rust",
+      "SATOR",
+      "Go"
+     ],
+     "ns": {
+      "C": 324690884,
+      "Rust": 297145358,
+      "SATOR": 222597537,
+      "Go": 509352853
+     }
+    },
+    {
+     "seed": 123456789,
+     "checksum": 2704783168,
+     "order": [
+      "Rust",
+      "Go",
+      "C",
+      "SATOR"
+     ],
+     "ns": {
+      "Rust": 296728333,
+      "Go": 509417660,
+      "C": 325142745,
+      "SATOR": 223251844
+     }
+    },
+    {
+     "seed": 4294967295,
+     "checksum": 3669151744,
+     "order": [
+      "Go",
+      "SATOR",
+      "Rust",
+      "C"
+     ],
+     "ns": {
+      "Go": 510363294,
+      "SATOR": 223506488,
+      "Rust": 297604460,
+      "C": 324337851
+     }
+    }
+   ]
+  },
+  {
+   "case": "nearest",
+   "threads": 4,
+   "affinity": [
+    8,
+    9,
+    10,
+    11
+   ],
+   "summary": {
+    "SATOR": {
+     "median_ns": 48937070.0,
+     "min_ns": 48588505,
+     "max_ns": 49106100
+    },
+    "C": {
+     "median_ns": 80838430.5,
+     "min_ns": 80407284,
+     "max_ns": 82465749
+    },
+    "Rust": {
+     "median_ns": 75550206.5,
+     "min_ns": 71855148,
+     "max_ns": 75750284
+    },
+    "Go": {
+     "median_ns": 128872413.5,
+     "min_ns": 116117501,
+     "max_ns": 158899678
+    }
+   },
+   "warmups": [
+    {
+     "seed": 7,
+     "checksum": 370862336,
+     "order": [
+      "SATOR",
+      "C",
+      "Go",
+      "Rust"
+     ],
+     "ns": {
+      "SATOR": 49075880,
+      "C": 82490411,
+      "Go": 122569876,
+      "Rust": 71975319
+     }
+    },
+    {
+     "seed": 123456789,
+     "checksum": 2704783168,
+     "order": [
+      "C",
+      "Rust",
+      "SATOR",
+      "Go"
+     ],
+     "ns": {
+      "C": 81519522,
+      "Rust": 75446182,
+      "SATOR": 48847637,
+      "Go": 124607046
+     }
+    }
+   ],
+   "samples": [
+    {
+     "seed": 7,
+     "checksum": 370862336,
+     "order": [
+      "SATOR",
+      "C",
+      "Go",
+      "Rust"
+     ],
+     "ns": {
+      "SATOR": 48871545,
+      "C": 82237208,
+      "Go": 129690353,
+      "Rust": 71855148
+     }
+    },
+    {
+     "seed": 123456789,
+     "checksum": 2704783168,
+     "order": [
+      "C",
+      "Rust",
+      "SATOR",
+      "Go"
+     ],
+     "ns": {
+      "C": 80670698,
+      "Rust": 75574277,
+      "SATOR": 49106100,
+      "Go": 158899678
+     }
+    },
+    {
+     "seed": 4294967295,
+     "checksum": 3669151744,
+     "order": [
+      "Rust",
+      "Go",
+      "C",
+      "SATOR"
+     ],
+     "ns": {
+      "Rust": 75497335,
+      "Go": 128570771,
+      "C": 80932871,
+      "SATOR": 48857858
+     }
+    },
+    {
+     "seed": 7,
+     "checksum": 370862336,
+     "order": [
+      "Go",
+      "SATOR",
+      "Rust",
+      "C"
+     ],
+     "ns": {
+      "Go": 119749021,
+      "SATOR": 49061282,
+      "Rust": 75689209,
+      "C": 81294691
+     }
+    },
+    {
+     "seed": 123456789,
+     "checksum": 2704783168,
+     "order": [
+      "SATOR",
+      "C",
+      "Go",
+      "Rust"
+     ],
+     "ns": {
+      "SATOR": 49060382,
+      "C": 80743990,
+      "Go": 116117501,
+      "Rust": 75750284
+     }
+    },
+    {
+     "seed": 4294967295,
+     "checksum": 3669151744,
+     "order": [
+      "C",
+      "Rust",
+      "SATOR",
+      "Go"
+     ],
+     "ns": {
+      "C": 82465749,
+      "Rust": 71917709,
+      "SATOR": 48918226,
+      "Go": 139493264
+     }
+    },
+    {
+     "seed": 7,
+     "checksum": 370862336,
+     "order": [
+      "Rust",
+      "Go",
+      "C",
+      "SATOR"
+     ],
+     "ns": {
+      "Rust": 75679037,
+      "Go": 125794406,
+      "C": 80502688,
+      "SATOR": 48588505
+     }
+    },
+    {
+     "seed": 123456789,
+     "checksum": 2704783168,
+     "order": [
+      "Go",
+      "SATOR",
+      "Rust",
+      "C"
+     ],
+     "ns": {
+      "Go": 129974998,
+      "SATOR": 49063369,
+      "Rust": 75663369,
+      "C": 80407284
+     }
+    },
+    {
+     "seed": 4294967295,
+     "checksum": 3669151744,
+     "order": [
+      "SATOR",
+      "C",
+      "Go",
+      "Rust"
+     ],
+     "ns": {
+      "SATOR": 48784907,
+      "C": 80618698,
+      "Go": 129174056,
+      "Rust": 73006168
+     }
+    },
+    {
+     "seed": 7,
+     "checksum": 370862336,
+     "order": [
+      "C",
+      "Rust",
+      "SATOR",
+      "Go"
+     ],
+     "ns": {
+      "C": 81548898,
+      "Rust": 75750002,
+      "SATOR": 48955914,
+      "Go": 125708046
+     }
+    },
+    {
+     "seed": 123456789,
+     "checksum": 2704783168,
+     "order": [
+      "Rust",
+      "Go",
+      "C",
+      "SATOR"
+     ],
+     "ns": {
+      "Rust": 72207647,
+      "Go": 132742854,
+      "C": 82205436,
+      "SATOR": 48863061
+     }
+    },
+    {
+     "seed": 4294967295,
+     "checksum": 3669151744,
+     "order": [
+      "Go",
+      "SATOR",
+      "Rust",
+      "C"
+     ],
+     "ns": {
+      "Go": 118671648,
+      "SATOR": 48958024,
+      "Rust": 75526136,
+      "C": 80727791
+     }
+    }
+   ]
+  },
+  {
+   "case": "spring",
+   "threads": 1,
+   "affinity": [
+    8
+   ],
+   "summary": {
+    "SATOR": {
+     "median_ns": 967093546.0,
+     "min_ns": 964128119,
+     "max_ns": 1001355439
+    },
+    "C": {
+     "median_ns": 969576310.5,
+     "min_ns": 965009718,
+     "max_ns": 999864432
+    },
+    "Rust": {
+     "median_ns": 963964181.0,
+     "min_ns": 960822938,
+     "max_ns": 996109561
+    },
+    "Go": {
+     "median_ns": 965419462.5,
+     "min_ns": 961653200,
+     "max_ns": 1003275906
+    }
+   },
+   "warmups": [
+    {
+     "seed": 7,
+     "checksum": 3149996704,
+     "order": [
+      "SATOR",
+      "C",
+      "Go",
+      "Rust"
+     ],
+     "ns": {
+      "SATOR": 1000483818,
+      "C": 995370387,
+      "Go": 1002402104,
+      "Rust": 998365131
+     }
+    },
+    {
+     "seed": 123456789,
+     "checksum": 3373656736,
+     "order": [
+      "C",
+      "Rust",
+      "SATOR",
+      "Go"
+     ],
+     "ns": {
+      "C": 996500726,
+      "Rust": 997217574,
+      "SATOR": 1001615982,
+      "Go": 1000550934
+     }
+    }
+   ],
+   "samples": [
+    {
+     "seed": 7,
+     "checksum": 3149996704,
+     "order": [
+      "SATOR",
+      "C",
+      "Go",
+      "Rust"
+     ],
+     "ns": {
+      "SATOR": 1001355439,
+      "C": 999864432,
+      "Go": 1003275906,
+      "Rust": 996109561
+     }
+    },
+    {
+     "seed": 123456789,
+     "checksum": 3373656736,
+     "order": [
+      "C",
+      "Rust",
+      "SATOR",
+      "Go"
+     ],
+     "ns": {
+      "C": 994898542,
+      "Rust": 960822938,
+      "SATOR": 964128119,
+      "Go": 961653200
+     }
+    },
+    {
+     "seed": 4294967295,
+     "checksum": 28647840,
+     "order": [
+      "Rust",
+      "Go",
+      "C",
+      "SATOR"
+     ],
+     "ns": {
+      "Rust": 961589970,
+      "Go": 963501958,
+      "C": 965009718,
+      "SATOR": 965539513
+     }
+    },
+    {
+     "seed": 7,
+     "checksum": 3149996704,
+     "order": [
+      "Go",
+      "SATOR",
+      "Rust",
+      "C"
+     ],
+     "ns": {
+      "Go": 964594223,
+      "SATOR": 965795390,
+      "Rust": 961798259,
+      "C": 967003366
+     }
+    },
+    {
+     "seed": 123456789,
+     "checksum": 3373656736,
+     "order": [
+      "SATOR",
+      "C",
+      "Go",
+      "Rust"
+     ],
+     "ns": {
+      "SATOR": 965118285,
+      "C": 965493005,
+      "Go": 964181798,
+      "Rust": 962638847
+     }
+    },
+    {
+     "seed": 4294967295,
+     "checksum": 28647840,
+     "order": [
+      "C",
+      "Rust",
+      "SATOR",
+      "Go"
+     ],
+     "ns": {
+      "C": 968313377,
+      "Rust": 962421637,
+      "SATOR": 965802085,
+      "Go": 965097805
+     }
+    },
+    {
+     "seed": 7,
+     "checksum": 3149996704,
+     "order": [
+      "Rust",
+      "Go",
+      "C",
+      "SATOR"
+     ],
+     "ns": {
+      "Rust": 963038982,
+      "Go": 965349131,
+      "C": 966996358,
+      "SATOR": 966394995
+     }
+    },
+    {
+     "seed": 123456789,
+     "checksum": 3373656736,
+     "order": [
+      "Go",
+      "SATOR",
+      "Rust",
+      "C"
+     ],
+     "ns": {
+      "Go": 965489794,
+      "SATOR": 967792097,
+      "Rust": 964889380,
+      "C": 970839244
+     }
+    },
+    {
+     "seed": 4294967295,
+     "checksum": 28647840,
+     "order": [
+      "SATOR",
+      "C",
+      "Go",
+      "Rust"
+     ],
+     "ns": {
+      "SATOR": 970470715,
+      "C": 972073803,
+      "Go": 969594872,
+      "Rust": 965751676
+     }
+    },
+    {
+     "seed": 7,
+     "checksum": 3149996704,
+     "order": [
+      "C",
+      "Rust",
+      "SATOR",
+      "Go"
+     ],
+     "ns": {
+      "C": 968233474,
+      "Rust": 965215051,
+      "SATOR": 969616268,
+      "Go": 967688486
+     }
+    },
+    {
+     "seed": 123456789,
+     "checksum": 3373656736,
+     "order": [
+      "Rust",
+      "Go",
+      "C",
+      "SATOR"
+     ],
+     "ns": {
+      "Rust": 966279727,
+      "Go": 968699033,
+      "C": 971236242,
+      "SATOR": 970371246
+     }
+    },
+    {
+     "seed": 4294967295,
+     "checksum": 28647840,
+     "order": [
+      "Go",
+      "SATOR",
+      "Rust",
+      "C"
+     ],
+     "ns": {
+      "Go": 968312875,
+      "SATOR": 970283139,
+      "Rust": 966603965,
+      "C": 971268745
+     }
+    }
+   ]
+  },
+  {
+   "case": "spring",
+   "threads": 4,
+   "affinity": [
+    8,
+    9,
+    10,
+    11
+   ],
+   "summary": {
+    "SATOR": {
+     "median_ns": 246976761.0,
+     "min_ns": 245782252,
+     "max_ns": 314100575
+    },
+    "C": {
+     "median_ns": 245193426.5,
+     "min_ns": 244318714,
+     "max_ns": 370105559
+    },
+    "Rust": {
+     "median_ns": 244422690.0,
+     "min_ns": 243358679,
+     "max_ns": 318720737
+    },
+    "Go": {
+     "median_ns": 246271849.5,
+     "min_ns": 244363366,
+     "max_ns": 390021567
+    }
+   },
+   "warmups": [
+    {
+     "seed": 7,
+     "checksum": 3149996704,
+     "order": [
+      "SATOR",
+      "C",
+      "Go",
+      "Rust"
+     ],
+     "ns": {
+      "SATOR": 246982603,
+      "C": 244288528,
+      "Go": 245885402,
+      "Rust": 243199232
+     }
+    },
+    {
+     "seed": 123456789,
+     "checksum": 3373656736,
+     "order": [
+      "C",
+      "Rust",
+      "SATOR",
+      "Go"
+     ],
+     "ns": {
+      "C": 244444865,
+      "Rust": 243791710,
+      "SATOR": 247387987,
+      "Go": 378319077
+     }
+    }
+   ],
+   "samples": [
+    {
+     "seed": 7,
+     "checksum": 3149996704,
+     "order": [
+      "SATOR",
+      "C",
+      "Go",
+      "Rust"
+     ],
+     "ns": {
+      "SATOR": 246673801,
+      "C": 245694134,
+      "Go": 245396439,
+      "Rust": 244601832
+     }
+    },
+    {
+     "seed": 123456789,
+     "checksum": 3373656736,
+     "order": [
+      "C",
+      "Rust",
+      "SATOR",
+      "Go"
+     ],
+     "ns": {
+      "C": 244962871,
+      "Rust": 243655738,
+      "SATOR": 246491401,
+      "Go": 244363366
+     }
+    },
+    {
+     "seed": 4294967295,
+     "checksum": 28647840,
+     "order": [
+      "Rust",
+      "Go",
+      "C",
+      "SATOR"
+     ],
+     "ns": {
+      "Rust": 245640382,
+      "Go": 245863553,
+      "C": 244531528,
+      "SATOR": 247941191
+     }
+    },
+    {
+     "seed": 7,
+     "checksum": 3149996704,
+     "order": [
+      "Go",
+      "SATOR",
+      "Rust",
+      "C"
+     ],
+     "ns": {
+      "Go": 245686620,
+      "SATOR": 314100575,
+      "Rust": 244229101,
+      "C": 245541057
+     }
+    },
+    {
+     "seed": 123456789,
+     "checksum": 3373656736,
+     "order": [
+      "SATOR",
+      "C",
+      "Go",
+      "Rust"
+     ],
+     "ns": {
+      "SATOR": 246366343,
+      "C": 244583715,
+      "Go": 248283803,
+      "Rust": 243587814
+     }
+    },
+    {
+     "seed": 4294967295,
+     "checksum": 28647840,
+     "order": [
+      "C",
+      "Rust",
+      "SATOR",
+      "Go"
+     ],
+     "ns": {
+      "C": 244995020,
+      "Rust": 243505105,
+      "SATOR": 248409750,
+      "Go": 246680146
+     }
+    },
+    {
+     "seed": 7,
+     "checksum": 3149996704,
+     "order": [
+      "Rust",
+      "Go",
+      "C",
+      "SATOR"
+     ],
+     "ns": {
+      "Rust": 264025353,
+      "Go": 370440334,
+      "C": 370105559,
+      "SATOR": 255065295
+     }
+    },
+    {
+     "seed": 123456789,
+     "checksum": 3373656736,
+     "order": [
+      "Go",
+      "SATOR",
+      "Rust",
+      "C"
+     ],
+     "ns": {
+      "Go": 246945512,
+      "SATOR": 247099782,
+      "Rust": 244243548,
+      "C": 245391833
+     }
+    },
+    {
+     "seed": 4294967295,
+     "checksum": 28647840,
+     "order": [
+      "SATOR",
+      "C",
+      "Go",
+      "Rust"
+     ],
+     "ns": {
+      "SATOR": 246853740,
+      "C": 244318714,
+      "Go": 245302542,
+      "Rust": 243358679
+     }
+    },
+    {
+     "seed": 7,
+     "checksum": 3149996704,
+     "order": [
+      "C",
+      "Rust",
+      "SATOR",
+      "Go"
+     ],
+     "ns": {
+      "C": 294336646,
+      "Rust": 244775298,
+      "SATOR": 247344726,
+      "Go": 390021567
+     }
+    },
+    {
+     "seed": 123456789,
+     "checksum": 3373656736,
+     "order": [
+      "Rust",
+      "Go",
+      "C",
+      "SATOR"
+     ],
+     "ns": {
+      "Rust": 309985131,
+      "Go": 336337427,
+      "C": 244515620,
+      "SATOR": 245782252
+     }
+    },
+    {
+     "seed": 4294967295,
+     "checksum": 28647840,
+     "order": [
+      "Go",
+      "SATOR",
+      "Rust",
+      "C"
+     ],
+     "ns": {
+      "Go": 245407087,
+      "SATOR": 246799848,
+      "Rust": 318720737,
+      "C": 257562427
+     }
+    }
+   ]
+  }
+ ]
+}

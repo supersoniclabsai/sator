@@ -1,0 +1,12 @@
+# Balanced binary recursion. The compiler maps the leaves to CPU or GPU.
+kernel def total(lo: U32, hi: U32, scale: U32): U32
+  if hi - lo <= 1
+    return lo * scale
+  end
+  mid = lo + (hi - lo) / 2
+  return total(lo, mid, scale) + total(mid, hi, scale)
+end
+
+kernel def main(): U32
+  return total(1, 65538, 3)
+end

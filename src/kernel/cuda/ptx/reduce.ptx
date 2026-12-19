@@ -1,0 +1,49 @@
+// All 128 threads reach the barrier. A single atomic per block.
+.visible .entry st_reduce(.param .u64 data, .param .u32 count, .param .u64 result)
+.reqntid 128, 1, 1
+{
+    .shared .align 16 .b32 partials[4];
+    .reg .u32 %thread_id, %block, %n, %i, %value, %other, %group, %addr, %base;
+    .reg .b64 %input, %output;
+    .reg .pred %ok;
+    ld.param.u64 %input, [data];
+    ld.param.u32 %n, [count];
+    ld.param.u64 %output, [result];
+    mov.u32 %thread_id, %tid.x;
+    mov.u32 %block, %ctaid.x;
+    mad.lo.u32 %i, %block, 128, %thread_id;
+    setp.lt.u32 %ok, %i, %n;
+    mov.u32 %value, 0;
+    mad.wide.u32 %input, %i, 4, %input;
+    @%ok ld.global.u32 %value, [%input];
+    shfl.sync.down.b32 %other, %value, 16, 31, 0xffffffff;
+    add.u32 %value, %value, %other;
+    shfl.sync.down.b32 %other, %value, 8, 31, 0xffffffff;
+    add.u32 %value, %value, %other;
+    shfl.sync.down.b32 %other, %value, 4, 31, 0xffffffff;
+    add.u32 %value, %value, %other;
+    shfl.sync.down.b32 %other, %value, 2, 31, 0xffffffff;
+    add.u32 %value, %value, %other;
+    shfl.sync.down.b32 %other, %value, 1, 31, 0xffffffff;
+    add.u32 %value, %value, %other;
+    mov.u32 %base, partials;
+    shr.u32 %group, %thread_id, 5;
+    mad.lo.u32 %addr, %group, 4, %base;
+    and.b32 %i, %thread_id, 31;
+    setp.eq.u32 %ok, %i, 0;
+    @%ok st.shared.u32 [%addr], %value;
+    bar.sync 0;
+    setp.ge.u32 %ok, %thread_id, 32;
+    @%ok ret;
+    mov.u32 %value, 0;
+    mad.lo.u32 %addr, %thread_id, 4, %base;
+    setp.lt.u32 %ok, %thread_id, 4;
+    @%ok ld.shared.u32 %value, [%addr];
+    shfl.sync.down.b32 %other, %value, 2, 31, 0xffffffff;
+    add.u32 %value, %value, %other;
+    shfl.sync.down.b32 %other, %value, 1, 31, 0xffffffff;
+    add.u32 %value, %value, %other;
+    setp.eq.u32 %ok, %thread_id, 0;
+    @%ok red.global.add.u32 [%output], %value;
+    ret;
+}
