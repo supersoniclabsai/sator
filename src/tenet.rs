@@ -7,6 +7,7 @@ use std::io::Write as _;
 use std::process::{Command, Stdio};
 
 mod backends;
+pub mod indexed;
 mod laws;
 pub use backends::{backends, backends_with_registers, Translations};
 
@@ -53,7 +54,7 @@ fn body(text: &mut String, id: &str, f: &Function) -> Result<(), String> {
     Ok(())
 }
 
-fn append_module(text: &mut String, source: &str) {
+pub(crate) fn append_module(text: &mut String, source: &str) {
     for line in source.lines() {
         if !line.starts_with("import ") && !line.starts_with("#print ") {
             text.push_str(line);

@@ -78,6 +78,17 @@ impl Drop for Stage {
 }
 
 pub(super) fn standalone(o: &Options, source: &str, cuda: bool) -> Result<String> {
+    let mut text = standalone_output(o, source, cuda)?;
+    // Scalar consumers compare the value with a decimal word or a byte count.
+    if o.command == "run" {
+        text.truncate(text.trim_end().len());
+    }
+    Ok(text)
+}
+
+/// Keep stdout verbatim for checked procedures. Each mutable vector has a
+/// record even when the length is zero and the record is an empty line.
+pub(super) fn standalone_output(o: &Options, source: &str, cuda: bool) -> Result<String> {
     if o.command == "rust" || o.command == "cuda" {
         return crate::cli::output(o, source.into());
     }
@@ -170,8 +181,7 @@ pub(super) fn standalone(o: &Options, source: &str, cuda: bool) -> Result<String
             String::from_utf8_lossy(&result.stderr).trim()
         ));
     }
-    let value = std::str::from_utf8(&result.stdout).map_err(|_| "bad numeric output")?;
-    Ok(value.trim_end().into())
+    String::from_utf8(result.stdout).map_err(|_| "bad numeric output".into())
 }
 
 fn host() -> &'static str {
@@ -413,4 +423,21 @@ fn compile_c(o: &Options, c: &str, gpu: bool) -> Result<String> {
         return Err("linker returned an unexpected format".into());
     }
     write_file(out, &data, exe)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scalar_counts_and_empty_records_keep_their_output_formats() {
+        let o = Options {
+            command: "run".into(),
+            ..Options::default()
+        };
+        let count = r#"fn main() { println!("257"); }"#;
+        let empty = r#"fn main() { print!("\n\n"); }"#;
+        assert_eq!(standalone(&o, count, false).unwrap(), "257");
+        assert_eq!(standalone_output(&o, empty, false).unwrap(), "\n\n");
+    }
 }

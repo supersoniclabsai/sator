@@ -24,6 +24,7 @@ enum Product {
     Header,
     Rust,
     Proof,
+    Antt,
     Certificate,
 }
 
@@ -45,6 +46,7 @@ impl Product {
             "header" => Self::Header,
             "rust" => Self::Rust,
             "proof" => Self::Proof,
+            "antt" => Self::Antt,
             "certificate" => Self::Certificate,
             _ => return Err(format!("unknown build product ':{name}'")),
         })
@@ -97,6 +99,7 @@ impl Product {
                 o.verified = true;
                 ("lean", ".lean")
             }
+            Self::Antt => ("antt", ".antt"),
             Self::Certificate => ("equiv", ".certificate.lean"),
         };
         o.command = command.into();
@@ -225,6 +228,7 @@ pub(super) fn execute(mut o: Options) -> Result<String> {
         o.verified |= plan.verify;
     }
     let mut session = crate::cli::Session::new(&o.contracts)?;
+    session.use_antt = plan.products.contains(&Product::Antt);
     if o.command != "build" {
         return crate::cli::compile(o, &files, &mut session);
     }

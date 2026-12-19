@@ -1,0 +1,23 @@
+# Comparing one U64 with two U32 words on a GPU
+
+A single 64-bit value has one mathematical result on both paths. The low-first pair holds the low and high 32-bit halves of that same integer. This comparison concerns unsigned modular arithmetic. A comparison of a 32-bit value with a 64-bit value of the same numerical magnitude would also change the payload size.
+
+## Equivalence criteria
+
+Let B be 2³². A pair represents lo + B × hi modulo B². For addition, the low sum wraps at B. Comparing that sum with the old low word detects the carry. Add the carry to the high sum. Compare that portable expression with an explicit [PTX extended-precision addition](https://docs.nvidia.com/cuda/parallel-thread-execution/#extended-precision-arithmetic-instructions) using `add.cc.u32` followed by `addc.u32`. The latter passes the overflow bit through the carry flag, allowing the timing to distinguish representation from the spelling of the carry. For multiplication the high result is the upper half of the low product plus the two cross products, reduced modulo B. The product of the two high words is multiplied by B² and disappears. The CUDA integer intrinsic `__umulhi` supplies the high half of an unsigned 32-by-32 product.
+
+For the shift and XOR recurrence, shift the low word left by nine. Shift the high word left by nine and insert the upper nine bits of the old low word at its bottom. XOR each new word with the corresponding old word. These instructions update the same bits as `(x << 9) ^ x` on U64. Every iteration uses the preceding result. The fixed operand for addition and multiplication stays in registers. Multipliers are odd to prevent the sequence from collapsing to zero. The shift and XOR recurrence has a short period, so the step count is an odd number and the machine loop must remain present.
+
+[GpuWordWidth.lean](../proof/GpuWordWidth.lean) checks the mathematical updates and their composition. The direct representation and the pair must also produce identical output at **every index** against a CPU calculation, including forced carries, overflowing products, zero and maximal words. Repeated checks detect nondeterministic failures. This proof boundary leaves the compiler, drivers, intrinsic implementations and experiment outside the model.
+
+## Why machine code and layout matter
+
+The [PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/) defines arithmetic on virtual registers. Instruction selection may lower a 64-bit operation to several machine instructions. The [CUDA Binary Utilities](https://docs.nvidia.com/cuda/cuda-binary-utilities/) expose the resulting machine code. Inspect the loop operations, registers per thread, local storage and the theoretical active blocks at each launch size. The [occupancy API](https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__OCCUPANCY.html) predicts a resource ceiling, without measuring utilization.
+
+The [CUDA memory guidance](https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html#coalesced-access-to-global-memory) distinguishes naturally aligned accesses from the number of sectors touched by a warp. Separate the arithmetic comparison, where both variants use identical packed U64 loads and stores, from the copy comparison. Compare a packed 8-byte element with two neighboring 4-byte words, a naturally 8-byte-aligned `uint2` vector and two unit-stride 4-byte planes. Use the same number of logical elements, one read and one write each. Compare 256-byte-aligned bases with an 8-byte offset that preserves natural alignment but crosses sector boundaries.
+
+## Timing protocol
+
+Use [CUDA events](https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__EVENT.html) on one stream around batches of identical launches. Exclude initialization, allocation, transfers and result checks. Verify cold and warmed results, alternate the order of each pair and use every permutation for the three addition variants and the four memory layouts. Use two block sizes, three independent seeds and multiple paired samples. Record the raw trials, report medians and dispersion, and keep slow samples. A difference must reach 5% in the median paired ratio and have the same direction for each seed at both block sizes to call it a consistent lead. Otherwise report the observed difference without making a speed recommendation.
+
+Keep the active data for each copy larger than the last-level cache. Report effective read-plus-write throughput using the requested bytes. Actual transactions may be larger because of sector boundaries and smaller because of caches. These measurements characterize one device and toolkit with the given workloads. They do not establish a universal representation choice for an entire compiler.

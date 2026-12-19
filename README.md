@@ -2,7 +2,7 @@
 
 SATOR is an experimental language for software and digital circuits. A pure function can produce a native executable, a WebAssembly module and combinational Verilog. You can specify a law separately and ask TENET to check it with Lean.
 
-[Quick start](#quick-start) · [Benchmarks](#cpu-benchmarks) · [Interaction nets](#interaction-nets) · [Bit masks](#bit-masks-and-comparisons) · [Proofs and circuits](#proofs-and-circuits) · [CPU and GPU kernels](#parallel-kernels) · [Tensors](#tensors) · [Services and libraries](#services-and-libraries) · [Research](research/README.md)
+[Quick start](#quick-start) · [CPU benchmarks](#cpu-benchmarks) · [GPU benchmarks](#gpu-benchmarks) · [Interaction nets](#interaction-nets) · [Parallel recursion](#parallel-recursion) · [Bit masks](#bit-masks-and-comparisons) · [Proofs and circuits](#proofs-and-circuits) · [CPU and GPU kernels](#parallel-kernels) · [Tensors](#tensors) · [Services and libraries](#services-and-libraries) · [Research](research/README.md)
 
 ## Quick start
 
@@ -60,6 +60,16 @@ SATOR compiles these CPU kernels through `rustc`. The other implementations use 
 
 [Reproduce the benchmark](benchmarks/README.md#reproduce) · [Read the measurement protocol](benchmarks/README.md#measurement-protocol) · [Inspect every sample](benchmarks/results.json)
 
+For a single recursive input, the [CPU recursion benchmark](research/recursive-parallel.md#reproducing-the-cpu-measurements) compares one and four workers. It measures whole processes and repeated evaluations separately.
+
+## GPU benchmarks
+
+How should a GPU worker add two 64-bit words? On a Tesla T4, [SATOR workers](benchmarks/word_width/workers.md) using `U64` ran the addition loop faster than workers using two `U32` values and an explicit comparison for carry. Shift and XOR took almost the same time either way.
+
+In a [second test](benchmarks/word_width/workers.md#control-with-explicit-ptx-carry), only the packed addition changed. With 513 iterations, the pair of PTX carry instructions took 27.3% and 27.6% longer than `add.u64` in two runs. A [separate CUDA C++ loop](benchmarks/word_width/README.md) favored the carry instructions. The result depends on the generated code around the operation.
+
+CUDA events measure batched launches, including stores and any gaps between launches. Compilation, context creation and host transfers are outside the timer. See the [memory layout measurements](benchmarks/word_width/README.md#copy-layout-and-alignment), [test protocol](research/gpu-word-width.md) and [reproduction commands](benchmarks/word_width/workers.md#reproduction).
+
 ## Projects and targets
 
 The project file is [sator.sator](sator.sator). Its build block declares what to produce without running shell commands.
@@ -83,7 +93,7 @@ sator build examples/soma.sator --target windows-x64 -o soma.exe
 sator build examples/soma.sator --target wasm -o soma.wasm
 ```
 
-Use `def` for pure scalar functions, `net def` for recursion and closures, and `kernel def` for array programs and parallel loops. Each example below is a separate module. Run `sator help tools` to explore the compiler stages.
+Use `def` for pure scalar functions, `net def` for recursion and closures, `kernel def` for array programs and parallel loops, and `checked def` for [memory updates with contracts](#checked-memory-updates). Each example below is a separate module. Run `sator help tools` to explore the compiler stages.
 
 ## Interaction nets
 
@@ -174,6 +184,43 @@ sator build factorial.sator --entry factorial -o fact
 
 Each execution returns `720`. The [recursive runtime](research/dynamic.md) supports unary word functions and closures. It schedules calls on a work queue. Exhausting the step or node budget returns an error. The defaults are 1,048,576 interactions and 8,192 nodes. The [standalone build](research/dynamic-aot.md) uses `rustc`.
 
+### Parallel recursion
+
+One input can expose parallel work. Save this as `fib.sator`. The two recursive calls take different arguments. Each can start before the other returns.
+
+```ruby
+net def main(n : U32) : U32
+  if n < 2
+    n
+  else
+    main(n - 1) + main(n - 2)
+  end
+end
+```
+
+```sh
+ROTAS_THREADS=4 ROTAS_NET_CPU_STATS=1 sator run fib.sator -- 17
+opera ptx fib.sator --nodes 65536 -o fib.ptx
+opera build fib.sator --target cuda --nodes 65536 -o fib-gpu
+ROTAS_NET_GPU_STATS=1 ./fib-gpu 22
+```
+
+The CPU command returns **1597**. ROTAS distributes independent subtrees among up to four workers, including the caller. Short calls can finish on one worker. The [GPU build](#direct-gpu-assembly) returns **17711** for input 22. On a Tesla T4 that single call produced 256 subtrees. Each GPU thread traversed one subtree on a private stack. The joins consumed the answers in the original argument order. The optional statistics go to standard error.
+
+The [CPU](research/recursive-parallel.md) and [GPU](research/recursive-gpu.md) share a check for independent calls on `U32` and `Bool`. A call that needs an earlier call's result in the same frame cannot run beside it. The CPU uses the graph reducer for these programs and for closures. Use `sator run --stats` or an explicit CPU budget to select that reducer. The GPU reports unsupported plans at compile time. Each schedule has its own peak storage requirement. The [CPU proof](proof/ForkExecution.lean) and [GPU proof](proof/RecursiveGpu.lean) cover traversal and accounting under the modeled operations.
+
+With [Lean installed](#proofs-and-circuits), TENET can also check the schedule of this particular program.
+
+```sh
+tenet prove fib.sator
+sator run fib.sator --verified -- 17
+opera build fib.sator --target cuda --verified --nodes 65536 -o fib-verified
+```
+
+The [schedule certificate](research/fork-certificate.md) checks every reachable definition. It proves that independent calls can finish in any order and the join still reads the same results. In [recursive_net.sator](examples/recursive_net.sator), the join subtracts the right result from the left even if the right call finishes first.
+
+Termination, available memory and the emitted machine code remain outside this proof. Verified CPU execution requires automatic scheduling, so omit `--stats`, `--no-opt`, `--steps` and `--nodes`. The GPU build accepts explicit budgets.
+
 ### Memory and ownership
 
 The net runtimes reclaim storage without a tracing garbage collector. A [prepared scalar net](src/mir/net/prepared.rs) reuses a scratch slot after its last read. A recursive call graph lives in an [arena](src/arena.rs) owned by one execution. Handles carry a region and a generation, so a stale handle fails even after the runtime reuses its slot. See [ownership and reclamation](research/ownership.md) for the model and its limits.
@@ -255,6 +302,26 @@ The byte checks include startup and I/O code. The native execution proof stops a
 
 The current [proof generator](src/tenet/backends.rs) rejects a method if its parameter count plus the instruction counts of both schedules exceeds 512. The scalar certificate gives no general guarantee for foreign code, recursive nets, services or floating-point kernels. See the [evidence policy](research/README.md#evidence-policy).
 
+### Checked memory updates
+
+In [transfer.sator](examples/transfer.sator), a `checked def` moves an amount between two rows of `xs : MutVec(Point, n)`. A `Ptr(xs)` is an index into that specific vector. The caller must supply distinct indices. Only the two named fields may change.
+
+```ruby
+requires src != dst
+writes xs[src].x, xs[dst].x
+ensures xs[src].x == old(xs[src].x) - amount
+ensures xs[dst].x == old(xs[dst].x) + amount
+```
+
+```sh
+tenet prove examples/transfer.sator
+sator run examples/transfer.sator -- 2 10,0,20,1 0 1 3
+```
+
+The two rows start at `(10, 0)` and `(20, 1)`. The program prints **`7,0,23,1`**. Before running or building a checked procedure, TENET asks Lean to prove the postconditions and show that every other field keeps its original value. Arithmetic on the `x` fields wraps at 64 bits. [shift.sator](examples/shift.sator) also reads a `Vec(U64, n)` and updates nested fields across all rows.
+
+For an additional check of access bounds and write permissions, install `antt` and `antt-core` on Linux, set `SATOR_ANTT_LIB` to the AnTT library directory and run `tenet antt examples/shift.sator -o shift.antt`. These checks cover the [indexed memory model](research/indexed-memory.md). The source translation and native code generator remain trusted.
+
 ### Physical laws
 
 In [capacitor.sator](examples/capacitor.sator), stored energy is `c × v² / 2`. Halving the voltage leaves a quarter of the energy. The checker tracks dimensions and generates obligations for the assumptions, witnesses, domains and conclusion. The deduction depends on the stated [physical model](research/physics.md).
@@ -287,7 +354,7 @@ sator build series.sator -o series
 ./series
 ```
 
-Both executions print **8390656**. The CPU backend translates kernels to Rust and invokes `rustc`. Use `par_map` for an array of results or `par_sum` for a wrapping `U32` sum. Workers own disjoint output chunks. The compiler can [group four independent inputs](proof/Dispatch.lean) while keeping the operations within each input in order.
+Both executions print **8390656**. The CPU backend translates kernels to Rust and invokes `rustc`. Use `par_map` for an array of results or `par_sum` for a wrapping `U32` or `U64` sum. Workers own disjoint output chunks. The compiler can [group independent inputs](proof/Dispatch.lean) while keeping the operations within each input in order.
 
 Set `ROTAS_THREADS` from 1 to 256 to cap the [CPU worker count](research/threading.md). By default the runtime uses available parallelism up to 256. Nested maps run locally, and small jobs like this sum can run on one worker.
 
@@ -326,6 +393,10 @@ end
 ```
 
 Run `sator run examples/vector.sator` to fill a vector and read it from a parallel reduction. Changing the index to `i + 1` is rejected. The current checker requires a direct bound, so it can also reject safe arithmetic that would need a stronger proof. The generated code keeps the ordinary runtime checks.
+
+### 64-bit words
+
+Kernels accept [64-bit words](research/kernel-wide.md) in scalars, tuples and vectors. Write `4294967296u64` for an explicit `U64` literal or use `U64(x)` for a numeric conversion. Counts and indices stay `U32`. Use `bits64(x)` to inspect the bits of an `F64` as one `U64`. The [CPU and GPU tests](tests/u64.rs) cover wide arithmetic, conversions and reductions.
 
 ### Binary64 and recursive sums
 

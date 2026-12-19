@@ -1,0 +1,12 @@
+struct Point
+  x : U64
+  dirty : U32
+end
+checked def move(n : U32, xs : MutVec(Point, n), src : Ptr(xs), dst : Ptr(xs), amount : U64) : Unit
+  requires src != dst
+  writes xs[src].x, xs[dst].x
+  ensures xs[src].x == old(xs[src].x) - amount
+  ensures xs[dst].x == old(xs[dst].x) + amount
+  xs[src].x = xs[src].x - amount
+  xs[dst].x = xs[dst].x + amount
+end

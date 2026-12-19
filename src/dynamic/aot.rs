@@ -6,6 +6,8 @@ use super::{Action, Definition, Limits, Module, PortKind, Result, Rule, Ty};
 use crate::assembly::MAX_BYTES;
 use std::fmt::Write;
 
+pub(super) mod parallel;
+
 const MAX_DEFINITIONS: usize = 2048;
 const MAX_ACTIONS: usize = 16_384;
 const CHUNK: usize = 64;
@@ -90,6 +92,15 @@ fn expand(dst: &mut String, id: usize, def: &Definition) {
 }
 
 impl Module {
+    pub(super) fn check_native_size(&self) -> Result<()> {
+        if self.len() > MAX_DEFINITIONS
+            || self.definitions.iter().map(|f| f.body.len()).sum::<usize>() > MAX_ACTIONS
+        {
+            return Err("standalone net exceeds 2048 definitions or 16384 actions".into());
+        }
+        Ok(())
+    }
+
     /// Generate standalone Rust 2021 source for a scalar-facing entry.
     /// Only checked numeric ids and compiler-authored spellings are emitted.
     pub fn rust(&self, entry: &str, limits: Limits) -> Result<String> {
@@ -100,11 +111,7 @@ impl Module {
         {
             return Err("standalone net entry requires scalar arguments and result".into());
         }
-        if self.len() > MAX_DEFINITIONS
-            || self.definitions.iter().map(|f| f.body.len()).sum::<usize>() > MAX_ACTIONS
-        {
-            return Err("standalone net exceeds 2048 definitions or 16384 actions".into());
-        }
+        self.check_native_size()?;
         let mut dst = String::from("#![forbid(unsafe_code)]\n");
         embed(&mut dst, "arena", include_str!("../arena.rs"));
         embed(&mut dst, "ir", include_str!("../ir.rs"));
@@ -135,17 +142,27 @@ impl Module {
         }
         dst.push_str("] };\n");
         let _ = writeln!(dst, "const ENTRY: Id = {slot};");
-        let _ = writeln!(
+        driver(
             dst,
-            "const BUDGET: Limits = Limits {{ nodes: {}, steps: {} }};",
-            limits.nodes, limits.steps
-        );
-        dst.push_str(DRIVER);
-        if dst.len() > MAX_BYTES {
-            return Err("standalone source exceeds 16 MiB".into());
-        }
-        Ok(dst)
+            limits,
+            "machine::run(&PROGRAM, ENTRY, &args, BUDGET).map(|(answer, _)| answer)",
+        )
     }
+}
+
+fn driver(mut dst: String, limits: Limits, invoke: &str) -> Result<String> {
+    let _ = writeln!(
+        dst,
+        "const BUDGET: Limits = Limits {{ nodes: {}, steps: {} }};",
+        limits.nodes, limits.steps
+    );
+    dst.push_str(ARGUMENTS);
+    let _ = writeln!(dst, "    {invoke}");
+    dst.push_str(DRIVER);
+    if dst.len() > MAX_BYTES {
+        return Err("standalone source exceeds 16 MiB".into());
+    }
+    Ok(dst)
 }
 
 const PRELUDE: &str = r#"
@@ -171,7 +188,7 @@ impl Definition {
 }
 "#;
 
-const DRIVER: &str = r#"
+const ARGUMENTS: &str = r#"
 fn evaluate() -> Result<u32> {
     let mut args = Vec::new();
     for arg in std::env::args_os().skip(1) {
@@ -182,8 +199,9 @@ fn evaluate() -> Result<u32> {
             .parse::<u32>().map_err(|_| "invalid unsigned argument")?;
         args.push(v);
     }
-    machine::run(&PROGRAM, ENTRY, &args, BUDGET).map(|(answer, _)| answer)
-}
+"#;
+
+const DRIVER: &str = r#"}
 
 fn main() -> std::process::ExitCode {
     use std::io::Write;

@@ -1,0 +1,60 @@
+# The four workers have exactly the same CUDA argument and output layout.
+kernel def sum64(i : U32, rounds : U32, seed : U32) : U64
+  x = (U64(i * 1664525 + seed) << 32) | U64(i * 22695477 + 1)
+  y = (U64(seed * 7 + i) << 32) | U64((i ^ seed) * 2654435761)
+  for j in 0...rounds
+    x = x + y
+  end
+  return x
+end
+
+kernel def pair_sum(i : U32, rounds : U32, seed : U32) : U64
+  lo = i * 22695477 + 1
+  hi = i * 1664525 + seed
+  yl = (i ^ seed) * 2654435761
+  yh = seed * 7 + i
+  for j in 0...rounds
+    s = lo + yl
+    carry = select(s < lo, 1, 0)
+    hi = hi + yh + carry
+    lo = s
+  end
+  return (U64(hi) << 32) | U64(lo)
+end
+
+kernel def mix64(i : U32, rounds : U32, seed : U32) : U64
+  x = (U64(i * 1664525 + seed) << 32) | U64(i * 22695477 + 1)
+  for j in 0...rounds
+    x = (x << 9) ^ x
+  end
+  return x
+end
+
+kernel def pair_mix(i : U32, rounds : U32, seed : U32) : U64
+  lo = i * 22695477 + 1
+  hi = i * 1664525 + seed
+  for j in 0...rounds
+    hi = ((hi << 9) | (lo >> 23)) ^ hi
+    lo = (lo << 9) ^ lo
+  end
+  return (U64(hi) << 32) | U64(lo)
+end
+
+kernel def bench0() : U64
+  return par_sum(262147, sum64, 129, 173)
+end
+
+
+kernel def bench1() : U64
+  return par_sum(262147, pair_sum, 129, 173)
+end
+
+
+kernel def bench2() : U64
+  return par_sum(262147, mix64, 129, 173)
+end
+
+
+kernel def bench3() : U64
+  return par_sum(262147, pair_mix, 129, 173)
+end
