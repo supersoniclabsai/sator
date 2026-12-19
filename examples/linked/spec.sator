@@ -1,0 +1,7 @@
+law expected(x: U4, y: U4, flag: Bool)
+  main(x, y, flag) == x + y + (if flag
+    2
+  else
+    1
+  end)
+end

@@ -281,6 +281,26 @@ impl Obligations {
     }
 }
 
+pub(crate) fn kernel_wasm_model() -> String {
+    let mut model = String::from("import Std\n");
+    for file in [
+        include_str!("../proof/Core.lean"),
+        include_str!("../proof/Laws.lean"),
+        include_str!("../proof/Binary64.lean"),
+        include_str!("../proof/Soft64.lean"),
+        include_str!("../proof/VerifySource.lean"),
+        include_str!("../proof/FloatSource.lean"),
+        include_str!("../proof/Target.lean"),
+        include_str!("../proof/Wasm.lean"),
+        include_str!("../proof/WasmBytes.lean"),
+        include_str!("../proof/KernelSource.lean"),
+        include_str!("../proof/KernelWasm.lean"),
+    ] {
+        append_module(&mut model, file);
+    }
+    model
+}
+
 pub(crate) fn float_model() -> String {
     let mut model = String::from("import Std\n");
     for file in [

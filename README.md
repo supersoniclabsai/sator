@@ -27,7 +27,7 @@ opera build
 | [ROTAS](src/kernel/rotas.rs) | Parallel kernel runtime | `ROTAS_THREADS=4 sator run examples/recursive_sum.sator` |
 | [AREPO](src/cli/arepo.rs) | Local package manager | `arepo list` |
 
-A [standalone subset of OPERA](opera/README.md) can compile its own SATOR source to WebAssembly. Run `opera bootstrap -o compiler.wasm` to build the first generation. Subsequent generations need only Node and the SATOR source.
+A [standalone subset of OPERA](opera/README.md) can compile its own SATOR source to WebAssembly. Run `opera bootstrap --verified opera/compiler.sator -o compiler.wasm` to check the translation before publishing the first generation. Review an existing module with `tenet verify opera/compiler.sator --kernel --entry compile --wasm compiler.wasm`. Subsequent generations need only Node and the SATOR source.
 
 Create a local package with `arepo new demo`. Run `arepo list demo` to see its resolved sources, then `arepo check demo` and `arepo build demo`. AREPO resolves local `require` declarations inside the package root. There is no remote registry yet.
 

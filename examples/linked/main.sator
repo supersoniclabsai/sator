@@ -1,0 +1,18 @@
+def main(x: U4, y: U4, flag: Bool): U4
+  a = inc(x)
+  b = inc(x)
+  c = add(a, inc(y))
+  if flag
+    c
+  else
+    add(b, y)
+  end
+end
+
+def inc(x: U4): U4
+  add(x, 1)
+end
+
+def add(x: U4, y: U4): U4
+  x + y
+end

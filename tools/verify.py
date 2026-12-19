@@ -11,8 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @contextmanager
-def verifier(*, bootstrap=False, binary64=False, tensor=False):
-    if tensor and (binary64 or bootstrap):
+def verifier(*, bootstrap=False, binary64=False, kernel=False, tensor=False):
+    if sum((bootstrap, binary64, kernel, tensor)) > 1:
         raise ValueError("choose only one verifier model")
     lean = os.environ.get("SATOR_LEAN", "lean")
     if os.path.dirname(lean):
@@ -44,7 +44,10 @@ def verifier(*, bootstrap=False, binary64=False, tensor=False):
                 visit(dep)
             modules.append(re.sub(r"^(import |#print ).*$", "", source, flags=re.M))
 
-        if tensor:
+        if kernel:
+            visit("KernelWasm")
+            driver = ROOT / "verifier/KernelMain.lean"
+        elif tensor:
             visit("TensorPortable")
             driver = ROOT / "verifier/TensorMain.lean"
         elif binary64:
@@ -63,6 +66,8 @@ def verifier(*, bootstrap=False, binary64=False, tensor=False):
             raise SystemExit(build.stdout or "verifier build failed")
 
         def verify(bundle, entry, sources, contracts, observation=None, *, wasm=None):
+            if kernel and (binary64 or contracts or bundle is not None or observation is not None or wasm is None):
+                raise ValueError("kernel review requires only sources, entry and Wasm")
             paths = [str(Path(p).absolute()) for p in [*sources, *contracts]]
             if tensor:
                 if bundle is not None or contracts or observation is not None or wasm is None:
@@ -101,12 +106,18 @@ def main():
     parser.add_argument("--contract", action="append", default=[])
     parser.add_argument("--evidence")
     parser.add_argument("--binary64", action="store_true")
+    parser.add_argument("--kernel", action="store_true")
     parser.add_argument("--tensor", action="store_true",
                         help="check resolved tensor sources against an entire Wasm module")
     parser.add_argument("--wasm")
     parser.add_argument("--result")
     parser.add_argument("--arg", action="append", default=[])
     args = parser.parse_args()
+    if args.tensor and args.kernel:
+        parser.error("choose either --tensor or --kernel")
+    if args.kernel and (args.binary64 or args.contract or args.evidence is not None or
+                        args.result is not None or args.arg or args.wasm is None):
+        parser.error("--kernel requires only sources, entry and --wasm")
     if args.tensor and (not args.wasm or args.binary64 or args.result is not None or args.arg
                         or args.contract or args.evidence is not None):
         parser.error("--tensor expects --wasm FILE, optional --entry and resolved sources only")
@@ -118,7 +129,9 @@ def main():
         parser.error("--arg requires --result")
     obs = None if args.result is None else (args.result, args.arg)
     kind = "scalar" if obs is None else "observation"
-    if args.tensor:
+    if args.kernel:
+        kind = "kernel-wasm"
+    elif args.tensor:
         kind = "tensor-wasm"
     elif args.binary64:
         kind = "binary64-wasm" if args.wasm is not None else "binary64"
@@ -128,7 +141,7 @@ def main():
         kind = "direct-wasm"
     elif args.wasm is not None:
         kind += "-wasm"
-    with verifier(binary64=args.binary64, tensor=args.tensor) as verify:
+    with verifier(binary64=args.binary64, kernel=args.kernel, tensor=args.tensor) as verify:
         result = verify(args.evidence, args.entry, args.sources, args.contract, obs, wasm=args.wasm)
     if result.returncode or not re.fullmatch(rf"TENET_ACCEPT {kind} [0-9]+\n", result.stdout):
         raise SystemExit(result.stdout or "missing verdict")

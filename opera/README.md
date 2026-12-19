@@ -11,7 +11,7 @@ The module imports nothing. Output paths must be new.
 
 ```sh
 cargo build --locked --bins
-target/debug/opera bootstrap -o compiler.wasm
+target/debug/opera bootstrap --verified opera/compiler.sator -o compiler.wasm
 node tools/opera.mjs compiler.wasm opera/compiler.sator -o second.wasm
 node tools/opera.mjs second.wasm opera/compiler.sator -o third.wasm
 cmp compiler.wasm second.wasm
@@ -44,9 +44,73 @@ images byte for byte, exercises synthetic programs and uses generation
 three to compile the scalar writer. It gives that writer the Rust-linked
 adder schedule, checks its exact output with Lean against the original
 source and contract, then runs all 512 inputs. Reproducibility cannot
-exclude shared bugs. The Lean verdict covers the adder artifact. The
-kernel compiler, seed toolchain, Wasm runtime and host remain trusted
-for self-compilation. The bootstrap command rejects `--verified`.
+exclude shared bugs. This adder verdict covers the adder artifact.
+Review the compiler itself separately before running it.
+
+## Independent bootstrap review
+
+```sh
+python3 tools/verify.py opera/compiler.sator --kernel --entry compile --wasm compiler.wasm
+target/debug/tenet verify opera/compiler.sator --kernel --entry compile --wasm second.wasm
+python3 tools/verify.py opera/wasm.sator --kernel --entry compile --wasm backend.wasm
+python3 tools/check_kernel_host.py target/debug/tenet
+```
+
+The reviewer reads the original sources in command-line order, joined by
+one LF as in the Node driver. For the scalar reader use `opera/compiler.sator
+opera/scalar.sator --entry lower`. For the binary64 reader use
+`opera/compiler.sator opera/float.sator --entry lower64`. These readers
+themselves use integer kernels. Use the separate modes below for their outputs.
+
+[KernelSource](../proof/KernelSource.lean) reconstructs function signatures,
+local scopes, argument loans and typed operations, including unreachable
+functions. It rejects unsupported syntax and uses a 100000-token limit.
+[KernelWasm.check_sound](../proof/KernelWasm.lean) links each source
+declaration to its independently lowered method in order, checks the entry
+index and requires exact equality of the whole Wasm file, including both
+runtime routines, the heap layout and exports. The printed number counts
+source functions. This mode rejects contracts, observations, evidence
+directories and `--binary64`.
+
+`opera bootstrap --verified opera/compiler.sator -o compiler.wasm`
+runs the embedded seed implementation and checks the result against
+the independently supplied source before writing the destination. The
+supplied file is read as data. Omitting it in verified mode or changing
+a helper so its translation differs leaves the output absent. The
+unverified form is `opera bootstrap -o compiler.wasm`. To check a
+producer you do not trust, use a separate reviewed checkout with the
+Python command above. The integrated command trusts its own launcher,
+embedded Lean model, staging directory and final write.
+
+For translation identity, trust the reviewed Lean source and kernel,
+Lean execution, launcher and file I/O. The standalone reviewer does not
+run the module or load compiler-supplied Lean code. The seed compiler
+and Rust toolchain need not be trusted for byte identity.
+
+[KernelHeap](../proof/KernelHeap.lean) models the allocation bytes through
+the heap cursor update. Given a valid cursor and writable heap words,
+insufficient capacity traps. Otherwise the length word is stored, other
+words are preserved at this point, and the cursor advances by exactly
+four bytes per element plus the length word without wrapping. The
+subsequent loop is proved by induction in [KernelFill](../proof/KernelFill.lean).
+`vector_spec` connects reservation, initialization and reads. Every valid
+index returns the requested word, every other index traps, the length
+is preserved and unrelated words are unchanged. The zero-fill fast path
+assumes the new cells were zero, as in fresh Wasm memory with a bump
+allocator. The model assumes aligned, writable word storage and uses
+the fixed block structure and instruction subset of these helpers.
+The [engine test](../tools/check_kernel_memory.mjs) reads every element
+of synthetic vectors including exact-capacity allocations and checks
+overflow traps.
+[KernelAddress](../proof/KernelAddress.lean)
+executes the encoded address helper in a small Lean machine. For an
+in-bounds vector and a readable length word, it proves the exact byte
+address for every valid index and a trap for every out-of-range index.
+There is no general proof of the mutable
+kernel translation's execution semantics, of termination, or of the
+compiler algorithm for arbitrary inputs. Running the module still relies
+on the host ABI, memory invariants and Wasm engine. Review each output
+against its own original program and contracts.
 
 ## Standalone scalar translation
 
@@ -88,6 +152,34 @@ between programs, and checks execution. The [external image
 theorem](../proof/Verdict.lean) connects a separately supplied Wasm
 file to execution of the original scalar body on typed inputs. The
 test also exercises synthetic width, shift and rejection cases.
+
+### Calls between scalar functions
+
+Use `--linked` for a pure scalar file with nonrecursive calls. The
+[linker](scalar.sator) collects declarations before parsing bodies,
+isolates the callee's local scope and expands calls into the same
+four-word MIR used by the scalar writer. Its memo table uses the
+function and actual MIR argument IDs, including zero-argument calls.
+It checks unused functions as well. The original `--scalar` mode
+continues to reject calls.
+
+```sh
+node tools/opera.mjs compiler.wasm examples/linked/main.sator --linked -o linked.wasm
+python3 tools/verify.py examples/linked/main.sator --contract examples/linked/spec.sator --wasm linked.wasm
+python3 tools/check_linked.py target/debug/tenet
+```
+
+The [synthetic example](../examples/linked/main.sator) calls a later
+definition twice with the same argument. The test checks the 512 possible
+input tuples, compares the exact output with Rust without optimization
+and asks Lean to reject a change in the callee. The reader itself can
+be reviewed with `--kernel --entry lower_linked` and the same two
+source files as `lower`. Expression and call nesting share the depth
+limit of 48. Each root permits 4096 call sites after expansion,
+66000 memo words and 4096 emitted instructions. A cycle, an unknown
+function, a type mismatch or a limit violation rejects translation.
+The scalar verdict proves the reconstructed linked result and laws
+for the specific module. The general linker algorithm is unproved.
 
 ## Standalone binary64 translation
 

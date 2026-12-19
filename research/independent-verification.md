@@ -220,6 +220,15 @@ Keep the original inputs and the verifier under independent control.
   linkers, GPU drivers, FPGA synthesis, timing or the correctness of the
   models relative to those external systems.
 
+## Mutable bootstrap kernels
+
+Use `tenet verify opera/compiler.sator --kernel --entry compile --wasm compiler.wasm`
+to check the compiler itself. See [independent bootstrap review](../opera/README.md#independent-bootstrap-review)
+for the standalone command, the supported subset and trust assumptions. This
+checks the complete translation to canonical Wasm. The count in this mode
+is the number of source functions. Contracts and observed results require
+the scalar or binary64 modes.
+
 ## Binary64 kernels
 
 Use this separate protocol to check one call. Supply the original files,

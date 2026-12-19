@@ -58,12 +58,11 @@ fn emit(input: &[u8]) -> Result<Vec<u8>> {
 /// its own original source as data and emits the first standalone Wasm.
 pub(in crate::cli) fn seed(o: &Options) -> Result<String> {
     const COMPILER: &str = include_str!("../../../opera/compiler.sator");
-    let usage = "usage: opera bootstrap -o compiler.wasm";
-    if o.verified
-        || o.explicit_entry
+    let usage = "usage: opera bootstrap [--verified opera/compiler.sator] -o compiler.wasm";
+    if o.explicit_entry
         || o.no_opt
         || o.limit_set
-        || !o.inputs.is_empty()
+        || o.inputs.len() != usize::from(o.verified)
         || !o.contracts.is_empty()
         || o.gpu.is_some()
     {
@@ -78,6 +77,24 @@ pub(in crate::cli) fn seed(o: &Options) -> Result<String> {
     let bytes = run_stage("opera/compiler.sator", COMPILER, &input)?;
     if !bytes.starts_with(b"\0asm\x01\0\0\0") {
         return Err("invalid bootstrap module header".into());
+    }
+    // The requested source is an independent specification. Never execute
+    // it as the seed. Check the exact in-memory result before publishing.
+    if o.verified {
+        let stage = Stage::new()?;
+        let image = stage.0.join("seed.wasm");
+        fs::write(&image, &bytes).map_err(|e| e.to_string())?;
+        let request = Options {
+            command: "verify".into(),
+            inputs: o.inputs.clone(),
+            kernel_wasm: true,
+            entry: "compile".into(),
+            wasm_file: Some(image.to_str().ok_or("invalid staging path")?.into()),
+            ..Options::default()
+        };
+        let verdict = super::verdict::run(&request)?;
+        let written = super::super::write_file(path, &bytes, false)?;
+        return Ok(format!("{verdict}\n{written}"));
     }
     super::super::write_file(path, &bytes, false)
 }

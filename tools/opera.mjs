@@ -58,12 +58,13 @@ export function binary64Compiler(module) {
 }
 
 // The scalar reader passes its complete MIR vector to the writer unchanged.
-export function scalarCompiler(module) {
+export function scalarCompiler(module, linked = false) {
+  const readerEntry = linked ? 'lower_linked' : 'lower';
   const source = Buffer.concat([read('compiler.sator'), Buffer.from('\n'), read('scalar.sator')]);
-  const reader = new WebAssembly.Module(compileSource(module, source, 'lower'));
+  const reader = new WebAssembly.Module(compileSource(module, source, readerEntry));
   const writer = new WebAssembly.Module(compileSource(module, read('wasm.sator')));
   return (text, entry) => {
-    const mir = invoke(reader, 'lower', request(text, entry));
+    const mir = invoke(reader, readerEntry, request(text, entry));
     return { mir, bytes: runWords(writer, mir) };
   };
 }
@@ -71,16 +72,17 @@ export function scalarCompiler(module) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const [compiler, file, ...args] = process.argv.slice(2);
-    const scalar = args[0] === '--scalar';
+    const linked = args[0] === '--linked';
+    const scalar = linked || args[0] === '--scalar';
     const binary64 = args[0] === '--binary64';
     if (scalar || binary64) args.shift();
     const entry = args[0] === '--entry' ? args.splice(0, 2)[1] : scalar || binary64 ? 'main' : 'compile';
     if (!compiler || !file?.endsWith('.sator') || !entry || args.length !== 2 || args[0] !== '-o') {
-      throw new Error('usage: node tools/opera.mjs compiler.wasm file.sator [--scalar|--binary64] [--entry name] -o output.wasm');
+      throw new Error('usage: node tools/opera.mjs compiler.wasm file.sator [--scalar|--linked|--binary64] [--entry name] -o output.wasm');
     }
     const module = new WebAssembly.Module(readFileSync(compiler));
     const source = readFileSync(file);
-    const bytes = scalar ? scalarCompiler(module)(source, entry).bytes
+    const bytes = scalar ? scalarCompiler(module, linked)(source, entry).bytes
                          : binary64 ? binary64Compiler(module)(source, entry)
                                     : compileSource(module, source, entry);
     writeFileSync(args[1], bytes, {flag: 'wx'});
