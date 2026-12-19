@@ -195,6 +195,16 @@ theorem empty_map (f : Fin 0 → Vector α n) :
   rintro ⟨row, _⟩
   exact Fin.elim0 row
 
+def populate (xs : Vector α n) (edits : List (Fin n × α)) : Vector α n :=
+  edits.foldl (fun acc p => acc.set p.1.val p.2 p.1.isLt) xs
+
+theorem populated (xs : Vector α n) (edits : List (Fin n × α)) :
+    (populate xs edits).toArray.size = xs.toArray.size := by simp
+
+theorem last_write (xs : Vector α n) (edits : List (Fin n × α)) (atIndex : Fin n) (v : α) :
+    (populate xs (edits ++ [(atIndex, v)]))[atIndex.val] = v := by
+  simp [populate, List.foldl_append]
+
 theorem guard_read (a : Vector α n) (h : decide (i < n) = true) :
     a.get ⟨i, less h⟩ = a.toArray[i]'(by simpa using less h) := rfl
 theorem less_both {a b : Bool} (h : (a && b) = true) : a = true ∧ b = true := by
