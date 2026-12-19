@@ -284,8 +284,10 @@ and [binary64](opera/README.md#unified-binary64-targets) examples check
 a Linux ELF, PTX or Verilog file alongside the application Wasm.
 Binary64 laws cover the supplied invocation.
 [Universal arithmetic review](research/independent-verification.md#universal-binary64-arithmetic-translations)
-checks direct F64 addition, subtraction, multiplication, division,
-minimum and maximum for every input pair. It checks Wasm alone or with
+checks [F64 chains](examples/chain64/main.sator) of up to 120 ordered
+operations for every input pair. It supports addition, subtraction,
+multiplication, division, negation, absolute value and square root,
+plus direct minimum and maximum. It checks Wasm alone or with
 a matching Linux x86-64 ELF, PTX or Verilog file. With the
 [portable compiler](opera/README.md#portable-compiler-with-device-writers),
 [`--all-targets ELF PTX VERILOG`](opera/README.md#checked-four-target-builds)

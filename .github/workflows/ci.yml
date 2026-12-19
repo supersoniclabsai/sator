@@ -144,6 +144,19 @@ jobs:
       - name: Rebuild OPERA and all targets from sources only and execute the new compiler in Node
         run: python3 tools/check_source_build.py ${{ matrix.family }}
 
+  chain64:
+    name: Universal F64 chains and source build limits
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - *review-checkout
+      - *review-tools
+      - *review-build
+      - name: Check all four files, substitute a different literal and run synthetic F64 inputs
+        run: python3 tools/check_chain64.py target/debug/tenet
+      - name: Verify the last supported chain and reject the next executable chain
+        run: python3 tools/check_chain_limits.py target/debug/tenet
+
   universal-targets:
     name: All F64 inputs / ${{ matrix.target }}
     runs-on: ubuntu-24.04

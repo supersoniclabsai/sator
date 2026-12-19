@@ -128,7 +128,7 @@ python3 tools/verify.py examples/checked64/tree.sator --binary64 --contract exam
   --unified-wasm portable.wasm --wasm tree.wasm --ptx tree.ptx --result 33153 --arg 257 --arg 1.0000000000000002
 ```
 
-For the six [direct F64 operations](../research/independent-verification.md#universal-binary64-arithmetic-translations),
+For [F64 arithmetic chains and direct min/max](../research/independent-verification.md#universal-binary64-arithmetic-translations),
 pass `--all-inputs` without a contract, result or arguments. This checks
 the selected device artifact and the Wasm for every pair of input bits.
 Use `--all-targets ELF PTX VERILOG` with `--wasm` and `--unified-wasm`
