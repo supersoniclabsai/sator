@@ -82,6 +82,8 @@ jobs:
         run: python3 tools/check_scalar_host.py target/debug/tenet
       - name: Compile binary64 trees in SATOR and review exact Wasm and observed values
         run: python3 tools/check_float_host.py target/debug/tenet
+      - name: Review standalone binary64 Wasm without Rust sources or toolchain on PATH
+        run: python3 tools/check_direct64.py target/debug/tenet
       - name: Check observed scalar results and argument boundaries
         run: python3 tools/check_observation.py target/debug/tenet
       - name: Execute accepted register and stack bundles across backends
