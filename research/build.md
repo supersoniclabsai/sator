@@ -12,7 +12,7 @@ Choose stable output names below a build directory alongside the root. Restrict 
 
 ## Kernel products
 
-Kernel Rust output is host source. Reject CUDA or Wasm requests for this product before writing a file or printing source. Select a runnable GPU or Wasm artifact with the corresponding build target.
+Kernel Rust output is host source. Reject an explicit CUDA or Wasm target for this product before writing a file or printing source. This includes a target inherited from a manifest. In a host build, `emit :wasm, :rust` requests a Wasm module and host Rust separately. Each product receives its own options, so the order of those requests does not change either target.
 
 For `emit :proof`, check the generated induction script in Lean before staging those same bytes. The [word](../proof/Induction.lean) and [natural](../proof/NaturalInduction.lean) theorems require the base and successor equations of each recurrence. Their conclusions cover those recurrences alone. A verified executable or a separate contract needs its own checks. Keep plain `tenet lean` available for inspecting an unchecked script. Following the [staging model](../proof/Build.lean), a failed check leaves earlier products unpublished and preserves any previous successful build.
 
