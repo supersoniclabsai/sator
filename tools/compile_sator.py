@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import tempfile
 
-from verify import hardware, require_scalar_wasm, verifier
+from verify import hardware, require_scalar_wasm, require_universal, verifier
 
 
 def publish_targets(directory, files):
@@ -63,9 +63,8 @@ def main():
         parser.error("--replay requires --kernel")
     if args.output.exists() or args.output.is_symlink():
         parser.error("output already exists")
-    if args.all_inputs and (not args.binary64 or (args.contract and not args.all_targets)
-                            or args.arg or args.result is not None):
-        parser.error("--all-inputs requires --binary64 without observations. Exact contracts require --all-targets")
+    if args.all_inputs and (not args.binary64 or args.arg or args.result is not None):
+        parser.error("--all-inputs requires --binary64 without observations")
     if args.binary64 != (args.result is not None or args.all_inputs) or (args.arg and not args.binary64):
         parser.error("provide --result and any --arg values only with --binary64, which requires --result")
     if len(args.contract) >= 64:
@@ -138,7 +137,7 @@ def main():
                     kind += "-compiled"
             elif args.all_inputs:
                 files = {device: candidate} if device else {}
-                result = check(None, args.entry, [program], [], wasm=intermediate if device else candidate,
+                result = check(None, args.entry, [program], contracts, wasm=intermediate if device else candidate,
                                all_inputs=True, **files)
                 kind = "binary64-all-inputs" + ("-" + device if device else "")
             elif device:
@@ -153,7 +152,9 @@ def main():
             else:
                 result = check(None, args.entry, [program], contracts, observation, wasm=candidate)
                 kind = "direct-binary64-wasm" if args.binary64 else "direct-wasm"
-        if result.returncode or not re.fullmatch(rf"TENET_ACCEPT {kind} [0-9]+\n", result.stdout):
+        if args.all_inputs:
+            require_universal(result, kind, contracts)
+        elif result.returncode or not re.fullmatch(rf"TENET_ACCEPT {kind} [0-9]+\n", result.stdout):
             raise SystemExit(result.stdout or "missing TENET verdict")
     try:
         with args.output.open("xb") as output:

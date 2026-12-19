@@ -15,17 +15,24 @@ def require_scalar_wasm(result):
         raise SystemExit(result.stdout or "missing scalar Wasm verdict")
 
 
+def require_universal(result, kind, contracts):
+    match = re.fullmatch(rf"TENET_ACCEPT {kind} (0|[1-9][0-9]{{0,2}})\n", result.stdout)
+    if result.returncode or not match:
+        raise SystemExit(result.stdout or "missing universal binary64 verdict")
+    count = int(match[1])
+    if (not contracts and count != 0) or (contracts and not len(contracts) <= count < 256):
+        raise SystemExit("unexpected universal binary64 law count")
+
+
 def require_portable(result, binary64, all_inputs, contracts, reference=None):
     kind = "binary64-all-inputs" if all_inputs else "binary64" if binary64 else "scalar"
     if reference is not None:
         kind = "binary64-reference"
     if all_inputs and contracts:
         kind = "binary64-reference-laws" if reference is not None else "binary64-laws"
-        match = re.fullmatch(rf"TENET_ACCEPT portable-{kind} ([1-9][0-9]{{0,2}})\n", result.stdout)
-        if result.returncode or not match or not len(contracts) <= int(match[1]) < 256:
-            raise SystemExit(result.stdout or "missing universal binary64 laws verdict")
-        return
-    count = "0" if all_inputs else "[1-9][0-9]*" if contracts else "(?:0|[1-9][0-9]*)"
+    if all_inputs:
+        return require_universal(result, "portable-" + kind, contracts)
+    count = "[1-9][0-9]*" if contracts else "(?:0|[1-9][0-9]*)"
     if result.returncode or not re.fullmatch(rf"TENET_ACCEPT portable-{kind} {count}\n", result.stdout):
         raise SystemExit(result.stdout or "missing joint portable verdict")
 
@@ -108,7 +115,7 @@ def verifier(
             visit("TensorPortable")
             driver = ROOT / "verifier/TensorMain.lean"
         elif binary64:
-            visit("FloatX86Primitive")
+            visit("FloatLawTarget")
             driver = ROOT / "verifier/FloatMain.lean"
         else:
             visit("ScalarReplay")
@@ -124,8 +131,8 @@ def verifier(
                    compiler_wasm=None, unified_wasm=None, all_inputs=False):
             files = [(k, f) for k, f in (("elf", elf), ("verilog", verilog), ("ptx", ptx)) if f is not None]
             if all_inputs and (not binary64 or not wasm or observation is not None
-                               or bundle is not None or contracts):
-                raise ValueError("all-input review requires binary64 Wasm without contracts or observations")
+                               or bundle is not None or (contracts and len(sources) != 1)):
+                raise ValueError("all-input review requires binary64 Wasm and one source for exact contracts")
             device64 = binary64 and bool(files)
             if device64:
                 if len(files) != 1 or bundle is not None or (observation is None and not all_inputs) or self_host:
@@ -377,8 +384,8 @@ def main():
     if target is None and args.evidence is None and (args.wasm is None or (not args.binary64 and args.result is not None)):
         parser.error("expected --evidence DIR or a standalone --wasm FILE")
     if args.all_inputs and (not args.binary64 or not args.wasm or args.evidence is not None
-                            or (args.contract and not args.all_targets) or args.result is not None or args.arg):
-        parser.error("--all-inputs requires --binary64 and direct Wasm without observations. Exact contracts require --all-targets")
+                            or (args.contract and len(args.sources) != 1) or args.result is not None or args.arg):
+        parser.error("--all-inputs requires --binary64 and direct Wasm without observations. Exact contracts require one source")
     if args.binary64 and args.result is None and not args.all_inputs:
         parser.error("--binary64 requires --result")
     if args.arg and args.result is None:
@@ -415,7 +422,9 @@ def main():
                         wasm=args.wasm, elf=args.elf, verilog=args.verilog, ptx=args.ptx, self_host=args.self_host,
                         replay=args.replay, compiler_wasm=args.compiler_wasm, unified_wasm=args.unified_wasm,
                         all_inputs=args.all_inputs)
-    if result.returncode or not re.fullmatch(rf"TENET_ACCEPT {kind} [0-9]+\n", result.stdout):
+    if args.all_inputs:
+        require_universal(result, kind, args.contract)
+    elif result.returncode or not re.fullmatch(rf"TENET_ACCEPT {kind} [0-9]+\n", result.stdout):
         raise SystemExit(result.stdout or "missing verdict")
     if args.unified_wasm is not None:
         print("TENET_ACCEPT unified-" + result.stdout.removeprefix("TENET_ACCEPT "), end="")

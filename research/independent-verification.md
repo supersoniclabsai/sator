@@ -664,7 +664,7 @@ The invocation checker below supports more source forms for one call.
 
 ### Proving an exact F64 contract for all inputs
 
-For the four portable targets together, pass `--contract` with
+For a single source file, pass `--contract` with
 `--binary64 --all-inputs`. The [example law](../examples/formula64/spec.sator)
 specifies the ordered arithmetic of the selected entry.
 
@@ -687,6 +687,18 @@ target/debug/tenet verify "$src" --binary64 --all-inputs --contract "$spec" \
   --all-targets exact/app.elf exact/app.ptx exact/app.v
 ```
 
+For direct review, keep the intermediate Wasm and optionally select one
+of `--elf`, `--ptx` or `--verilog`. The [direct theorem](../proof/FloatLawTarget.lean)
+uses that same Wasm to relate the checked source and laws to the selected
+device model. Add `--unified-wasm` to replay the compiler as well.
+
+```sh
+target/debug/tenet verify "$src" --binary64 --all-inputs --contract "$spec" \
+  --wasm exact/app.wasm --elf exact/app.elf
+python3 tools/verify.py "$src" --binary64 --all-inputs --contract "$spec" \
+  --wasm exact/app.wasm --verilog exact/app.v
+```
+
 Use two distinct F64 parameters. Bind the expected expression first,
 then call the selected entry with both parameters in order. Compare
 both 32-bit words as shown, low first. Names may differ. The expected
@@ -697,7 +709,7 @@ zeros and fail on NaN. Other predicates, altered operand order, helper
 calls, extra statements and partial word checks are rejected.
 
 Every contract file must contain at least one law. All supplied laws
-must pass. You may also supply `--reference` to require both checks.
+must pass. Joint review can also include `--reference` to require both checks.
 The reference and contracts are read by the verifier only. Keep them
 under independent review. The verdict reports the total law count.
 

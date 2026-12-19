@@ -360,8 +360,6 @@ pub(crate) fn portable_model() -> String {
         include_str!("../proof/OperaAllInputs.lean"),
         include_str!("../proof/OperaReview.lean"),
         include_str!("../proof/OperaReference.lean"),
-        include_str!("../proof/FloatLaw.lean"),
-        include_str!("../proof/FloatLawCheck.lean"),
         include_str!("../proof/OperaLaws64.lean"),
         include_str!("../proof/FloatAgreement.lean"),
         include_str!("../proof/OperaUnifiedTargets.lean"),
@@ -424,6 +422,9 @@ fn append_float_modules(model: &mut String) {
         include_str!("../proof/FloatElf.lean"),
         include_str!("../proof/FloatX86Ops.lean"),
         include_str!("../proof/FloatX86Primitive.lean"),
+        include_str!("../proof/FloatLaw.lean"),
+        include_str!("../proof/FloatLawCheck.lean"),
+        include_str!("../proof/FloatLawTarget.lean"),
     ] {
         append_module(model, file);
     }

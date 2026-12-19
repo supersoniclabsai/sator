@@ -16,6 +16,22 @@ fn absolute(path: &str) -> Result<String> {
         .map_err(|_| "expected UTF-8 path".into())
 }
 
+fn valid_universal_count(o: &Options, count: usize) -> bool {
+    if o.contracts.is_empty() {
+        count == 0
+    } else {
+        (o.contracts.len()..256).contains(&count)
+    }
+}
+
+fn law_count(n: usize) -> String {
+    match n {
+        0 => String::new(),
+        1 => "1 law, ".into(),
+        _ => format!("{n} laws, "),
+    }
+}
+
 /// Joint reviews keep all bytes in one Lean process. Single-target reviews
 /// pass matched snapshots through a private directory to the direct verifier.
 fn unified(o: &Options, compiler: &str, wasm: &str, files: &[String]) -> Result<usize> {
@@ -102,8 +118,7 @@ fn unified(o: &Options, compiler: &str, wasm: &str, files: &[String]) -> Result<
             .and_then(|s| s.parse::<usize>().ok())
             .ok_or("missing joint portable verdict")?;
         if response != format!("{prefix}{count}\n")
-            || (o.all_inputs && !laws && count != 0)
-            || (laws && !(o.contracts.len()..256).contains(&count))
+            || (o.all_inputs && !valid_universal_count(o, count))
             || (!o.contracts.is_empty() && count == 0)
         {
             return Err("invalid joint portable verdict".into());
@@ -205,14 +220,14 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
         && (!o.binary64
             || o.wasm_file.is_none()
             || o.evidence.is_some()
-            || (!o.contracts.is_empty() && o.all_targets.is_none())
+            || (!o.contracts.is_empty() && o.inputs.len() != 1)
             || o.observed.is_some()
             || !o.args.is_empty()
             || o.kernel_wasm
             || o.tensor_wasm)
     {
         return Err(
-            "--all-inputs requires --binary64 and direct Wasm without observations. Exact contracts require --all-targets"
+            "--all-inputs requires --binary64 and direct Wasm without observations. Exact contracts require one source"
                 .into(),
         );
     }
@@ -334,11 +349,7 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
             } else {
                 ""
             };
-            let laws = match n {
-                0 => String::new(),
-                1 => "1 law, ".into(),
-                _ => format!("{n} laws, "),
-            };
+            let laws = law_count(n);
             format!(
                 "verified binary64 {}{reference} for all pairs of F64 input bits ({laws}{scope})",
                 o.entry
@@ -364,8 +375,9 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
             Some((crate::cli::Standalone::Elf, _)) => "direct Wasm and modeled Linux x86-64 ELF",
             None => "direct Wasm",
         };
+        let laws = law_count(n);
         return Ok(format!(
-            "verified binary64 {} for all pairs of F64 input bits ({scope}){traced}",
+            "verified binary64 {} for all pairs of F64 input bits ({laws}{scope}){traced}",
             o.entry
         ));
     }
@@ -756,7 +768,7 @@ impl Reviewer {
             .ok_or("missing independent verdict")?;
         if result != format!("TENET_ACCEPT {kind} {n}")
             || (files.len() > inputs && n == 0)
-            || (o.all_inputs && n != 0)
+            || (o.all_inputs && !valid_universal_count(o, n))
         {
             return Err("invalid independent verdict".into());
         }

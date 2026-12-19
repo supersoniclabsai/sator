@@ -7,7 +7,8 @@ open Sator.FloatSource
 
 open Lean in
 run_cmd do
-  for decl in [`Sator.FloatSource.X64.Primitive.sound, `Sator.FloatSource.Circuit.Primitive.sound,
+  for decl in [`Sator.FloatSource.ExactLaw.direct_sound,
+               `Sator.FloatSource.X64.Primitive.sound, `Sator.FloatSource.Circuit.Primitive.sound,
                `Sator.FloatSource.Gpu.Primitive.sound, `Sator.FloatSource.Machine.Primitive.sound, `Sator.FloatSource.accepted_sound, `Sator.FloatSource.Web.direct_sound,
                `Sator.FloatSource.Web.accepted_wasm_sound, `Sator.FloatSource.Machine.run_sound,
                `Sator.FloatSource.Machine.bundle_direct, `Sator.FloatSource.Gpu.sound,
@@ -64,12 +65,28 @@ def main (args : List String) : IO Unit := do
   let (paths,rest) := paths.span (fun path => path != "observe" && path != "predict" && path != "all-inputs")
   unless 0 < n && n ≤ paths.length && paths.length ≤ 64 do throw (IO.userError "invalid file count")
   if rest == ["all-inputs"] then
-    unless ["--direct-wasm","--direct-ptx","--direct-verilog","--direct-elf"].contains dir && n == paths.length do
-      throw (IO.userError "all-input review requires direct Wasm and no contracts")
+    unless ["--direct-wasm","--direct-ptx","--direct-verilog","--direct-elf"].contains dir do
+      throw (IO.userError "all-input review requires direct Wasm")
     let some path := wasm | throw (IO.userError "missing Wasm file")
-    let sources ← paths.mapM source
+    let sources ← (paths.take n).mapM source
     let bytes ← readBytes path 1048576
     let raw := bytes.data.toList.map UInt8.toNat
+    if n < paths.length then
+      let [src] := sources | throw (IO.userError "--all-inputs requires one source with exact laws")
+      let specs ← (paths.drop n).mapM source
+      let readImage := fun path => do
+        return (← readBytes path 1048576).data.toList.map UInt8.toNat
+      let (target,suffix) ← match elf,ptx,rtl with
+        | some path,none,none => pure (ExactLaw.Target.elf (← readImage path),"-elf")
+        | none,some path,none => pure (ExactLaw.Target.ptx (← readImage path),"-ptx")
+        | none,none,some path => do
+          let lib := (← readBytes "hardware.v" 131072).data.toList.map UInt8.toNat
+          pure (ExactLaw.Target.verilog lib (← readImage path),"-verilog")
+        | none,none,none => pure (ExactLaw.Target.wasm,"")
+        | _,_,_ => throw (IO.userError "expected a single device")
+      let some count := ExactLaw.direct src name specs raw target |
+        throw (IO.userError "--all-inputs requires matching exact F64 laws, source and artifacts")
+      return ← IO.println s!"TENET_ACCEPT binary64-all-inputs{suffix} {count}"
     let supported := Machine.Primitive.chainEntry sources name
     if let some target := elf then
       let image ← readBytes target 1048576

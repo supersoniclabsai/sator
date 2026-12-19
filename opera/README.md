@@ -129,7 +129,7 @@ python3 tools/verify.py examples/checked64/tree.sator --binary64 --contract exam
 ```
 
 For [F64 arithmetic chains and direct min/max](../research/independent-verification.md#universal-binary64-arithmetic-translations),
-pass `--all-inputs` without a contract, result or arguments. This checks
+pass `--all-inputs` without a result or arguments. This checks
 the selected device artifact and the Wasm for every pair of input bits.
 Use `--all-targets ELF PTX VERILOG` with `--wasm` and `--unified-wasm`
 to [check the whole set](../proof/OperaReview.lean) in one invocation.
@@ -184,7 +184,7 @@ python3 tools/verify.py examples/checked64/tree.sator --binary64 --contract exam
 
 For [universal F64 arithmetic](../research/independent-verification.md#universal-binary64-arithmetic-translations)
 use `--binary64 --all-inputs` without observations or arguments.
-With all four files, add [`--contract spec.sator`](../research/independent-verification.md#proving-an-exact-f64-contract-for-all-inputs)
+Add [`--contract spec.sator`](../research/independent-verification.md#proving-an-exact-f64-contract-for-all-inputs)
 to prove exact result laws for every input pair.
 For expressions such as `(x + y) * (x - y)`, you can also pass
 [`--reference reference.sator`](../research/independent-verification.md#checking-against-an-independent-f64-kernel)
