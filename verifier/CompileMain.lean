@@ -7,7 +7,7 @@ open Sator.OperaPipeline
 
 open Lean in
 run_cmd do
-  for decl in [`Sator.KernelSource.Web.Machine.Compilation.sound,
+  for decl in [`Sator.OperaPipeline.Trace.sound, `Sator.OperaPipeline.Trace.scalar_sound,
                `Sator.OperaPipeline.rebuilt_scalar,
                `Sator.OperaPipeline.rebuilt_binary64, `Sator.OperaPipeline.rebuilt_device64,
                `Sator.OperaPipeline.kernel_application,
@@ -37,13 +37,26 @@ def readSeed (file : String) : IO (List Nat) := do
   unless bytes.size == info.byteSize.toNat do throw (IO.userError "compiler changed during read")
   return bytes.data.toList.map UInt8.toNat
 
-def checkUnified (path : Option String) (src name : String) (bytes : List UInt8) : IO Unit := do
+def checkUnified (path : Option String) (mode src entry : String) (contracts : List String)
+    (bytes : List UInt8) : IO Unit := do
   let some file := path | return
+  let tag := match mode with
+    | "linked" => "scalar:"
+    | "binary64" => "binary64:"
+    | _ => ""
+  let name := tag ++ entry
   unless name.utf8ByteSize ≤ 128 && src.utf8ByteSize + name.utf8ByteSize + 1 ≤ 131072 do
     throw (IO.userError "oversize unified compiler request")
   let compiler ← readSource "unified.sator"
   let seed ← readSeed file
-  match Sator.KernelSource.Web.Machine.Compilation.certify compiler seed src name (bytes.map UInt8.toNat) with
+  let wasm := bytes.map UInt8.toNat
+  let input := Sator.KernelSource.Web.Machine.request src entry
+  let verdict := match mode with
+    | "linked" => Trace.scalar compiler seed src entry contracts wasm
+    | "binary64" => Trace.inspect compiler seed src name wasm [("lower64",input,wasm)]
+    | "kernel" => Trace.inspect compiler seed src name wasm [("kernel_wasm",input,wasm)]
+    | _ => .error "unsupported unified mode"
+  match verdict with
   | .error e => throw (IO.userError ("unified compiler rejected: " ++ e))
   | .ok _ => IO.println "OPERA_UNIFIED"
 
@@ -81,7 +94,7 @@ def main (args : List String) : IO Unit := do
     match kernel base text entry with
     | .error e => throw (IO.userError ("kernel compilation rejected: " ++ e))
     | .ok bytes =>
-      checkUnified unified text entry bytes
+      checkUnified unified mode text entry contracts bytes
       IO.FS.writeBinFile "candidate.bin" ⟨bytes.toArray⟩
       return ← IO.println s!"OPERA_CANDIDATE kernel {bytes.length}"
   if mode == "ptx64" || mode == "rtl64" || mode == "elf64" then
@@ -116,7 +129,6 @@ def main (args : List String) : IO Unit := do
   match build reader writer text entry contracts with
   | .error e => throw (IO.userError ("compilation rejected: " ++ e))
   | .ok bytes =>
-    let tag := if mode == "binary64" then "binary64:" else "scalar:"
-    checkUnified unified text (tag ++ entry) bytes
+    checkUnified unified mode text entry contracts bytes
     IO.FS.writeBinFile "candidate.bin" ⟨bytes.toArray⟩
     IO.println s!"OPERA_CANDIDATE {mode} {bytes.length}"
