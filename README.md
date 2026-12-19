@@ -234,7 +234,7 @@ specification. See [accepted syntax, guarantees and trust assumptions](research/
 | `sator prove` | Prove declared laws and scalar fusion obligations, or the obligations of a physical theory. |
 | `sator equiv` | Check the [scalar translation certificate](research/byte-equivalence.md) for the selected method. |
 | `sator certificate` | Write the certificate for inspection without checking it. |
-| `sator build --verified` | Require the scalar laws and translation certificate to pass before writing the build. |
+| `sator build --verified` | Check scalar source, laws, translation certificate and exact output buffers in Lean before publication. |
 
 Run `sator equiv infer.sator -o infer.lean` to check the optimization above and save the proof. The [certificate](proof/Artifacts.lean) starts from a linked, call-free scalar method and checks two distinct claims.
 

@@ -53,7 +53,7 @@ SATOR tools
 
 check validates syntax and types. run evaluates the selected net (default main).
 equiv checks the scalar backend certificate in Lean. certificate only emits it.
---verified on scalar build or obj requires laws and the backend certificate.
+--verified on scalar build or obj checks source, laws and emitted bytes in Lean.
 Integer arguments are unsigned decimal words. Boolean arguments are 0 or 1.
 Tensor inputs use one comma-separated list of floats per argument.
 Output files must be new. Use --contract file.sator for independent proof obligations.";
@@ -812,6 +812,12 @@ fn compile(o: Options, files: &[(String, String)], session: &mut Session) -> Res
         if session.checked.is_none() {
             let checked = tenet::backends_with_registers(&p, &f, !o.no_opt)?;
             checked.proof.verify()?;
+            if o.verified || !o.contracts.is_empty() {
+                if is_asm {
+                    return Err("independent scalar verification requires .sator source".into());
+                }
+                opera::verdict::check_build(&o, &sources, &session.contracts, &p, &f, &checked)?;
+            }
             session.checked = Some(checked);
         }
         let checked = session.checked.as_ref().ok_or("certificate unavailable")?;

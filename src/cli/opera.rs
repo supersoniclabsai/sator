@@ -64,6 +64,7 @@ impl Drop for Stage {
         ] {
             let _ = fs::remove_file(self.0.join(name));
         }
+        let _ = fs::remove_dir_all(self.0.join("review"));
         let _ = fs::remove_dir(&self.0);
     }
 }

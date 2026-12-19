@@ -43,10 +43,27 @@ only.** A reviewer who requires a particular specification must provide it.
 A true but weak, tautological or unrelated law is still a true law.
 
 Use `--no-opt` on the producer for the unfused schedule and stack emitter.
-Verification derives the plan from the evidence and checks it. Existing
-`prove`, `equiv`, `certificate` and `build --verified` retain their original
-scope. A separate build, a copied file after modification or a different
+Verification derives the plan from the evidence and checks it. A separate build, a copied file after modification or a different
 entry needs its own check.
+
+## Publication from OPERA
+
+A closed scalar `.sator` build with `--verified`, an external contract or an
+AREPO `verify` directive runs the independent check as well as the existing
+law and backend checks. Before publishing any checked artifact, OPERA stages
+the in-memory source and contract snapshots and the nine buffers from the
+translation it will use. The returned law count must match the nonempty
+obligations. All outputs of a project share one checked translation. An
+unsupported source or failed check aborts publication.
+
+This integrated path trusts AREPO to select files, strip build and require
+directives, and preserve the program text. It also trusts the host to stage
+those bytes and publish the reviewed buffers. Use the standalone driver
+against reviewer-selected files to keep that boundary separate. Assembly
+input is outside independent source verification. Backend-only `equiv`
+without a contract or verification directive retains its original scope.
+An NVIDIA assembler, CUDA host wrapper and subsequent FPGA synthesis
+remain external to the scalar byte comparison.
 
 ## What acceptance establishes
 
