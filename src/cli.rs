@@ -484,7 +484,7 @@ fn indexed_command(o: &Options, sources: &[(&str, &str)], session: &mut Session)
             o,
             session.verified_antt.clone().ok_or("missing AnTT proof")?,
         ),
-        _ => opera::standalone(o, &proc.rust(), false),
+        _ => opera::standalone_output(o, &proc.rust(), false),
     }
 }
 
@@ -500,8 +500,7 @@ fn check_observation(
 ) -> Result<String> {
     let checked = tenet::backends_with_registers(p, f, !o.no_opt)?;
     let mut run = o.clone();
-    // Pass one decimal word to Lean while preserving the original output lines.
-    run.observed = Some(value.trim_end().into());
+    run.observed = Some(value.clone());
     opera::verdict::check_build(&run, sources, &session.contracts, p, f, &checked)?;
     Ok(value)
 }

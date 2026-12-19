@@ -128,7 +128,7 @@ pub(in crate::cli) fn run_float(
     review.verify(&path, o, sources.len(), &files)?;
     let value = super::standalone(o, &rust, false)?;
     let mut observed = o.clone();
-    observed.observed = Some(value.trim_end().into());
+    observed.observed = Some(value.clone());
     review.verify(&path, &observed, sources.len(), &files)?;
     Ok(value)
 }
