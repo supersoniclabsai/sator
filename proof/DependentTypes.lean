@@ -172,6 +172,19 @@ theorem constant_matrix (row : r < n / w) (col : c < w) (fit : n < cap) :
 theorem independent {a b : Nat} (ne : a ≠ b) (facts : Nat → Option Nat) :
     (fun k => if k = b then none else facts k) a = facts a := by simp [ne]
 
+theorem uniform (f : Fin m → Vector α n) (row : Fin m) :
+    (f row).toArray.size = n := Vector.size_toArray _
+
+theorem uniform_access (f : Fin m → Vector α n) (row : Fin m) (h : i < n) :
+    (f row).toArray[i]? = some ((f row).get ⟨i, h⟩) := by
+  rw [getElem?_pos (f row).toArray i (by simpa using h)]
+  rfl
+
+theorem empty_map (f : Fin 0 → Vector α n) :
+    ¬ ∃ row, i < (f row).toArray.size := by
+  rintro ⟨row, _⟩
+  exact Fin.elim0 row
+
 theorem guard_read (a : Vector α n) (h : decide (i < n) = true) :
     a.get ⟨i, less h⟩ = a.toArray[i]'(by simpa using less h) := rfl
 theorem less_both {a b : Bool} (h : (a && b) = true) : a = true ∧ b = true := by
