@@ -327,6 +327,10 @@ sator run examples/transfer.sator -- 2 10,0,20,1 0 1 3
 
 The two rows start at `(10, 0)` and `(20, 1)`. The program prints **`7,0,23,1`**. Before running or building a checked procedure, TENET asks Lean to prove the postconditions and show that every other field keeps its original value. Arithmetic on the `x` fields wraps at 64 bits. [shift.sator](examples/shift.sator) also reads a `Vec(U64, n)` and updates nested fields across all rows.
 
+Each worker owns a disjoint range of rows. The compiler [combines adjacent loops](research/indexed-schedule.md) that only read and update the current row. All workers finish before a statement that can observe another row. Use `--no-opt` to keep the loops separate. Set `ROTAS_THREADS` from 1 through 256 to limit the team and `ROTAS_CHECKED_STATS=1` to report its actual size on stderr. See [measurements and inputs](benchmarks/checked/README.md).
+
+For large vectors, use [binary input and output](research/indexed-bytes.md). Pass `--raw` to the executable or use `sator run examples/transfer.sator -- --raw`. Write the row count, regions, indices and scalar arguments to stdin in declaration order as little-endian words. Output contains only the writable regions, in the same row and field order.
+
 For an additional check of access bounds and write permissions, install `antt` and `antt-core` on Linux, set `SATOR_ANTT_LIB` to the AnTT library directory and run `tenet antt examples/shift.sator -o shift.antt`. These checks cover the [indexed memory model](research/indexed-memory.md). The source translation and native code generator remain trusted.
 
 ### Physical laws
@@ -526,6 +530,8 @@ end
 Run `sator serve api.sator` and request `http://127.0.0.1:8080/sum?x=40&y=2`. The response is `{"result":42}`. GET reads the query string. POST accepts form-encoded fields up to a 64 KiB body. Use `sator build api.sator -o sum-server` for a standalone [HTTP service](research/service-build.md) built with `rustc`. See [request limits](research/backend.md) before deployment.
 
 Both `serve` and the built executable wait in a blocking `accept`. Set `--workers` on `serve` or `build` to choose 1 through 64 workers (default 4). The [pending queue](research/service-admission.md) holds `max(32, workers)` connections. When full, the server tries to return HTTP 503. The Rust library's `Service::serve` keeps one pending slot per worker and checks a stop flag even when idle.
+
+The [fleet example](examples/fleet/README.md) checks delivery distance, range and pricing with three HTTP routes and five source laws.
 
 To call SATOR from C or Rust, generate a header, Rust bindings and a shared library. These Linux commands export `st_soma_saturada`.
 
