@@ -65,22 +65,37 @@ theorem expression_run (call : Invoke) (op : Op) (a b : String) (ne : a ≠ b)
     simp only [expression,selector,symbol,Bool.false_eq_true,ite_false,evaluate,ha,hb]
     rfl
 
-theorem call_run {fs : List Function} {f : Function} {id : Nat} {op : Op}
-    (root : fs[id]? = some f) (gate : sourceGate op f) (a b : String)
+/-- A contract may call a direct expression or an immutable block.
+    Its argument evaluation and comparison share the same work budget. -/
+def Realizes (f : Function) (op : Op) (budget : Nat) : Prop :=
+  ∃ a b, f.decl.args = [(a,64),(b,64)] ∧
+    ∀ (call : Invoke) (x y : Bits) (n : Nat), budget ≤ n →
+      ∃ k, n ≤ k + budget ∧ (execute call f.body (env a b x y)).run n =
+        .ok ((eval op x y).toNat,k)
+
+theorem realizes_gate {f : Function} {op : Op} (gate : sourceGate op f) :
+    Realizes f op 241 := by
+  obtain ⟨_,a,b,params,ne,body⟩ := source_sound gate
+  refine ⟨a,b,params,?_⟩
+  rw [body]
+  exact fun call x y n room => expression_run call op a b ne x y n room
+
+theorem call_run {budget : Nat} {fs : List Function} {f : Function} {id : Nat} {op : Op}
+    (root : fs[id]? = some f) (gate : Realizes f op budget) (a b : String)
     (x y : Bits) (locals : Env) (ha : locals.lookup a = some x.toNat)
-    (hb : locals.lookup b = some y.toNat) (n : Nat) (room : 244 ≤ n) :
-    ∃ k, n ≤ k+244 ∧
+    (hb : locals.lookup b = some y.toNat) (n : Nat) (room : budget + 3 ≤ n) :
+    ∃ k, n ≤ k+budget+3 ∧
       (evaluate (invoke fs 128) 128 locals (invokePair id a b)).run n =
         .ok ((eval op x y).toNat,k) := by
-  obtain ⟨_,u,v,params,distinct,tree⟩ := source_sound gate
+  obtain ⟨u,v,params,tree⟩ := gate
   obtain ⟨n,rfl⟩ : ∃ m, n = m+3 := ⟨n-3,by omega⟩
-  obtain ⟨k,h,done⟩ := expression_run (invoke fs 127) op u v distinct x y n (by omega)
+  obtain ⟨k,h,done⟩ := tree (invoke fs 127) x y n (by omega)
   refine ⟨k,by omega,?_⟩
   have args : ([Term.var 64 a,.var 64 b].mapM (evaluate (invoke fs 128) 127 locals)).run (n+2) =
       .ok ([x.toNat,y.toNat],n) := by
     rw [read_pair _ _ _ _ _ _ ha hb]; rfl
   rw [invokePair,evaluate,bound_ok (tick_ok _),bound_ok args,invoke]
-  simp only [root,params,tree,execute,List.map_cons,List.map_nil,List.zip_cons_cons,List.zip_nil_left]
+  simp only [root,params,List.map_cons,List.map_nil,List.zip_cons_cons,List.zip_nil_left]
   exact done
 
 theorem word_run (call : Invoke) (locals : Env) (op key : String) (v z n : Nat)
@@ -120,8 +135,9 @@ theorem comparison_run (call : Invoke) (locals : Env) (a b : String) (v n : Nat)
   simp [bound_ok hi]
   rfl
 
-theorem law_run {fs : List Function} {f clause : Function} {id : Nat} {op : Op}
-    (root : fs[id]? = some f) (gate : sourceGate op f) (a b expected actual : String)
+theorem law_run {budget : Nat} {fs : List Function} {f clause : Function} {id : Nat} {op : Op}
+    (root : fs[id]? = some f) (gate : Realizes f op budget)
+    (room : budget ≤ 50000) (a b expected actual : String)
     (params : clause.decl.args = [(a,64),(b,64)])
     (tree : clause.body = body id op a b expected actual)
     (ne : a ≠ b) (ea : expected ≠ a) (eb : expected ≠ b) (distinct : actual ≠ expected)

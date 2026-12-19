@@ -28,8 +28,8 @@ def gate (id : Nat) (op : Op) (clause : Function) : Bool :=
     isPair "bits_hi" actual expected hi && decide (op ∈ arithmeticCandidates a b expr)
   | _,_ => false
 
-theorem gate_sound {fs : List Function} {f clause : Function} {id : Nat} {op : Op}
-    (root : fs[id]? = some f) (source : sourceGate op f) (h : gate id op clause)
+theorem gate_sound {budget : Nat} {fs : List Function} {f clause : Function} {id : Nat} {op : Op}
+    (root : fs[id]? = some f) (source : Realizes f op budget) (room : budget ≤ 50000) (h : gate id op clause)
     (x y : Bits) : applyMethod fs clause [x.toNat,y.toNat] = .ok 1 := by
   unfold gate at h
   split at h
@@ -37,7 +37,7 @@ theorem gate_sound {fs : List Function} {f clause : Function} {id : Nat} {op : O
     simp only [Bool.and_eq_true,beq_iff_eq,bne_iff_ne,decide_eq_true_eq] at h
     obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨ne,ea⟩,eb⟩,distinct⟩,idx⟩,hu⟩,hv⟩,low⟩,high⟩,member⟩ := h
     rw [arithmetic_sound member,idx,hu,hv,pair_ok low,pair_ok high] at tree
-    exact law_run root source a b expected actual params tree ne ea eb distinct x y
+    exact law_run root source room a b expected actual params tree ne ea eb distinct x y
   contradiction
 
 /-- Reject each empty or comment-only contract file, even when other
@@ -93,7 +93,7 @@ theorem certify_sound {src entry : String} {contracts : List String} {wasm : Was
     refine ⟨source_run _ _ _ _ _ params tree ne x y,(runs x y).2,?_⟩
     intro l mem
     have checked := List.all_eq_true.mp allLaws l mem
-    have ran := gate_sound root srcGate checked x y
+    have ran := gate_sound root (realizes_gate srcGate) (by decide) checked x y
     refine ⟨?_,ran⟩
     unfold gate at checked
     split at checked
