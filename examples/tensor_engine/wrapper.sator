@@ -1,0 +1,202 @@
+require "plan"
+require "ascii"
+
+# sator run wrapper.sator --entry wrapper -- --bytes -o engine.v 5
+# The independent replay in review.lean checks the schedule and every RTL byte.
+kernel def wrapPort(out: Mut(U32), inputPort: Bool): Unit
+  if inputPort
+    wrapPart(out, "  ", "inpu", "t ", "wire")
+  else
+    wrapPart(out, "  ", "out", "put ", "wire")
+  end
+end
+
+kernel def wrapEnd(out: Mut(U32)): Unit
+  wrapText(out, ";")
+  wrapByte(out, 10)
+end
+
+kernel def wrapHeader(out: Mut(U32), delay: U32): Unit
+  wrapPart(out, "mod", "ule ", "tens", "or_")
+  wrapLine(out, "eng", "ine(", 0, 0)
+  wrapPort(out, true)
+  wrapPart(out, " clk", ", ", "rese", "t, ")
+  wrapText(out, "writ")
+  wrapLine(out, "e, ", "in_", "vali", "d,")
+  wrapPort(out, true)
+  wrapLine(out, " [3:", "0] ", "row,", 0)
+  wrapPort(out, true)
+  wrapLine(out, " [63", ":0] ", "data", ",")
+  wrapPort(out, false)
+  wrapPart(out, " rea", "dy, ", "out_", "vali")
+  wrapLine(out, "d,", 0, 0, 0)
+  wrapPort(out, false)
+  wrapLine(out, " [69", ":0] ", "scor", "es")
+  wrapLine(out, ");", 0, 0, 0)
+  wrapPart(out, "  ", "loca", "lpar", "am ")
+  wrapText(out, "D = ")
+  wrapNumber(out, delay)
+  wrapEnd(out)
+  wrapPart(out, "  ", "reg ", "[63:", "0] ")
+  wrapLine(out, "weig", "hts ", "[0:", "9];")
+  wrapPart(out, "  ", "reg ", "[63:", "0] ")
+  wrapLine(out, "samp", "le_", "data", ";")
+  wrapPart(out, "  ", "reg ", "[9:", "0] ")
+  wrapLine(out, "load", "ed;", 0, 0)
+  wrapPart(out, "  ", "reg ", "[D:", "0] ")
+  wrapLine(out, "tok", "en;", 0, 0)
+  wrapPart(out, "  ", "ass", "ign ", "read")
+  wrapLine(out, "y = ", "&", "load", "ed;")
+  wrapPart(out, "  ", "ass", "ign ", "out_")
+  wrapPart(out, "val", "id ", "= ", "tok")
+  wrapLine(out, "en", "[D];", 0, 0)
+  wrapClock(out)
+  wrapLine(out, "beg", "in", 0, 0)
+  wrapPart(out, "    ", "samp", "le_", "data")
+  wrapLine(out, " <= ", "data", ";", 0)
+  wrapPart(out, "    ", "if ", "(res", "et) ")
+  wrapLine(out, "beg", "in", 0, 0)
+  wrapPart(out, "    ", "  ", "tok", "en")
+  wrapLine(out, " <= ", "0;", 0, 0)
+  wrapPart(out, "    ", "  ", "load", "ed")
+  wrapLine(out, " <= ", "0;", 0, 0)
+  wrapPart(out, "    ", "end ", "else", " ")
+  wrapLine(out, "beg", "in", 0, 0)
+  wrapPart(out, "    ", "  ", "tok", "en")
+  wrapPart(out, " <= ", "{tok", "en[D", "-1:")
+  wrapPart(out, "0], ", "in_", "vali", "d ")
+  wrapPart(out, "&& ", "!wri", "te ", "&& ")
+  wrapLine(out, "rea", "dy};", 0, 0)
+  wrapPart(out, "    ", "  ", "if ", "(")
+  wrapPart(out, "writ", "e ", "&& ", "row ")
+  wrapLine(out, "< ", "10) ", "beg", "in")
+  wrapPart(out, "    ", "    ", "weig", "hts")
+  wrapText(out, "[row")
+  wrapLine(out, "] ", "<= ", "data", ";")
+  wrapPart(out, "    ", "    ", "load", "ed")
+  wrapLine(out, "[row", "] ", "<= ", "1;")
+  wrapLine(out, "    ", "  ", "end", 0)
+  wrapLine(out, "    ", "end", 0, 0)
+  wrapLine(out, "  ", "end", 0, 0)
+end
+
+kernel def wrapClock(out: Mut(U32)): Unit
+  wrapPart(out, "  ", "alw", "ays ", "@(")
+  wrapPart(out, "pos", "edge", " clk", ") ")
+end
+
+kernel def wrapName(out: Mut(U32), prefix: U32, row: U32, slot: U32): Unit
+  wrapText(out, prefix)
+  wrapNumber(out, row)
+  wrapText(out, "_")
+  wrapNumber(out, slot)
+end
+
+kernel def wrapSlice(out: Mut(U32), hi: U32, lo: U32): Unit
+  wrapText(out, "[")
+  wrapNumber(out, hi)
+  wrapText(out, ":")
+  wrapNumber(out, lo)
+  wrapText(out, "]")
+end
+
+# The scalar ports are always 32 bits. Leaf inputs are four raw bits.
+# The two children of a merge are each one bit narrower than its result.
+kernel def wrapTerm(out: Mut(U32), row: U32, slot: U32, width: U32, right: Bool): Unit
+  wrapText(out, "{")
+  wrapNumber(out, select(width == 3, 28, 33 - width))
+  wrapText(out, "'d0,")
+  if width == 3
+    if right
+      wrapText(out, "weig")
+      wrapText(out, "hts[")
+      wrapNumber(out, row)
+      wrapText(out, "]")
+    else
+      wrapPart(out, "samp", "le_", "data", 0)
+    end
+    wrapSlice(out, slot + 3, slot)
+  else
+    wrapName(out, "n", row, slot)
+  end
+  wrapText(out, "}, ")
+end
+
+kernel def wrapCell(out: Mut(U32), wordValue: U32, row: U32, slot: U32): Unit
+  width = (wordValue >> 24) & 7
+  cut = wordValue >> 27
+  wrapPart(out, "  ", "wire", " [31", ":0] ")
+  wrapName(out, "w", row, slot)
+  wrapEnd(out)
+  wrapText(out, "  ")
+  wrapText(out, "st_")
+  if width == 3
+    wrapText(out, "mat")
+    wrapText(out, "ch4 ")
+  else
+    wrapText(out, "mer")
+    wrapText(out, "ge ")
+  end
+  wrapName(out, "u", row, slot)
+  wrapText(out, "(")
+  wrapTerm(out, row, (wordValue >> 12) & 63, width, false)
+  wrapTerm(out, row, (wordValue >> 18) & 63, width, true)
+  wrapName(out, "w", row, slot)
+  wrapText(out, ")")
+  wrapEnd(out)
+  if cut == 1
+    wrapText(out, "  ")
+    wrapText(out, "reg ")
+  else
+    wrapText(out, "  ")
+    wrapText(out, "wire")
+    wrapText(out, " ")
+  end
+  wrapSlice(out, width - 1, 0)
+  wrapName(out, " n", row, slot)
+  if cut == 1
+    wrapEnd(out)
+    wrapClock(out)
+    wrapName(out, "n", row, slot)
+    wrapText(out, " <= ")
+  else
+    wrapText(out, " = ")
+  end
+  wrapName(out, "w", row, slot)
+  wrapSlice(out, width - 1, 0)
+  wrapEnd(out)
+  if slot == 30
+    wrapPart(out, "  ", "ass", "ign ", "scor")
+    wrapText(out, "es")
+    wrapSlice(out, row * 7 + 6, row * 7)
+    wrapName(out, " = n", row, slot)
+    wrapEnd(out)
+  end
+end
+
+kernel def wrapper(mask: Fin(16)): Array(U32)
+  plan = main(mask)
+  delay = 1
+  for level in 0...4
+    delay = delay + ((mask >> level) & 1)
+  end
+  # Each of 310 cells occupies less than 200 bytes, including its score tap.
+  # Leave a full KiB for the header and footer and one word for the cursor.
+  out = buffer(65537, 0)
+  wrapHeader(out, delay)
+  for i in 0...310
+    code = plan[i]
+    row = code & 15
+    level = (code >> 4) & 7
+    slot = (code >> 7) & 31
+    if row != i / 31 || slot != i % 31 || level > 4 || ((code >> 24) & 7) != level + 3
+      return buffer(0, 0)
+    end
+    if code >> 27 != select(level == 4, 1, (mask >> level) & 1)
+      return buffer(0, 0)
+    end
+    wrapCell(out, code, row, slot)
+  end
+  wrapLine(out, "end", "mod", "ule", 0)
+  return wrapFinish(out)
+end
