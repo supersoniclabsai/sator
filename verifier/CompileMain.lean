@@ -33,12 +33,13 @@ def main (args : List String) : IO Unit := do
     throw (IO.userError "invalid OPERA request size")
   let base ← readSource (dir / "compiler.sator")
   let (reader,writer) ← match mode with
-    | "linked" => pure (base ++ "\n" ++ (← readSource (dir / "scalar.sator")),
-                        some (← readSource (dir / "wasm.sator")))
+    | "linked" | "elf" =>
+      let writer := if mode == "elf" then "linux.sator" else "wasm.sator"
+      pure (base ++ "\n" ++ (← readSource (dir / "scalar.sator")), some (← readSource (dir / writer)))
     | "binary64" => pure (base ++ "\n" ++ (← readSource (dir / "float.sator")), none)
     | _ => throw (IO.userError "unsupported OPERA mode")
   match build reader writer text entry contracts with
   | .error e => throw (IO.userError ("compilation rejected: " ++ e))
   | .ok bytes =>
-    IO.FS.writeBinFile "candidate.wasm" ⟨bytes.toArray⟩
+    IO.FS.writeBinFile "candidate.bin" ⟨bytes.toArray⟩
     IO.println s!"OPERA_CANDIDATE {mode} {bytes.length}"

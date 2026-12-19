@@ -79,7 +79,10 @@ def verifier(
         if build.returncode or build.stdout:
             raise SystemExit(build.stdout or "verifier build failed")
 
-        def verify(bundle, entry, sources, contracts, observation=None, *, wasm=None, self_host=False):
+        def verify(bundle, entry, sources, contracts, observation=None, *, wasm=None, elf=None, self_host=False):
+            if elf is not None and (kernel or tensor or binary64 or wasm is not None or bundle is not None
+                                    or observation is not None or self_host):
+                raise ValueError("ELF requires only scalar sources, contracts and an entry")
             if self_host and (not kernel or len(sources) != 1 or entry != "compile"):
                 raise ValueError("self-host review requires one compiler source and the compile entry")
             if kernel and (binary64 or contracts or bundle is not None or observation is not None or wasm is None):
@@ -98,7 +101,10 @@ def verifier(
             if observation is not None:
                 result, args = observation
                 paths.extend(["observe", str(result), *map(str, args)])
-            if bundle is None:
+            if elf is not None:
+                paths[:0] = ["elf", str(Path(elf).absolute())]
+                directory = "--direct-elf"
+            elif bundle is None:
                 if wasm is None or binary64 != (observation is not None):
                     raise ValueError("expected scalar Wasm or binary64 Wasm with an observation")
                 directory = "--direct-wasm"
@@ -128,7 +134,7 @@ def verifier(
             return int(accepted[1]), data
 
         def compile_source(source, entry, mode, contracts):
-            artifact = Path(tmp, "candidate.wasm")
+            artifact = Path(tmp, "candidate.bin")
             artifact.unlink(missing_ok=True)
             result = run(*flags, "--run", driver, ROOT / "opera", mode,
                          str(Path(source).absolute()), entry, *contracts)
@@ -159,6 +165,7 @@ def main():
     parser.add_argument("--tensor", action="store_true",
                         help="check resolved tensor sources against an entire Wasm module")
     parser.add_argument("--wasm")
+    parser.add_argument("--elf", help="standalone Linux x86-64 stack executable")
     parser.add_argument("--result")
     parser.add_argument("--arg", action="append", default=[])
     args = parser.parse_args()
@@ -176,7 +183,10 @@ def main():
     if args.tensor and (not args.wasm or args.binary64 or args.result is not None or args.arg
                         or args.contract or args.evidence is not None):
         parser.error("--tensor expects --wasm FILE, optional --entry and resolved sources only")
-    if args.evidence is None and (args.wasm is None or (not args.binary64 and args.result is not None)):
+    if args.elf is not None and (args.binary64 or args.kernel or args.tensor or args.evidence is not None or
+                                 args.result is not None or args.arg or args.wasm is not None):
+        parser.error("--elf requires only scalar sources, contracts and an entry")
+    if args.elf is None and args.evidence is None and (args.wasm is None or (not args.binary64 and args.result is not None)):
         parser.error("expected --evidence DIR or a standalone --wasm FILE")
     if args.binary64 and args.result is None:
         parser.error("--binary64 requires --result")
@@ -193,12 +203,12 @@ def main():
         if args.evidence is None:
             kind = "direct-binary64-wasm"
     elif args.evidence is None:
-        kind = "direct-wasm"
+        kind = "direct-elf" if args.elf is not None else "direct-wasm"
     elif args.wasm is not None:
         kind += "-wasm"
     with verifier(binary64=args.binary64, kernel=args.kernel, tensor=args.tensor) as verify:
         result = verify(args.evidence, args.entry, args.sources, args.contract, obs,
-                        wasm=args.wasm, self_host=args.self_host)
+                        wasm=args.wasm, elf=args.elf, self_host=args.self_host)
     if result.returncode or not re.fullmatch(rf"TENET_ACCEPT {kind} [0-9]+\n", result.stdout):
         raise SystemExit(result.stdout or "missing verdict")
     print(result.stdout, end="")

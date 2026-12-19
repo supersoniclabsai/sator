@@ -1,0 +1,279 @@
+# Stack-based x86-64 writer for Linux. Input is the same linked scalar
+# MIR as wasm.sator. The cursor in out[0] is a byte count, excluded on return.
+kernel def put(out: Mut(U32), v: U32): Unit
+  i = out[0] + 1
+  out[i] = v & 255
+  out[0] = i
+end
+
+# Instruction bytes in display order. Immediates and offsets are little endian.
+kernel def raw(out: Mut(U32), n: U32, v: U32): Unit
+  for i in 0...n
+    put(out, v >> (8 * (n - i - 1)))
+  end
+end
+
+kernel def little(out: Mut(U32), v: U32): Unit
+  for i in 0...4
+    put(out, v >> (8 * i))
+  end
+end
+
+kernel def memory_op(out: Mut(U32), op: U32, slot: U32): Unit
+  put(out, op)
+  raw(out, 2, 0x8424)
+  little(out, 4 * slot)
+end
+
+kernel def condition(tag: U32): U32
+  if tag == 9
+    return 0x94
+  end
+  if tag == 10
+    return 0x95
+  end
+  if tag == 11
+    return 0x92
+  end
+  if tag == 12
+    return 0x96
+  end
+  return select(tag == 13, 0x97, 0x93)
+end
+
+kernel def binary(out: Mut(U32), tag: U32, slot: U32): Unit
+  if tag > 8
+    memory_op(out, 0x3b, slot)
+    put(out, 0x0f)
+    put(out, condition(tag))
+    raw(out, 4, 0xc00fb6c0)
+    return
+  end
+  if tag == 5
+    put(out, 0x0f)
+    memory_op(out, 0xaf, slot)
+    return
+  end
+  if tag < 5
+    memory_op(out, select(tag == 3, 3, 0x2b), slot)
+    return
+  end
+  op = select(tag == 6, 0x23, select(tag == 7, 0x0b, 0x33))
+  memory_op(out, op, slot)
+end
+
+# Reject future operands and mixed tags before using any reference.
+# Return tag 2 for an invalid record. EAX caches the previous result.
+kernel def instruction(out: Mut(U32), input: Array(U32), kinds: Array(U32), pos: U32, dst: U32, previous: U32): U32
+  tag = input[pos]
+  a = input[pos + 1]
+  b = input[pos + 2]
+  c = input[pos + 3]
+  if tag < 2
+    if (tag == 1 && a > 1) || b != 0 || c != 0
+      return 2
+    end
+    put(out, 0xb8)
+    little(out, a)
+    return tag
+  end
+  if a >= dst || b >= dst || tag > 14
+    return 2
+  end
+  if tag == 2
+    if c >= dst || kinds[a] != 1 || kinds[b] != kinds[c]
+      return 2
+    end
+    raw(out, 3, 0x83bc24)
+    little(out, a * 4)
+    put(out, 1)
+    memory_op(out, 0x8b, b)
+    put(out, 0x0f)
+    memory_op(out, 0x45, c)
+    return kinds[b]
+  end
+  if c != 0 || kinds[a] != kinds[b] || (kinds[a] == 1 && (tag < 6 || tag > 10))
+    return 2
+  end
+  if previous != a
+    memory_op(out, 0x8b, a)
+  end
+  binary(out, tag, b)
+  return select(tag > 8, 1, kinds[a])
+end
+
+# ET_DYN, entry at 176, RX load segment, non-executable GNU stack.
+# All skipped header bytes are zero from the initial allocation.
+kernel def elf_header(out: Mut(U32), size: U32): Unit
+  out[0] = 0
+  raw(out, 4, 0x7f454c46)
+  raw(out, 3, 0x020101)
+  out[0] = 16
+  raw(out, 4, 0x03003e00)
+  little(out, 1)
+  little(out, 176)
+  out[0] = 32
+  little(out, 64)
+  out[0] = 52
+  raw(out, 4, 0x40003800)
+  put(out, 2)
+  out[0] = 64
+  little(out, 1)
+  little(out, 5)
+  out[0] = 96
+  little(out, size)
+  out[0] = 104
+  little(out, size)
+  out[0] = 112
+  little(out, 4096)
+  out[0] = 120
+  little(out, 0x6474e551)
+  little(out, 6)
+  out[0] = 168
+  little(out, 16)
+  out[0] = 176
+end
+
+kernel def digit(out: Mut(U32)): Unit
+  raw(out, 3, 0x0fb617)
+  raw(out, 3, 0x83ea30)
+  raw(out, 3, 0x83fa09)
+end
+
+# far is the distance from the end of this block to the error exit.
+kernel def argument(out: Mut(U32), i: U32, ty: U32, far: U32): Unit
+  tail = 7 + ty * 9
+  raw(out, 3, 0x488b3e)
+  raw(out, 4, 0x4883c608)
+  raw(out, 2, 0x31c0)
+  digit(out)
+  raw(out, 2, 0x0f87)
+  little(out, far + tail + 48)
+  raw(out, 4, 0x486bc00a)
+  raw(out, 3, 0x4801d0)
+  raw(out, 3, 0x4889c1)
+  raw(out, 4, 0x48c1e920)
+  raw(out, 2, 0x0f85)
+  little(out, far + tail + 28)
+  raw(out, 4, 0x4883c701)
+  digit(out)
+  raw(out, 2, 0x0f86)
+  little(out, 0 - 39)
+  raw(out, 3, 0x83c230)
+  raw(out, 2, 0x0f85)
+  little(out, far + tail)
+  if ty == 1
+    raw(out, 3, 0x83f801)
+    raw(out, 2, 0x0f87)
+    little(out, far + 7)
+  end
+  memory_op(out, 0x89, i)
+end
+
+kernel def startup(out: Mut(U32), kinds: Array(U32), params: U32, size: U32): Unit
+  frame = ((len(kinds) * 4 + 15) / 16) * 16
+  raw(out, 3, 0x4889e6)
+  raw(out, 3, 0x4881ec)
+  little(out, select(frame < 64, 64, frame))
+  raw(out, 3, 0x48813e)
+  little(out, params + 1)
+  raw(out, 2, 0x0f85)
+  skip = size - 14 - (out[0] + 4)
+  little(out, skip)
+  raw(out, 4, 0x4883c610)
+  for i in 0...params
+    after = out[0] + 79 + kinds[i] * 9
+    argument(out, i, kinds[i], size - 14 - after)
+  end
+end
+
+# Print EAX as unsigned decimal plus LF, then exit. Invalid input exits 2.
+kernel def finish(out: Mut(U32)): Unit
+  raw(out, 4, 0x488d7424)
+  raw(out, 4, 0x3fc6060a)
+  put(out, 0xbf)
+  little(out, 1)
+  put(out, 0xb9)
+  little(out, 10)
+  raw(out, 4, 0x31d2f7f1)
+  raw(out, 3, 0x80c230)
+  raw(out, 3, 0x48ffce)
+  raw(out, 4, 0x8816ffc7)
+  raw(out, 4, 0x85c00f85)
+  little(out, 0 - 22)
+  raw(out, 3, 0x89fabf)
+  little(out, 1)
+  put(out, 0xb8)
+  little(out, 1)
+  raw(out, 4, 0x0f0531ff)
+  raw(out, 2, 0x39d0)
+  raw(out, 4, 0x400f95c7)
+  put(out, 0xe9)
+  little(out, 5)
+  put(out, 0xbf)
+  little(out, 2)
+  put(out, 0xb8)
+  little(out, 60)
+  raw(out, 4, 0x0f050f0b)
+end
+
+kernel def compile(input: Array(U32)): Array(U32)
+  if len(input) < 5
+    return buffer(0, 0)
+  end
+  label = input[0]
+  params = input[1]
+  count = input[2]
+  result = input[3]
+  if label == 0 || label > 255 || params > 127 || count > 1008
+    return buffer(0, 0)
+  end
+  types = 5 + label
+  code = types + params
+  if params + count > 1008 || result >= params + count || len(input) != code + 4 * count
+    return buffer(0, 0)
+  end
+  kinds = buffer(params + count, 0)
+  start = 176 + 27
+  for i in 0...params
+    ty = input[types + i]
+    if ty > 1
+      return buffer(0, 0)
+    end
+    kinds[i] = ty
+    start = start + 79 + 9 * ty
+  end
+  # At most 30 bytes per record including store, 7 for a final load,
+  # 81 for decimal output and exit, one word for the cursor.
+  out = buffer(start + 30 * count + 89, 0)
+  out[0] = start
+  previous = 0xffffffff
+  for i in 0...count
+    dst = params + i
+    ty = instruction(out, input, kinds, code + 4 * i, dst, previous)
+    if ty > 1
+      return buffer(0, 0)
+    end
+    kinds[dst] = ty
+    memory_op(out, 0x89, dst)
+    previous = dst
+  end
+  if kinds[result] != input[4]
+    return buffer(0, 0)
+  end
+  if previous != result
+    memory_op(out, 0x8b, result)
+  end
+  finish(out)
+  size = out[0]
+  elf_header(out, size)
+  startup(out, kinds, params, size)
+  if out[0] != start
+    return buffer(0, 0)
+  end
+  file = buffer(size, 0)
+  for i in 0...size
+    file[i] = out[i + 1]
+  end
+  return file
+end

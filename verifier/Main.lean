@@ -160,7 +160,7 @@ private def finish (initial : String) (laws : List Method) (direct : Bool) : Str
     s := s ++ "theorem replayed : Replay ts src dst plan raw " ++ quoteList id claims ++
       " := ⟨preservation,payload," ++ evidence ++ "⟩\n"
   return s ++ "open Lean\nrun_cmd do
-  for decl in [`replayed, `Sator.Verdict.accepted_sound, `Sator.Verdict.external_wasm_sound, `Sator.Verdict.direct_sound, `Sator.Bootstrap.module_sound, `Sator.Observation.observation_sound, `Sator.Observation.backend_bytes] do
+  for decl in [`replayed, `Sator.Verdict.accepted_sound, `Sator.Verdict.external_wasm_sound, `Sator.Verdict.direct_sound, `Sator.Verdict.elf_sound, `Sator.Bootstrap.module_sound, `Sator.Observation.observation_sound, `Sator.Observation.backend_bytes] do
     unless (← getEnv).contains decl do throwError \"missing theorem\"
     for ax in ← Lean.collectAxioms decl do
       unless [`propext, `Classical.choice, `Quot.sound].contains ax do
@@ -230,17 +230,23 @@ private def kernelCheck (lean script : String) : IO Unit := do
 def checkProof (lean : String) (c : Candidate) (d : Data) : IO Unit :=
   kernelCheck lean (replay c d.x86)
 
-def direct (lean : String) (i : Input) (file : String) : IO Unit := do
+def direct (lean : String) (i : Input) (file : String) (elf : Bool) : IO Unit := do
   let book ← match VerifySource.read i.sources i.contracts with
     | .ok b => pure b
     | .error e => throw (IO.userError ("source or contract rejected: " ++ e))
   let some root := book.defs.find? (·.name == i.entry) |
     throw (IO.userError "unknown scalar entry")
   let bytes ← readBytes file 1048576
-  unless directGate book root (bytes.data.toList.map UInt8.toNat) do
-    throw (IO.userError "expected the exact unoptimized scalar Wasm module")
+  let image := bytes.data.toList.map UInt8.toNat
+  if elf then
+    unless elfGate book root image do
+      throw (IO.userError "expected the exact scalar Linux x86-64 stack image within frame limits")
+  else
+    unless directGate book root image do
+      throw (IO.userError "expected the exact unoptimized scalar Wasm module")
   kernelCheck lean (finish preamble book.laws true)
-  IO.println s!"TENET_ACCEPT direct-wasm {book.laws.length}"
+  let kind := if elf then "direct-elf" else "direct-wasm"
+  IO.println s!"TENET_ACCEPT {kind} {book.laws.length}"
 
 def bootstrap (lean src spec order masks file : String) : IO Unit := do
   let sources := [← sourceFile src]
@@ -275,6 +281,10 @@ def main (args : List String) : IO Unit := do
     return ← ReplayDriver.bootstrap lean src spec order masks file
   let lean :: dir :: entry :: count :: paths := args | throw (IO.userError "missing verifier arguments")
   let some n := count.toNat? | throw (IO.userError "invalid source count")
+  let (elf,paths) := match paths with
+    | "elf" :: file :: rest => (some file,rest)
+    | _ => (none,paths)
+  unless elf.isSome == (dir == "--direct-elf") do throw (IO.userError "unexpected ELF request")
   let (wasm,paths) := match paths with
     | "wasm" :: file :: rest => (some file,rest)
     | _ => (none,paths)
@@ -283,10 +293,13 @@ def main (args : List String) : IO Unit := do
   unless 0 < n && n ≤ paths.length && paths.length ≤ 64 do throw (IO.userError "invalid file count")
   let sources ← (paths.take n).mapM ReplayDriver.sourceFile
   let contracts ← (paths.drop n).mapM ReplayDriver.sourceFile
+  if let some file := elf then
+    unless request.isEmpty && wasm.isNone do throw (IO.userError "expected only an ELF file")
+    return ← ReplayDriver.direct lean ⟨sources,contracts,entry⟩ file true
   if dir == "--direct-wasm" then
     let some file := wasm | throw (IO.userError "missing direct Wasm file")
     unless request.isEmpty do throw (IO.userError "observation requires a bundle")
-    return ← ReplayDriver.direct lean ⟨sources,contracts,entry⟩ file
+    return ← ReplayDriver.direct lean ⟨sources,contracts,entry⟩ file false
   let data ← ReplayDriver.readData dir
   let c ← ReplayDriver.review ⟨sources,contracts,entry⟩ data
   if let some file := wasm then

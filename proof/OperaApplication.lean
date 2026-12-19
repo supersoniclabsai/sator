@@ -29,6 +29,24 @@ theorem scalar_application {reader writer src entry : String} {contracts : List 
   subst m
   exact ⟨⟨mir,run⟩,valid⟩
 
+theorem linux_application {reader writer src entry : String} {contracts : List String}
+    {bytes : List UInt8} {book : VerifySource.Book} {root : VerifySource.Method}
+    (compiled : build reader (some writer) src entry contracts = .ok bytes)
+    (checked : Verdict.DirectElf ⟨[src],contracts,entry⟩ book root (bytes.map UInt8.toNat)) :
+    (∃ mir, Ran reader "lower_linked" (KernelSource.Web.Machine.request src entry) mir ∧
+      wire root = some mir ∧ Ran writer "compile" mir (bytes.map UInt8.toNat)) ∧
+    (∀ m ∈ book.laws, Holds (Models (CAbi.context m.types)) m.body) ∧
+    Verdict.LinuxImage root (bytes.map UInt8.toNat) := by
+  have h : linked reader writer src entry contracts = .ok (bytes.map UInt8.toNat) :=
+    build_sound compiled
+  obtain ⟨other,m,mir,origin,found,run⟩ := linked_sound h
+  obtain ⟨source,selected,valid⟩ := Verdict.elf_sound checked
+  have eq : other = book := Except.ok.inj (origin.symm.trans source)
+  subst other
+  have same : m = root := Option.some.inj (found.symm.trans selected)
+  subst m
+  exact ⟨⟨mir,run⟩,valid⟩
+
 open FloatSource in
 theorem binary64_application {reader src entry out : String} {contracts inputs : List String}
     {bytes : List UInt8} {c : Candidate}
