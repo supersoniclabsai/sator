@@ -1,0 +1,40 @@
+import Verdict
+import Lean
+
+/-! Private Lean model, original kernel sources and raw module only. -/
+open Sator.KernelSource.Web
+open Lean in
+run_cmd do
+  for decl in [`Sator.KernelSource.Web.check_sound, `Sator.KernelSource.Web.allocation_fits,
+               `Sator.KernelSource.Web.access_fits] do
+    unless (← getEnv).contains decl do throwError "missing kernel theorem"
+    for ax in ← Lean.collectAxioms decl do
+      unless [`propext, `Classical.choice, `Quot.sound].contains ax do
+        throwError "unexpected kernel proof dependency {ax}"
+
+def readBounded (path : System.FilePath) (limit : Nat) : IO ByteArray := do
+  let info ← path.symlinkMetadata
+  unless info.type == .file && info.byteSize.toNat ≤ limit do
+    throw (IO.userError "expected bounded regular file")
+  let data ← IO.FS.readBinFile path
+  unless data.size == info.byteSize.toNat do throw (IO.userError "file changed during read")
+  return data
+
+def main (args : List String) : IO Unit := do
+  let _ :: "--direct-wasm" :: name :: count :: "wasm" :: path :: sources := args
+    | throw (IO.userError "expected kernel source and Wasm")
+  unless count.toNat? == some sources.length && !sources.isEmpty && sources.length ≤ 64 do
+    throw (IO.userError "invalid kernel file count")
+  let mut parts := #[]
+  let mut remaining := 131072
+  for src in sources do
+    let file := System.FilePath.mk src
+    unless file.extension == some "sator" do throw (IO.userError "expected .sator")
+    let data ← readBounded file remaining
+    remaining := remaining - data.size
+    let some text := String.fromUTF8? data | throw (IO.userError "invalid UTF-8")
+    parts := parts.push text
+  let data ← readBounded path 1048576
+  match check (String.intercalate "\n" parts.toList) name (data.data.toList.map UInt8.toNat) with
+  | .error e => throw (IO.userError ("kernel verification rejected: " ++ e))
+  | .ok n => IO.println s!"TENET_ACCEPT kernel-wasm {n}"

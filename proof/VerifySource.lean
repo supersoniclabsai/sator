@@ -13,7 +13,7 @@ def nameChar (c : Char) := c.isAlphanum || c == '_'
 def reservedWidth (s : String) :=
   s.startsWith "U" && s.length > 1 && (s.drop 1).toString.toList.all Char.isDigit
 
-def tokenize (src : String) (binary64 : Bool := false) : R (List String) := do
+def tokenizeMode (src : String) (binary64 buffers : Bool) : R (List String) := do
   let cs := src.toList.toArray
   let mut i := 0
   let mut out := #[]
@@ -46,11 +46,18 @@ def tokenize (src : String) (binary64 : Bool := false) : R (List String) := do
       if ["&&","||","==","!=","<=",">=","<<",">>"].contains two then
         out := out.push two
         i := i+1
+      else if buffers && two == ".." && cs[i+1]? == some '.' then
+        out := out.push "..."
+        i := i+2
+      else if buffers && "/%!~[]".toList.contains c then
+        out := out.push (String.singleton c)
       else if "\n(),:=<>+-*&^|".toList.contains c || (binary64 && "/%!".toList.contains c) then
         out := out.push (String.singleton c)
       else throw "unsupported scalar token"
     if out.size > 100000 then throw "token limit exceeded"
   return out.toList
+
+def tokenize (src : String) (binary64 : Bool := false) := tokenizeMode src binary64 false
 
 structure Decl where
   name : String

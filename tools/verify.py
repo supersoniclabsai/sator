@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @contextmanager
-def verifier(*, bootstrap=False, binary64=False):
+def verifier(*, bootstrap=False, binary64=False, kernel=False):
     lean = os.environ.get("SATOR_LEAN", "lean")
     if os.path.dirname(lean):
         lean = str(Path(lean).resolve(strict=True))
@@ -42,7 +42,10 @@ def verifier(*, bootstrap=False, binary64=False):
                 visit(dep)
             modules.append(re.sub(r"^(import |#print ).*$", "", source, flags=re.M))
 
-        if binary64:
+        if kernel:
+            visit("KernelWasm")
+            driver = ROOT / "verifier/KernelMain.lean"
+        elif binary64:
             visit("FloatMachine")
             driver = ROOT / "verifier/FloatMain.lean"
         else:
@@ -58,6 +61,8 @@ def verifier(*, bootstrap=False, binary64=False):
             raise SystemExit(build.stdout or "verifier build failed")
 
         def verify(bundle, entry, sources, contracts, observation=None, *, wasm=None):
+            if kernel and (binary64 or contracts or bundle is not None or observation is not None or wasm is None):
+                raise ValueError("kernel review requires only sources, entry and Wasm")
             paths = [str(Path(p).absolute()) for p in [*sources, *contracts]]
             if wasm is not None:
                 if binary64 and observation is None:
@@ -92,10 +97,14 @@ def main():
     parser.add_argument("--contract", action="append", default=[])
     parser.add_argument("--evidence")
     parser.add_argument("--binary64", action="store_true")
+    parser.add_argument("--kernel", action="store_true")
     parser.add_argument("--wasm")
     parser.add_argument("--result")
     parser.add_argument("--arg", action="append", default=[])
     args = parser.parse_args()
+    if args.kernel and (args.binary64 or args.contract or args.evidence is not None or
+                        args.result is not None or args.arg or args.wasm is None):
+        parser.error("--kernel requires only sources, entry and --wasm")
     if args.evidence is None and (args.wasm is None or (not args.binary64 and args.result is not None)):
         parser.error("expected --evidence DIR or a standalone --wasm FILE")
     if args.binary64 and args.result is None:
@@ -104,7 +113,9 @@ def main():
         parser.error("--arg requires --result")
     obs = None if args.result is None else (args.result, args.arg)
     kind = "scalar" if obs is None else "observation"
-    if args.binary64:
+    if args.kernel:
+        kind = "kernel-wasm"
+    elif args.binary64:
         kind = "binary64-wasm" if args.wasm is not None else "binary64"
         if args.evidence is None:
             kind = "direct-binary64-wasm"
@@ -112,7 +123,7 @@ def main():
         kind = "direct-wasm"
     elif args.wasm is not None:
         kind += "-wasm"
-    with verifier(binary64=args.binary64) as verify:
+    with verifier(binary64=args.binary64, kernel=args.kernel) as verify:
         result = verify(args.evidence, args.entry, args.sources, args.contract, obs, wasm=args.wasm)
     if result.returncode or not re.fullmatch(rf"TENET_ACCEPT {kind} [0-9]+\n", result.stdout):
         raise SystemExit(result.stdout or "missing verdict")

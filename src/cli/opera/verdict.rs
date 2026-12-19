@@ -22,6 +22,16 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
             "expected tenet verify file.sator [--contract spec.sator] --evidence DIR".into(),
         );
     }
+    if o.kernel_wasm
+        && (o.wasm_file.is_none()
+            || o.evidence.is_some()
+            || o.binary64
+            || !o.contracts.is_empty()
+            || o.observed.is_some()
+            || !o.args.is_empty())
+    {
+        return Err("--kernel requires only sources, entry and --wasm".into());
+    }
     if o.binary64 && o.observed.is_none() {
         return Err(
             "binary64 verification requires --result VALUE and the original arguments".into(),
@@ -40,7 +50,13 @@ pub(in crate::cli) fn run(o: &Options) -> Result<String> {
         .chain(&o.contracts)
         .map(|p| absolute(p))
         .collect::<Result<Vec<_>>>()?;
-    let n = Reviewer::new(o.binary64)?.verify(&dir, o, o.inputs.len(), &files)?;
+    let n = Reviewer::new(o.binary64, o.kernel_wasm)?.verify(&dir, o, o.inputs.len(), &files)?;
+    if o.kernel_wasm {
+        return Ok(format!(
+            "checked kernel {} ({n} functions, exact Wasm translation)",
+            o.entry
+        ));
+    }
     if o.evidence.is_none() && o.binary64 {
         return Ok(format!(
             "checked binary64 {} for this invocation ({n} {}, direct Wasm)",
@@ -102,7 +118,7 @@ pub(in crate::cli) fn check_build(
         .collect();
     evidence::bundle(&dir, sources, &specs, p, f, !o.no_opt, Some(outputs))?;
     let path = absolute(dir.to_str().ok_or("invalid evidence path")?)?;
-    let n = Reviewer::new(false)?.verify(&path, o, sources.len(), &files)?;
+    let n = Reviewer::new(false, false)?.verify(&path, o, sources.len(), &files)?;
     if n == 0 || n != p.laws.len() {
         return Err("verified build requires matching scalar laws".into());
     }
@@ -146,7 +162,7 @@ pub(in crate::cli) fn run_float(
     let rust = evidence::float_bundle(&dir, sources, &specs, m, &o.entry)?;
     let path = absolute(dir.to_str().ok_or("invalid binary64 evidence path")?)?;
     // Check the exact translation and bounded evaluation before launching rustc.
-    let review = Reviewer::new(true)?;
+    let review = Reviewer::new(true, false)?;
     review.verify(&path, o, sources.len(), &files)?;
     let value = super::standalone(o, &rust, false)?;
     let mut observed = o.clone();
@@ -187,7 +203,7 @@ impl Reviewer {
         String::from_utf8(out.stdout).map_err(|_| "invalid Lean response".into())
     }
 
-    fn new(binary64: bool) -> Result<Self> {
+    fn new(binary64: bool, kernel: bool) -> Result<Self> {
         let lean = env::var("SATOR_LEAN").unwrap_or_else(|_| "lean".into());
         let lean = if Path::new(&lean).components().count() > 1 {
             absolute(&lean)?
@@ -202,7 +218,12 @@ impl Reviewer {
         {
             return Err("verification requires Lean 4.36.0".into());
         }
-        let (model, driver) = if binary64 {
+        let (model, driver) = if kernel {
+            (
+                tenet::kernel_wasm_model(),
+                include_str!("../../../verifier/KernelMain.lean"),
+            )
+        } else if binary64 {
             (
                 tenet::float_model(),
                 include_str!("../../../verifier/FloatMain.lean"),
@@ -255,7 +276,9 @@ impl Reviewer {
             args.extend(["wasm", wasm.as_str()]);
         }
         args.extend(files.iter().map(String::as_str));
-        let kind = if let Some(answer) = &o.observed {
+        let kind = if o.kernel_wasm {
+            "kernel-wasm"
+        } else if let Some(answer) = &o.observed {
             args.extend(["observe", answer.as_str()]);
             args.extend(o.args.iter().map(String::as_str));
             match (o.binary64, wasm.is_some()) {

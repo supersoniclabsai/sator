@@ -44,9 +44,44 @@ images byte for byte, exercises synthetic programs and uses generation
 three to compile the scalar writer. It gives that writer the Rust-linked
 adder schedule, checks its exact output with Lean against the original
 source and contract, then runs all 512 inputs. Reproducibility cannot
-exclude shared bugs. The Lean verdict covers the adder artifact. The
-kernel compiler, seed toolchain, Wasm runtime and host remain trusted
-for self-compilation. The bootstrap command rejects `--verified`.
+exclude shared bugs. This adder verdict covers the adder artifact.
+Review the compiler itself separately before running it.
+
+## Independent bootstrap review
+
+```sh
+python3 tools/verify.py opera/compiler.sator --kernel --entry compile --wasm compiler.wasm
+target/debug/tenet verify opera/compiler.sator --kernel --entry compile --wasm second.wasm
+python3 tools/verify.py opera/wasm.sator --kernel --entry compile --wasm backend.wasm
+python3 tools/check_kernel_host.py target/debug/tenet
+```
+
+The reviewer reads the original sources in command-line order, joined by
+one LF as in the Node driver. For the scalar reader use `opera/compiler.sator
+opera/scalar.sator --entry lower`. For the binary64 reader use
+`opera/compiler.sator opera/float.sator --entry lower64`. These readers
+themselves use integer kernels. Use the separate modes below for their outputs.
+
+[KernelSource](../proof/KernelSource.lean) reconstructs function signatures,
+local scopes, argument loans and typed operations, including unreachable
+functions. It rejects unsupported syntax and uses a 100000-token limit.
+[KernelWasm.check_sound](../proof/KernelWasm.lean) links each source
+declaration to its independently lowered method in order, checks the entry
+index and requires exact equality of the whole Wasm file, including both
+runtime routines, the heap layout and exports. The printed number counts
+source functions. This mode rejects contracts, observations, evidence
+directories and `--binary64`. The bootstrap command rejects `--verified`.
+
+For translation identity, trust the reviewed Lean source and kernel,
+Lean execution, launcher and file I/O. The standalone reviewer does not
+run the module or load compiler-supplied Lean code. The seed compiler
+and Rust toolchain need not be trusted for byte identity. The arithmetic
+lemmas for allocation and access assume a well-formed heap and the
+specified unsigned checks. There is no general proof of the mutable
+kernel translation's execution semantics, of termination, or of the
+compiler algorithm for arbitrary inputs. Running the module still relies
+on the host ABI, memory invariants and Wasm engine. Review each output
+against its own original program and contracts.
 
 ## Standalone scalar translation
 
