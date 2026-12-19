@@ -75,7 +75,7 @@ def verifier(
             driver = ROOT / "verifier/TensorMain.lean"
         elif binary64:
             visit("FloatElf")
-            visit("FloatPrimitive")
+            visit("FloatPtxPrimitive")
             driver = ROOT / "verifier/FloatMain.lean"
         else:
             visit("Bootstrap")
@@ -93,13 +93,13 @@ def verifier(
                    wasm=None, elf=None, verilog=None, ptx=None, self_host=False, replay=None,
                    compiler_wasm=None, unified_wasm=None, all_inputs=False):
             files = [(k, f) for k, f in (("elf", elf), ("verilog", verilog), ("ptx", ptx)) if f is not None]
-            if all_inputs and (not binary64 or not wasm or files or observation is not None
+            if all_inputs and (not binary64 or not wasm or elf is not None or verilog is not None or observation is not None
                                or bundle is not None or contracts):
                 raise ValueError("all-input review requires binary64 Wasm without contracts or observations")
             device64 = binary64 and bool(files)
             if device64:
-                if len(files) != 1 or bundle is not None or observation is None or self_host:
-                    raise ValueError("binary64 device review requires a direct observation")
+                if len(files) != 1 or bundle is not None or (observation is None and not all_inputs) or self_host:
+                    raise ValueError("binary64 device review requires a direct observation or supported all-input review")
             elif files and (len(files) != 1 or kernel or tensor or binary64 or bundle is not None
                             or (wasm is not None and unified_wasm is None)
                             or observation is not None or self_host):
@@ -301,7 +301,7 @@ def main():
         parser.error(f"--{target} requires only scalar sources, contracts and an entry")
     if target is None and args.evidence is None and (args.wasm is None or (not args.binary64 and args.result is not None)):
         parser.error("expected --evidence DIR or a standalone --wasm FILE")
-    if args.all_inputs and (not args.binary64 or not args.wasm or target or args.evidence is not None
+    if args.all_inputs and (not args.binary64 or not args.wasm or target not in (None, "ptx") or args.evidence is not None
                             or args.contract or args.result is not None or args.arg):
         parser.error("--all-inputs requires --binary64 and direct Wasm without contracts or observations")
     if args.binary64 and args.result is None and not args.all_inputs:
@@ -317,7 +317,7 @@ def main():
     elif args.tensor:
         kind = "tensor-wasm"
     elif args.all_inputs:
-        kind = "binary64-all-inputs"
+        kind = "binary64-all-inputs" + ("-" + target if target else "")
     elif args.binary64:
         kind = "binary64-wasm" if args.wasm is not None else "binary64"
         if args.evidence is None:

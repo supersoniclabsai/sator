@@ -343,6 +343,8 @@ pub(crate) fn float_model() -> String {
         include_str!("../proof/FloatPrimitive.lean"),
         include_str!("../proof/FloatPtx.lean"),
         include_str!("../proof/FloatPtxFile.lean"),
+        include_str!("../proof/FloatPtxBatch.lean"),
+        include_str!("../proof/FloatPtxPrimitive.lean"),
         include_str!("../proof/FloatCircuit.lean"),
         include_str!("../proof/FloatCircuitFile.lean"),
         include_str!("../proof/FloatX86.lean"),

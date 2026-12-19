@@ -34,9 +34,9 @@ def main():
         parser.error("--replay requires --kernel")
     if args.output.exists() or args.output.is_symlink():
         parser.error("output already exists")
-    if args.all_inputs and (not args.binary64 or args.elf or args.verilog or args.ptx or args.contract
+    if args.all_inputs and (not args.binary64 or args.elf or args.verilog or args.contract
                             or args.arg or args.result is not None):
-        parser.error("--all-inputs requires --binary64 and Wasm without contracts or observations")
+        parser.error("--all-inputs requires --binary64 and Wasm or PTX without contracts or observations")
     if args.binary64 != (args.result is not None or args.all_inputs) or (args.arg and not args.binary64):
         parser.error("provide --result and any --arg values only with --binary64, which requires --result")
     if len(args.contract) >= 64:
@@ -82,8 +82,10 @@ def main():
                 if args.compiler_wasm is not None:
                     kind += "-compiled"
             elif args.all_inputs:
-                result = check(None, args.entry, [program], [], wasm=candidate, all_inputs=True)
-                kind = "binary64-all-inputs"
+                files = {device: candidate} if device else {}
+                result = check(None, args.entry, [program], [], wasm=intermediate if device else candidate,
+                               all_inputs=True, **files)
+                kind = "binary64-all-inputs" + ("-" + device if device else "")
             elif device:
                 result = check(None, args.entry, [program], contracts, observation,
                                wasm=intermediate, **{device: candidate})
