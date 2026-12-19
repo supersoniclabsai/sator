@@ -4,6 +4,7 @@ import ctypes as c
 import hashlib
 import json
 from pathlib import Path
+import re
 import statistics
 import subprocess
 import tempfile
@@ -71,20 +72,52 @@ def oracle(i, seed, steps, mix):
     return (x + steps*y) & MASK
 
 
-def run(root):
+def control(opera, root):
+    """Substitute only the addition in bench0. Check the register def-use chain."""
+    text = subprocess.check_output([opera, "ptx", HERE/"workers.sator", "--entry",
+                                    "bench0"], text=True)
+    # Match the original wide operation only when packed directly from words
+    # and immediately unpacked into two fresh words in the same basic block.
+    pair = r"\{(%r\d+), (%r\d+)\}"
+    region = re.compile(
+        r"mov\.b64 (%d\d+), " + pair + r";\n  "
+        r"mov\.b64 (%d\d+), " + pair + r";\n  "
+        r"add\.u64 (%d\d+), \1, \4;\n  "
+        r"mov\.b64 " + pair + r", \7;"
+    )
+
+    def replace(m):
+        _, xl, xh, _, yl, yh, _, lo, hi = m.groups()
+        return f"add.cc.u32 {lo}, {xl}, {yl};\n  addc.u32 {hi}, {xh}, {yh};"
+
+    changed, count = region.subn(replace, text)
+    if count != 1:
+        raise RuntimeError("expected exactly one packed addition")
+    # Assemble both kernels with identical flags.
+    for index, code in enumerate((text, changed)):
+        path = root/f"{index}.ptx"
+        path.write_text(code)
+        subprocess.run(["ptxas", "-O3", "--fmad=false",
+                        "--allow-expensive-optimizations=true", "-arch=sm_75",
+                        path, "-o", root/f"{index}.cubin"], check=True)
+
+
+def run(root, carry):
     device, ctx, name = c.c_int(), P(), c.create_string_buffer(128)
     call("Init", 0)
     call("DeviceGet", c.byref(device), 0)
     call("DeviceGetName", name, len(name), device)
     call("CtxCreate_v2", c.byref(ctx), 0, device)
     try:
-        fs, details = zip(*(image(root/f"{i}.cubin", i) for i in range(4)))
+        which = (0, 0) if carry else range(4)
+        fs, details = zip(*(image(root/f"{i}.cubin", j) for i, j in enumerate(which)))
         out = [allocate(N*8), allocate(N*8)]
         flag = allocate(4)
         call("MemsetD32_v2", flag, 0, c.c_size_t(1))
         report = {"device": name.value.decode(), "n": N, "block": BLOCK,
                   "batch": BATCH, "images": details, "measurements": []}
-        for case, offset in [("add", 0), ("shift_xor", 2)]:
+        cases = [("add_cc", 0)] if carry else [("add", 0), ("shift_xor", 2)]
+        for case, offset in cases:
             for rounds in ROUNDS:
                 wide, pairs, digests = [], [], []
                 for j, seed in enumerate(SEEDS):
@@ -123,13 +156,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--opera", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--carry", action="store_true",
+                        help="compare bench0 with an explicit PTX carry pair")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        for i in range(4):
-            subprocess.run([args.opera, "cubin", HERE/"workers.sator", "--entry",
-                            f"bench{i}", "-o", root/f"{i}.cubin"], check=True)
-        data = run(root)
+        if args.carry:
+            control(args.opera, root)
+        else:
+            for i in range(4):
+                subprocess.run([args.opera, "cubin", HERE/"workers.sator", "--entry",
+                                f"bench{i}", "-o", root/f"{i}.cubin"], check=True)
+        data = run(root, args.carry)
         print(data["images"])
         with args.out.open("x") as stream:
             json.dump(data, stream, indent=1)

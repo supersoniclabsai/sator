@@ -24,7 +24,7 @@ For 513 steps, the launch medians in microseconds were as follows. Each time is 
 | Multiply | 200.076 | 239.132 | 250.216 | 311.210 |
 | Shift and XOR | 176.814 | 176.896 | 205.784 | 205.332 |
 
-The two carry instructions used 23.8% less time than CUDA C++ U64 addition at 513 steps. This result applies to this compiler and this loop. The SATOR workers generate their inputs in registers, use a different loop and store into two output planes. Compare variants **within** each harness. The inline PTX control gives a candidate for further compiler measurements.
+The two carry instructions used 23.8% less time than CUDA C++ U64 addition at 513 steps. This result applies to this compiler and this loop. The SATOR workers generate their inputs in registers, use a different loop and store into two output planes. Compare variants **within** each harness. [Two additional runs](workers.md#control-with-explicit-ptx-carry) replaced the U64 addition in the SATOR worker itself with PTX carry instructions. In that loop U64 still won.
 
 ## Machine instructions
 

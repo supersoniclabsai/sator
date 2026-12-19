@@ -31,3 +31,21 @@ python3 benchmarks/word_width/workers.py --opera target/release/opera --out targ
 The [runner](workers.py) invokes OPERA's cubin emitter for each selected entry and launches the emitted `st_worker_N` function directly via the CUDA driver. Each batch contains ten launches of 262,147 lanes. For each of three seeds, three warmup launches precede twelve timed pairs, alternating which variant runs first. CUDA events bracket the batch in one stream. The report uses the median of 36 batch averages per variant. The timings include launch gaps, work and result stores. They exclude compilation, context creation, host transfers and the reduction that the full entry point would perform after the worker.
 
 After each seed and loop length, the runner compares both full output buffers and checks seven positions against an independent integer implementation. [GpuWordWidth.lean](../../proof/GpuWordWidth.lean) proves both mathematical recurrences by induction for every initial word and iteration count. Execution on this device and the translation to instructions are tested separately.
+
+## Control with explicit PTX carry
+
+To isolate instruction selection, `--carry` compiles only `bench0` and replaces its single packed register addition with adjacent `add.cc.u32` and `addc.u32` instructions. Both versions retain the same input generation, loop, stores, assembler options and launch code. The script checks the expected packing pattern and aborts if that pattern changes. The [carry theorem](../../proof/GpuWordWidth.lean) relates the flag to overflow of the low word. `addCC_chain` proves correctness for any number of iterations.
+
+```sh
+python3 benchmarks/word_width/workers.py --opera target/release/opera --carry --out target/carry.json
+```
+
+The U64 image has the same digest as the original worker. Both control runs produced the same output digests as the other two addition variants for each seed and iteration count. Each variant again used 12 registers and permitted eight blocks per multiprocessor.
+
+| Iterations | U64 (µs) | Pair with PTX carry (µs) | Pair / U64 | Repeat ratio |
+| ---: | ---: | ---: | ---: | ---: |
+| 17 | 5.648 | 6.098 | 1.080 | 1.071 |
+| 129 | 17.082 | 20.979 | 1.228 | 1.227 |
+| 513 | 57.509 | 73.357 | 1.276 | 1.273 |
+
+See the [first run](carry.json) and [independent repeat](carry-repeat.json). The explicit carry recovered most of the cost of a hand-coded comparison. U64 remained faster in this SATOR loop at every measured length. The [CUDA C++ benchmark](README.md) found a different ranking with another loop and memory layout. The results support keeping U64 as the default on this path.
