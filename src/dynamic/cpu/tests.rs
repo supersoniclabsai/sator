@@ -473,6 +473,10 @@ fn with_native(code: &str, check: impl FnOnce(&std::path::Path)) {
     check(&app);
     fs::remove_file(src).unwrap();
     fs::remove_file(app).unwrap();
+    let symbols = dir.join("native.pdb");
+    if symbols.try_exists().unwrap() {
+        fs::remove_file(symbols).unwrap();
+    }
     fs::remove_dir(dir).unwrap();
 }
 

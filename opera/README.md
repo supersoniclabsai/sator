@@ -4,20 +4,37 @@
 
 [compiler.sator](compiler.sator) reads its own source, collects signatures,
 checks names, types and array access, and emits a complete Wasm module.
-The initial `opera bootstrap` compiles the bundled compiler through Rust
-and feeds that executable its original SATOR text. After this step the
-[Node driver](../tools/opera.mjs) passes bytes to the Wasm compiler.
-The module imports nothing. Output paths must be new.
+To build the first generation from source, use Python and Lean 4.36.0.
+No existing OPERA binary, Node installation, Rust toolchain or compiled
+proof files are needed for this step. Output paths must be new.
 
 ```sh
-cargo build --locked --bins
-target/debug/opera bootstrap --verified opera/compiler.sator -o compiler.wasm
+export SATOR_LEAN="$(elan which lean)"
+python3 tools/seed.py opera/compiler.sator -o compiler.wasm
+```
+
+[KernelSeed](../proof/KernelSeed.lean) executes the SATOR compiler on its
+own source in the Lean machine, compares its output with the canonical
+translation, decodes the result and runs the self-host check below.
+`seed_sound` proves that the generated data passes replay and conversion
+to bytes preserves each value. The launcher publishes only an accepted
+module. This route trusts the reviewed Lean reader, interpreter, kernel,
+Lean execution, Python launcher, private staging directory and file I/O.
+
+The [isolated test](../tools/check_lean_seed.py) starts with empty PATH
+and no Wasm, Rust or compiled Lean files in the work directory. It later
+compares the output with the Rust bootstrap and the next generation from
+Node. The Rust route is also available through `opera bootstrap --verified`.
+
+After obtaining `compiler.wasm`, the [Node driver](../tools/opera.mjs)
+passes bytes to the Wasm compiler. The module imports nothing.
+
+```sh
 node tools/opera.mjs compiler.wasm opera/compiler.sator -o second.wasm
 node tools/opera.mjs second.wasm opera/compiler.sator -o third.wasm
 cmp compiler.wasm second.wasm
 cmp second.wasm third.wasm
 node tools/opera.mjs third.wasm opera/wasm.sator -o backend.wasm
-python3 tools/check_self_host.py target/debug/tenet
 ```
 
 Use `--entry NAME` before `-o` to select a function other than `compile`.
@@ -51,8 +68,11 @@ Review the compiler itself separately before running it.
 
 ```sh
 python3 tools/verify.py opera/compiler.sator --self-host --wasm compiler.wasm
-target/debug/tenet verify opera/compiler.sator --self-host --wasm second.wasm
 python3 tools/verify.py opera/wasm.sator --kernel --entry compile --wasm backend.wasm
+cargo build --locked --bins
+target/debug/tenet verify opera/compiler.sator --self-host --wasm second.wasm
+python3 tools/check_lean_seed.py target/debug/opera
+python3 tools/check_self_host.py target/debug/tenet
 python3 tools/check_kernel_host.py target/debug/tenet
 python3 tools/check_replay.py target/debug/tenet
 ```
