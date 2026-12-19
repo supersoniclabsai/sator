@@ -63,7 +63,7 @@ fn rejected(got: Output, expected: &str) {
 #[test]
 fn text_matches_the_cli_and_raw_identity_observes_every_word() {
     for kind in ["F32", "F64"] {
-        let dir = Scratch::new(&format!("tensor-native-{kind}"));
+        let dir = Scratch::new(&format!("tensor-native-identity-{kind}"));
         let source = format!(
             "def _id__u(unused:Tensor({kind},1,1),x:Tensor({kind},2,4)):Tensor({kind},2,4)\nx\nend"
         );
