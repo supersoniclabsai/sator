@@ -2,8 +2,8 @@
 //! immediately. Lazy branches materialize only the chosen operand.
 
 use super::{
-    array, bounded, plan::Storage, signature, storage_words, ty, value_type, Expr, Module, Node,
-    Result, Stmt, Ty, PRIVATE_WORDS,
+    array, bounded, dimensions, plan::Storage, signature, storage_words, ty, value_type, Expr,
+    Module, Node, Result, Size, Stmt, Ty, PRIVATE_WORDS,
 };
 use std::collections::HashMap;
 use std::fmt::{Display, Write};
@@ -84,6 +84,9 @@ fn generate(
     if device {
         w.line("(void)failure;")?;
     }
+    for size in dimensions(f) {
+        w.dimension(size)?;
+    }
     w.block(&f.body)?;
     if device && w.pool != storage.external.len() {
         return Err("CUDA workspace planning mismatch".into());
@@ -141,9 +144,45 @@ impl Writer<'_> {
                 "if ({condition}) {{ failure = {code}u; {exit} }}"
             ))
         } else {
+            let message = match code {
+                2 => "zero divisor",
+                3 => "dimension overflow",
+                _ => return Err("unknown CUDA host failure".into()),
+            };
             self.line(format_args!(
-                "if ({condition}) throw std::runtime_error(\"zero divisor\");"
+                "if ({condition}) throw std::runtime_error(\"{message}\");"
             ))
+        }
+    }
+
+    // Both children must fit before this operation, even under a product
+    // by zero. Their sum and product fit in uint64_t (GpuDimensions.wide_bounds).
+    fn dimension(&mut self, size: &Size) -> Result<String> {
+        match size {
+            Size::Literal(n) => Ok(format!("{n}u")),
+            Size::Parameter(key) => Ok(self.read(key)),
+            Size::Length(key) => {
+                let arg = self.read(key);
+                if self.device {
+                    Ok(format!("{arg}.n"))
+                } else {
+                    self.fail(format_args!("{arg}.size() > UINT32_MAX"), 3)?;
+                    Ok(format!("static_cast<StWord>({arg}.size())"))
+                }
+            }
+            Size::Add(a, b) | Size::Mul(a, b) => {
+                let x = self.dimension(a)?;
+                let y = self.dimension(b)?;
+                let op = if matches!(size, Size::Add(..)) {
+                    "+"
+                } else {
+                    "*"
+                };
+                let wide =
+                    self.temporary(&Ty::U64, format_args!("uint64_t({x}) {op} uint64_t({y})"))?;
+                self.fail(format_args!("{wide} > UINT32_MAX"), 3)?;
+                Ok(format!("static_cast<StWord>({wide})"))
+            }
         }
     }
 

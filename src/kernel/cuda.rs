@@ -2,6 +2,7 @@
 //! all shared storage. Device functions have numeric identities and receive
 //! only value parameters or views with checked indices. See KernelCuda.lean.
 
+use super::dependent::{Bound, Size};
 use super::{Expr, Function, Module, Node, Result, Stmt, Ty};
 use std::collections::BTreeSet;
 use std::fmt::Write;
@@ -168,13 +169,43 @@ fn tuples(out: &mut String) {
     }
 }
 
+// Only arithmetic in a contract adds a runtime obligation. The typed
+// argument and result proofs survive erasure of Fin, Vec and Sigma.
+fn dimensions(f: &Function) -> impl Iterator<Item = &Size> {
+    f.signature
+        .params
+        .iter()
+        .chain([&f.signature.result])
+        .filter_map(|bound| match bound {
+            Some(Bound::Dimension(size @ (Size::Add(..) | Size::Mul(..)))) => Some(size),
+            _ => None,
+        })
+}
+
 impl Module {
+    // Both hosts read the same status word before using any output plane.
+    // Preserve the original runtime for plans with no new device failures.
+    fn worker_runtime(&self, template: &str, plan: &plan::Plan) -> Result<String> {
+        let mut out = template.to_owned();
+        if plan
+            .device
+            .iter()
+            .any(|&id| self.functions[id].signature.computed())
+        {
+            let pos = out
+                .find("    if (failure != 0u)")
+                .ok_or("missing CUDA status decoder")?;
+            out.insert_str(
+                pos,
+                "    if (failure == 3u) throw std::runtime_error(\"device dimension overflow\");\n",
+            );
+        }
+        Ok(out)
+    }
+
     fn gpu_entry(&self, entry: &str) -> Result<usize> {
         if self.has_nat {
             return Err("Nat is outside the fixed-width GPU profile".into());
-        }
-        if self.functions.iter().any(|f| f.signature.computed()) {
-            return Err("computed dimensions require checked arithmetic unavailable on GPU".into());
         }
         let id = self.entry(entry)?;
         let f = &self.functions[id];
@@ -195,7 +226,7 @@ impl Module {
     fn cuda_lowered(&self, id: usize) -> Result<String> {
         let f = &self.functions[id];
         let plan = plan::build(self, id)?;
-        let mut out = String::from(include_str!("cuda/runtime.cuh"));
+        let mut out = self.worker_runtime(include_str!("cuda/runtime.cuh"), &plan)?;
         if self.has_u64 {
             out.push_str(include_str!("cuda/wide.cuh"));
             out.push_str(include_str!("cuda/reduce64.cuh"));

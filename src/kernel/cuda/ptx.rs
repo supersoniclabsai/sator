@@ -1,6 +1,9 @@
 //! Direct lowering of checked parallel workers to PTX 7.0.
 //! Bounds and publication model in proof/{WorkerPtx,KernelCuda,DeviceFlow}.lean.
-use super::{array, bounded, fields, plan, Expr, Module, Node, Result, Stmt, Ty, PRIVATE_WORDS};
+use super::{
+    array, bounded, dimensions, fields, plan, Expr, Module, Node, Result, Size, Stmt, Ty,
+    PRIVATE_WORDS,
+};
 use std::collections::HashMap;
 use std::fmt::{Display, Write};
 
@@ -113,6 +116,7 @@ struct Emitter<'m> {
     nesting: usize,
     depth: usize,
     compaction: compact::Analysis,
+    checks_dimensions: bool,
 }
 
 impl Module {
@@ -182,6 +186,7 @@ impl<'m> Emitter<'m> {
             nesting: 0,
             depth: 0,
             compaction: compact::Analysis::default(),
+            checks_dimensions: false,
         }
     }
 
@@ -293,6 +298,10 @@ impl<'m> Emitter<'m> {
         }
         out.push_str(&self.body);
         out.push_str(EPILOGUE);
+        if self.checks_dimensions {
+            out.push_str("DIMENSION_OVERFLOW:\n  red.global.max.u32 [%status], 3;\n  ret;\n");
+        }
+        out.push_str("}\n");
         self.compaction.finish()
     }
 }
@@ -322,5 +331,4 @@ INVALID_INDEX:
 ZERO_DIVISOR:
   red.global.max.u32 [%status], 2;
   ret;
-}
 ";
