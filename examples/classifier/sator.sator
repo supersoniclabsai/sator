@@ -1,0 +1,7 @@
+build do
+  name "classifier"
+  source "main.sator"
+  entry :classify
+  verify
+  emit :binary, :wasm, :ptx, :proof
+end
