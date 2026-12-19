@@ -1,0 +1,369 @@
+require "frontend"
+
+# One arena holds the node count, a sticky error flag, 32,768 triples and
+# a 65,536-slot interning table. IDs 0 and 1 are the two Boolean constants.
+# A hit requires all three fields to match, independent of hash collisions.
+kernel def rtlIntern(kind: U32, a: U32, b: U32, pool: Mut(U32)): U32
+  slot = ((a * 2654435761) ^ (b * 2246822519) ^ (kind * 3266489917)) >> 16
+  for probe in 0...256
+    at = 2 + 3 * 32768 + ((slot + probe) & 65535)
+    id = pool[at]
+    if id == 0
+      next = pool[0]
+      if next == 32768
+        break
+      end
+      pool[0] = next + 1
+      pool[at] = next
+      pool[2 + 3 * next] = kind
+      pool[3 + 3 * next] = a
+      pool[4 + 3 * next] = b
+      return next
+    end
+    j = 2 + 3 * id
+    if pool[j] == kind && pool[j + 1] == a && pool[j + 2] == b
+      return id
+    end
+  end
+  pool[1] = 1
+  return 0
+end
+
+kernel def rtlNot(x: U32, pool: Mut(U32)): U32
+  if x < 2
+    return 1 - x
+  end
+  if pool[2 + 3 * x] == 3
+    return pool[3 + 3 * x]
+  end
+  return rtlIntern(3, x, 0, pool)
+end
+
+# 4 = AND, 5 = OR, 6 = XOR. The smaller ID is first. A NOT must have
+# been created after its input, so only b can be the complement of a.
+kernel def rtlGate(kind: U32, x: U32, y: U32, pool: Mut(U32)): U32
+  a = min(x, y)
+  b = max(x, y)
+  if a == b
+    return select(kind == 6, 0, a)
+  end
+  if a == 0
+    return select(kind == 4, 0, b)
+  end
+  if a == 1
+    if kind == 6
+      return rtlNot(b, pool)
+    end
+    return select(kind == 4, b, 1)
+  end
+  if pool[2 + 3 * b] == 3 && pool[3 + 3 * b] == a
+    return select(kind == 4, 0, 1)
+  end
+  return rtlIntern(kind, a, b, pool)
+end
+
+kernel def rtlMux(c: U32, y: U32, n: U32, pool: Mut(U32)): U32
+  if c == 0 || y == n
+    return n
+  end
+  if c == 1
+    return y
+  end
+  t = rtlGate(4, c, y, pool)
+  f = rtlGate(4, rtlNot(c, pool), n, pool)
+  return rtlGate(5, t, f, pool)
+end
+
+kernel def rtlAdd(a: U32, b: U32, carry: U32, pool: Mut(U32)): Tuple(U32, U32)
+  parity = rtlGate(6, a, b, pool)
+  sum = rtlGate(6, parity, carry, pool)
+  generate = rtlGate(4, a, b, pool)
+  propagate = rtlGate(4, parity, carry, pool)
+  return pack(sum, rtlGate(5, generate, propagate, pool))
+end
+
+# Add one gated, shifted row at a time, discarding carries past bit 31.
+kernel def rtlMultiply(a: U32, b: U32, dst: U32, ids: Mut(U32), pool: Mut(U32)): Unit
+  for shift in 0...32
+    enabled = ids[b + shift]
+    if enabled != 0
+      carry = 0
+      for j in shift...32
+        part = rtlGate(4, ids[a + j - shift], enabled, pool)
+        pair = rtlAdd(ids[dst + j], part, carry, pool)
+        ids[dst + j] = pair.0
+        carry = pair.1
+      end
+    end
+  end
+end
+
+# A + ~B + 1 gives both the low word of A - B and the predicate A >= B.
+kernel def rtlArithmetic(op: U32, a: U32, b: U32, dst: U32, ids: Mut(U32), pool: Mut(U32)): Unit
+  reverse = op == ">" || op == "<="
+  x = select(reverse, b, a)
+  y = select(reverse, a, b)
+  carry = select(op == "+", 0, 1)
+  for j in 0...32
+    right = ids[y + j]
+    if op != "+"
+      right = rtlNot(right, pool)
+    end
+    pair = rtlAdd(ids[x + j], right, carry, pool)
+    ids[dst + j] = pair.0
+    carry = pair.1
+  end
+  if op != "+" && op != "-"
+    ids[dst] = select(op == "<" || op == ">", rtlNot(carry, pool), carry)
+  end
+end
+
+kernel def rtlExpand(ir: Array(U32), i: U32, ids: Mut(U32), pool: Mut(U32)): Unit
+  p = 2 + 5 * i
+  width = ir[p]
+  op = ir[p + 1]
+  value = ir[p + 2]
+  a = 32 * value
+  b = 32 * ir[p + 3]
+  c = 32 * ir[p + 4]
+  dst = 32 * i
+  if op == "==" || op == "!="
+    different = 0
+    for j in 0...ir[2 + 5 * value]
+      bit = rtlGate(6, ids[a + j], ids[b + j], pool)
+      different = rtlGate(5, different, bit, pool)
+    end
+    ids[dst] = select(op == "==", rtlNot(different, pool), different)
+    return
+  end
+  if op == "*"
+    rtlMultiply(a, b, dst, ids, pool)
+    return
+  end
+  if op == "+" || op == "-" || op == "<" || op == "<=" || op == ">" || op == ">="
+    rtlArithmetic(op, a, b, dst, ids, pool)
+    return
+  end
+  for j in 0...width
+    if op == "pin"
+      ids[dst + j] = rtlIntern(2, a + j, 0, pool)
+      continue
+    end
+    if op == "imm"
+      ids[dst + j] = (value >> j) & 1
+      continue
+    end
+    if op == "?"
+      ids[dst + j] = rtlMux(ids[a], ids[b + j], ids[c + j], pool)
+      continue
+    end
+    kind = select(op == "&", 4, select(op == "|", 5, 6))
+    ids[dst + j] = rtlGate(kind, ids[a + j], ids[b + j], pool)
+  end
+end
+
+# Mark whole values before expanding bits. Unused declarations must still
+# parse and typecheck, but need no gates.
+kernel def rtlReachable(ir: Array(U32)): Array(U32)
+  live = buffer(ir[0], 0)
+  live[ir[1]] = 1
+  i = ir[0]
+  while i > 0
+    i = i - 1
+    p = 2 + 5 * i
+    op = ir[p + 1]
+    if live[i] != 0 && op != "pin" && op != "imm"
+      live[ir[p + 2]] = 1
+      live[ir[p + 3]] = 1
+      if op == "?"
+        live[ir[p + 4]] = 1
+      end
+    end
+  end
+  return live
+end
+
+kernel def rtlCompact(ids: Array(U32), base: U32, width: U32, pool: Array(U32)): Array(U32)
+  # Mark live bits backwards, including tied zero and one when needed.
+  map = buffer(pool[0], 0)
+  for j in 0...width
+    map[ids[base + j]] = 1
+  end
+  count = width
+  i = pool[0]
+  while i > 0
+    i = i - 1
+    if map[i] != 0
+      count = count + 1
+      p = 2 + 3 * i
+      if pool[p] >= 3
+        map[pool[p + 1]] = 1
+      end
+      if pool[p] >= 4
+        map[pool[p + 2]] = 1
+      end
+    end
+  end
+  if count > 4096
+    return buffer(0, 0)
+  end
+  # Convert each live mark to a dense ID once its fan-ins have moved.
+  net = buffer(3 * count, 0)
+  next = 0
+  for old in 0...pool[0]
+    if map[old] != 0
+      p = 2 + 3 * old
+      kind = pool[p]
+      a = pool[p + 1]
+      b = pool[p + 2]
+      net[3 * next] = kind
+      net[3 * next + 1] = select(kind >= 3, map[a], a)
+      net[3 * next + 2] = select(kind >= 4, map[b], 0)
+      map[old] = next
+      next = next + 1
+    end
+  end
+  for j in 0...width
+    net[3 * next] = 7
+    net[3 * next + 1] = map[ids[base + j]]
+    net[3 * next + 2] = j
+    next = next + 1
+  end
+  return net
+end
+
+# The public result is [kind, lhs, rhs] triples, with terminal output pins.
+# An invalid or unsupported source produces no nodes.
+kernel def synthesize(src: Array(U32)): Array(U32)
+  ir = rtlParse(src)
+  if len(ir) == 0
+    return buffer(0, 0)
+  end
+  live = rtlReachable(ir)
+  ids = buffer(ir[0] * 32, 0)
+  pool = buffer(2 + 3 * 32768 + 65536, 0)
+  pool[0] = 2
+  pool[5] = 1
+  for i in 0...ir[0]
+    if live[i] != 0
+      rtlExpand(ir, i, ids, pool)
+      if pool[1] != 0
+        return buffer(0, 0)
+      end
+    end
+  end
+  return rtlCompact(ids, 32 * ir[1], ir[2 + 5 * ir[1]], pool)
+end
+
+# Evaluate a checked graph in topological order. Each used slot has been
+# written before being read, so exhaustive replay can reuse one buffer.
+kernel def rtlInterpret(net: Array(U32), x: U64, w: U64, stride: U32, state: Mut(U32)): U64
+  result = 0u64
+  for i in 0...len(net) / 3
+    kind = net[3 * i]
+    a = net[3 * i + 1]
+    b = net[3 * i + 2]
+    if kind < 2
+      state[i] = kind
+      continue
+    end
+    if kind == 2
+      port = select(a < stride, x, w)
+      state[i] = U32((port >> (a % stride)) & 1u64)
+      continue
+    end
+    u = state[a]
+    if kind == 7
+      result = result | (U64(u) << b)
+      continue
+    end
+    if kind == 3
+      state[i] = 1 - u
+    else
+      v = state[b]
+      state[i] = select(kind == 4, u & v, select(kind == 5, u | v, u ^ v))
+    end
+  end
+  return result
+end
+
+# A composed row has 64 bits per input and seven terminal output bits.
+# The caller validates its links before requesting evaluation.
+kernel def rtlBitEval(net: Array(U32), x: U64, w: U64): U64
+  state = buffer(len(net) / 3, 0)
+  return rtlInterpret(net, x, w, 64, state)
+end
+
+kernel def rtlCellLinks(net: Array(U32), width: U32): Bool
+  n = len(net) / 3
+  if n <= 32 || n > 4096 || len(net) != n * 3
+    return false
+  end
+  drivers = n - 32
+  live = buffer(drivers, 0)
+  pins = buffer(64, 0)
+  for bit in 0...32
+    p = 3 * (drivers + bit)
+    if net[p] != 7 || net[p + 1] >= drivers || net[p + 2] != bit
+      return false
+    end
+    live[net[p + 1]] = 1
+  end
+  i = drivers
+  while i > 0
+    i = i - 1
+    k = net[3 * i]
+    a = net[3 * i + 1]
+    b = net[3 * i + 2]
+    if live[i] == 0 || k >= 7 || (k < 2 && a != 0) || (k < 4 && b != 0)
+      return false
+    end
+    if k == 2
+      if a >= 64 || a % 32 >= width || pins[a] != 0
+        return false
+      end
+      pins[a] = 1
+    end
+    if k >= 3
+      if a >= i
+        return false
+      end
+      live[a] = 1
+    end
+    if k >= 4
+      if b >= i
+        return false
+      end
+      live[b] = 1
+    end
+  end
+  return true
+end
+
+# The hardware cells have two 32-bit inputs with 4 or 6 live bits each.
+# Exhaust all legal pairs and compare all outputs, including the high zeros.
+kernel def rtlValidateCell(net: Array(U32), matches: Bool): Bool
+  width = select(matches, 4, 6)
+  if !rtlCellLinks(net, width)
+    return false
+  end
+  state = buffer(len(net) / 3, 0)
+  limit = 1 << width
+  for x in 0...limit
+    for w in 0...limit
+      target = x + w
+      if matches
+        target = 0
+        for j in 0...4
+          if ((x >> j) & 1) == ((w >> j) & 1)
+            target = target + 1
+          end
+        end
+      end
+      if rtlInterpret(net, U64(x), U64(w), 32, state) != U64(target)
+        return false
+      end
+    end
+  end
+  return true
+end

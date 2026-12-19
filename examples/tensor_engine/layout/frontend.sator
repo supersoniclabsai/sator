@@ -1,0 +1,277 @@
+# Accept the combinational Verilog grammar emitted by src/emit.rs.
+# Tokens have two words, kind and optional payload. Zero signals failure.
+
+kernel def rtlChar(c: U32): Bool
+  return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || c == "_"
+end
+
+kernel def rtlDigit(c: U32): Bool
+  return c >= "0" && c <= "9"
+end
+
+kernel def rtlPack(src: Array(U32), start: U32, count: U32): U32
+  value = 0
+  for i in start...start + count
+    value = (value << 8) | src[i]
+  end
+  return value
+end
+
+kernel def rtlDecimal(src: Array(U32), lo: U32, hi: U32): Tuple(Bool, U32)
+  if lo >= hi || hi - lo > 10 || (hi - lo > 1 && src[lo] == "0")
+    return pack(false, 0)
+  end
+  value = 0
+  for i in lo...hi
+    d = src[i] - "0"
+    if d > 9 || value > 429496729 || (value == 429496729 && d > 5)
+      return pack(false, 0)
+    end
+    value = value * 10 + d
+  end
+  return pack(true, value)
+end
+
+kernel def rtlKeyword(src: Array(U32), p: U32, size: U32): U32
+  if size >= 4 && size <= 258 && rtlPack(src, p, 3) == "st_"
+    return "name"
+  end
+  if size < 3 || size > 9
+    return 0
+  end
+  head = rtlPack(src, p, min(size, 4))
+  if (size == 3 && head == "out") || (size == 4 && head == "wire")
+    return head
+  end
+  if size == 5 && head == "inpu" && src[p + 4] == "t"
+    return "in"
+  end
+  if size == 6
+    tail = rtlPack(src, p + 4, 2)
+    if head == "modu" && tail == "le"
+      return "mod"
+    end
+    if head == "outp" && tail == "ut"
+      return "port"
+    end
+    if head == "assi" && tail == "gn"
+      return "set"
+    end
+  end
+  if size == 9 && head == "endm" && rtlPack(src, p + 4, 4) == "odul" && src[p + 8] == "e"
+    return "end"
+  end
+  return 0
+end
+
+kernel def rtlLex(src: Array(U32)): Array(U32)
+  n = len(src)
+  if n == 0 || n > 131072
+    return buffer(0, 0)
+  end
+  for i in 0...n
+    c = src[i]
+    if c > 126 || (c < 32 && c != 9 && c != 10 && c != 13)
+      return buffer(0, 0)
+    end
+  end
+  # The longest parser lookahead fits in the zero padding after EOF.
+  tokens = buffer(n * 2 + 32, 0)
+  p = 0
+  used = 0
+  while p < n
+    c = src[p]
+    if c <= 32
+      p = p + 1
+      continue
+    end
+    tag = 0
+    payload = 0
+    start = p
+    p = p + 1
+    if rtlChar(c)
+      while p < n && (rtlChar(src[p]) || rtlDigit(src[p]))
+        p = p + 1
+      end
+      if c == "v"
+        id = rtlDecimal(src, start + 1, p)
+        if !id.0 || id.1 >= 4096
+          return buffer(0, 0)
+        end
+        tag = "id"
+        payload = id.1
+      else
+        tag = rtlKeyword(src, start, p - start)
+      end
+    else
+      if rtlDigit(c)
+        if start + 4 <= n && rtlPack(src, start, 4) == "32'd"
+          tag = "word"
+          p = start + 4
+        else
+          if start + 3 <= n && rtlPack(src, start, 3) == "1'b"
+            tag = "bit"
+            p = start + 3
+          else
+            return buffer(0, 0)
+          end
+        end
+        first = p
+        while p < n && rtlDigit(src[p])
+          p = p + 1
+        end
+        number = rtlDecimal(src, first, p)
+        if !number.0 || (tag == "bit" && number.1 > 1)
+          return buffer(0, 0)
+        end
+        payload = number.1
+      else
+        if c == "["
+          if start + 6 > n || rtlPack(src, start, 4) != "[31:" || rtlPack(src, start + 4, 2) != "0]"
+            return buffer(0, 0)
+          end
+          tag = "wide"
+          p = start + 6
+        else
+          tag = c
+          if (c == "=" || c == "!" || c == "<" || c == ">") && p < n && src[p] == "="
+            tag = (c << 8) | "="
+            p = p + 1
+          end
+        end
+      end
+    end
+    if tag == 0
+      return buffer(0, 0)
+    end
+    tokens[used] = tag
+    tokens[used + 1] = payload
+    used = used + 2
+  end
+  tokens[used] = 1
+  return tokens
+end
+
+# Two header words (number of values, result ID), then five words per
+# value (width, operator, A, B, C). A pin uses A for its port index.
+kernel def rtlBinaryWidth(op: U32, width: U32): U32
+  if op == "&" || op == "|" || op == "^"
+    return width
+  end
+  if op == "==" || op == "!="
+    return 1
+  end
+  if width == 32
+    if op == "+" || op == "-" || op == "*"
+      return 32
+    end
+    if op == "<" || op == "<=" || op == ">" || op == ">="
+      return 1
+    end
+  end
+  return 0
+end
+
+kernel def rtlRhs(t: Array(U32), ir: Mut(U32), p: U32, id: U32, width: U32): U32
+  dst = 2 + id * 5
+  ir[dst] = width
+  if t[p] == "word" || t[p] == "bit"
+    if width != select(t[p] == "word", 32, 1) || t[p + 2] != ";"
+      return 0
+    end
+    ir[dst + 1] = "imm"
+    ir[dst + 2] = t[p + 1]
+    return p + 4
+  end
+  op = t[p + 2]
+  a = t[p + 1]
+  b = t[p + 5]
+  if t[p] != "id" || t[p + 4] != "id" || a >= id || b >= id
+    return 0
+  end
+  ir[dst + 1] = op
+  ir[dst + 2] = a
+  ir[dst + 3] = b
+  x = ir[2 + 5 * a]
+  y = ir[2 + 5 * b]
+  if op == "?"
+    c = t[p + 9]
+    if t[p + 6] != ":" || t[p + 8] != "id" || c >= id || t[p + 10] != ";"
+      return 0
+    end
+    if x != 1 || y != width || ir[2 + 5 * c] != width
+      return 0
+    end
+    ir[dst + 4] = c
+    return p + 12
+  end
+  if x != y || rtlBinaryWidth(op, x) != width || t[p + 6] != ";"
+    return 0
+  end
+  return p + 8
+end
+
+kernel def rtlParse(src: Array(U32)): Array(U32)
+  t = rtlLex(src)
+  if len(t) == 0 || t[0] != "mod" || t[2] != "name" || t[4] != "("
+    return buffer(0, 0)
+  end
+  ir = buffer(2 + 4096 * 5, 0)
+  p = 6
+  count = 0
+  while t[p] == "in"
+    if count == 4096 || t[p + 2] != "wire"
+      return buffer(0, 0)
+    end
+    width = select(t[p + 4] == "wide", 32, 1)
+    p = p + select(width == 32, 6, 4)
+    if t[p] != "id" || t[p + 1] != count || t[p + 2] != ","
+      return buffer(0, 0)
+    end
+    ir[2 + 5 * count] = width
+    ir[3 + 5 * count] = "pin"
+    ir[4 + 5 * count] = count
+    count = count + 1
+    p = p + 4
+  end
+  if t[p] != "port" || t[p + 2] != "wire"
+    return buffer(0, 0)
+  end
+  outputWidth = select(t[p + 4] == "wide", 32, 1)
+  p = p + select(outputWidth == 32, 6, 4)
+  if t[p] != "out" || t[p + 2] != ")" || t[p + 4] != ";"
+    return buffer(0, 0)
+  end
+  p = p + 6
+  while t[p] == "wire"
+    if count == 4096
+      return buffer(0, 0)
+    end
+    width = select(t[p + 2] == "wide", 32, 1)
+    p = p + select(width == 32, 4, 2)
+    if t[p] != "id" || t[p + 1] != count || t[p + 2] != ";" || t[p + 4] != "set"
+      return buffer(0, 0)
+    end
+    if t[p + 6] != "id" || t[p + 7] != count || t[p + 8] != "="
+      return buffer(0, 0)
+    end
+    p = rtlRhs(t, ir, p + 10, count, width)
+    if p == 0
+      return buffer(0, 0)
+    end
+    count = count + 1
+  end
+  if t[p] != "set" || t[p + 2] != "out" || t[p + 4] != "=" || t[p + 6] != "id"
+    return buffer(0, 0)
+  end
+  result = t[p + 7]
+  if t[p + 8] != ";" || t[p + 10] != "end" || t[p + 12] != 1
+    return buffer(0, 0)
+  end
+  if result >= count || ir[2 + 5 * result] != outputWidth
+    return buffer(0, 0)
+  end
+  ir[0] = count
+  ir[1] = result
+  return ir
+end
