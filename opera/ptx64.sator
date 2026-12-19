@@ -1,0 +1,782 @@
+# Translate the closed lower64 Wasm dialect to PTX 7.0. The verified
+# launcher checks the intermediate image as well as the final bytes.
+# Cursor: position, failure flag, next branch label, local count.
+kernel def take_byte(src: Array(U32), cur: Mut(U32)): U32
+  i = cur[0]
+  if i >= len(src) || src[i] > 255
+    cur[1] = 1
+    return 0
+  end
+  cur[0] = i + 1
+  return src[i]
+end
+
+kernel def number(src: Array(U32), cur: Mut(U32), signed: Bool): U32
+  n = 0
+  for j in 0...5
+    b = take_byte(src, cur)
+    if j == 4 && b > 15 && (!signed || b < 120)
+      cur[1] = 1
+    end
+    n = n | ((b & 127) << (7 * j))
+    if b < 128
+      if signed && j < 4 && b >= 64
+        return n | (0xffffffff << (7 * (j + 1)))
+      end
+      return n
+    end
+  end
+  cur[1] = 1
+  return 0
+end
+
+kernel def section_end(src: Array(U32), cur: Mut(U32), id: U32): U32
+  if take_byte(src, cur) != id
+    cur[1] = 1
+  end
+  size = number(src, cur, false)
+  if size > len(src) - cur[0]
+    cur[1] = 1
+  end
+  return cur[0] + size
+end
+
+kernel def valid_tag(tag: U32): Bool
+  return tag == 127 || tag == 124
+end
+
+kernel def signature(out: Mut(U32), id: U32, count: U32): Unit
+  # .func (.reg .b64 %r) f{id}(
+  triple(out, ".fun", "c (.", "reg ")
+  triple(out, ".b64", " %r)", " f")
+  decimal(out, id)
+  text(out, "(")
+  for i in 0...count
+    if i != 0
+      put(out, ",")
+    end
+    # .reg .b64 %a{i}
+    triple(out, ".reg", " .b6", "4 %a")
+    decimal(out, i)
+  end
+  put(out, ")")
+end
+
+kernel def invoke(out: Mut(U32), id: U32, base: U32, n: U32): Unit
+  # call (%rv), f{id}, (
+  triple(out, "call", " (%r", "v), ")
+  text(out, "f")
+  decimal(out, id)
+  text(out, ", (")
+  for i in 0...n
+    if i != 0
+      put(out, ",")
+    end
+    text(out, "%s")
+    decimal(out, base + i)
+  end
+  text(out, ")")
+  terminate(out)
+end
+
+kernel def nibble(out: Mut(U32), v: U32): Unit
+  put(out, select(v < 10, v + 48, v + 87))
+end
+
+kernel def immediate(out: Mut(U32), src: Array(U32), cur: Mut(U32), op: U32, sp: U32): Unit
+  # mov.b64 %s{sp},
+  triple(out, "mov.", "b64 ", "%s")
+  decimal(out, sp)
+  text(out, ", ")
+  if op == 68
+    text(out, "0x")
+    for j in 0...8
+      i = cur[0] + 7 - j
+      if i >= len(src) || src[i] > 255
+        cur[1] = 1
+        return
+      end
+      nibble(out, src[i] >> 4)
+      nibble(out, src[i] & 15)
+    end
+    cur[0] = cur[0] + 8
+  else
+    val = number(src, cur, true)
+    if op == 66 && val != 32
+      cur[1] = 1
+    end
+    decimal(out, val)
+  end
+  terminate(out)
+end
+
+# A word is zero extended. Doubles and i64 intermediates use all 64 bits.
+kernel def unary(out: Mut(U32), op: U32, dst: U32): Unit
+  if op == 0x45
+    # setp.eq.u64 %p, %s{dst}, 0;
+    triple(out, "setp", ".eq.", "u64 ")
+    pair(out, "%p, ", "%s")
+    decimal(out, dst)
+    text(out, ", 0")
+    terminate(out)
+    # selp.b64 %s{dst}, 1, 0, %p;
+    triple(out, "selp", ".b64", " %s")
+    decimal(out, dst)
+    triple(out, ", 1,", " 0, ", "%p")
+    terminate(out)
+  end
+  if op == 0x99
+    # abs.f64 %s{dst}, %s{dst};
+    triple(out, "abs.", "f64 ", "%s")
+    decimal(out, dst)
+    text(out, ", %s")
+    decimal(out, dst)
+    terminate(out)
+  end
+  if op == 0x9a
+    # neg.f64 %s{dst}, %s{dst};
+    triple(out, "neg.", "f64 ", "%s")
+    decimal(out, dst)
+    text(out, ", %s")
+    decimal(out, dst)
+    terminate(out)
+  end
+  if op == 0x9f
+    # sqrt.rn.f64 %s{dst}, %s{dst};
+    triple(out, "sqrt", ".rn.", "f64 ")
+    text(out, "%s")
+    decimal(out, dst)
+    text(out, ", %s")
+    decimal(out, dst)
+    terminate(out)
+  end
+  if op == 0xb8
+    # cvt.rn.f64.u64 %s{dst}, %s{dst};
+    triple(out, "cvt.", "rn.f", "64.u")
+    pair(out, "64 %", "s")
+    decimal(out, dst)
+    text(out, ", %s")
+    decimal(out, dst)
+    terminate(out)
+  end
+  if op == 0xa7
+    # and.b64 %s{dst}, %s{dst}, 4294967295;
+    triple(out, "and.", "b64 ", "%s")
+    decimal(out, dst)
+    text(out, ", %s")
+    decimal(out, dst)
+    triple(out, ", 42", "9496", "7295")
+    terminate(out)
+  end
+  if op == 0xfc
+    # Saturation handles unordered, negative and overflowing inputs.
+    # setp.gt.f64 %p, %s{dst}, 0d0000000000000000;
+    triple(out, "setp", ".gt.", "f64 ")
+    pair(out, "%p, ", "%s")
+    decimal(out, dst)
+    triple(out, ", 0d", "0000", "0000")
+    pair(out, "0000", "0000")
+    terminate(out)
+    # selp.b64 %s{dst}, %s{dst}, 0, %p;
+    triple(out, "selp", ".b64", " %s")
+    decimal(out, dst)
+    text(out, ", %s")
+    decimal(out, dst)
+    pair(out, ", 0,", " %p")
+    terminate(out)
+    # min.f64 %s{dst}, %s{dst}, 0d41efffffffe00000;
+    triple(out, "min.", "f64 ", "%s")
+    decimal(out, dst)
+    text(out, ", %s")
+    decimal(out, dst)
+    triple(out, ", 0d", "41ef", "ffff")
+    pair(out, "ffe0", "0000")
+    terminate(out)
+    # cvt.rzi.u64.f64 %s{dst}, %s{dst};
+    triple(out, "cvt.", "rzi.", "u64.")
+    pair(out, "f64 ", "%s")
+    decimal(out, dst)
+    text(out, ", %s")
+    decimal(out, dst)
+    terminate(out)
+  end
+end
+
+kernel def compare(out: Mut(U32), op: U32, dst: U32): Unit
+  pair(out, "setp", ".")
+  if op == 0x46 || op == 0x61
+    text(out, "eq")
+  end
+  if op == 0x47 || op == 0x62
+    text(out, select(op == 0x62, "neu", "ne"))
+  end
+  if op == 0x49 || op == 0x63
+    text(out, "lt")
+  end
+  if op == 0x4b || op == 0x64
+    text(out, "gt")
+  end
+  if op == 0x4d || op == 0x65
+    text(out, "le")
+  end
+  if op == 0x4f || op == 0x66
+    text(out, "ge")
+  end
+  text(out, select(op >= 0x61, ".f64", ".u64"))
+  #  %p, %s{dst}, %s{dst + 1};
+  pair(out, " %p,", " %s")
+  decimal(out, dst)
+  text(out, ", %s")
+  decimal(out, dst + 1)
+  terminate(out)
+  # selp.b64 %s{dst}, 1, 0, %p;
+  triple(out, "selp", ".b64", " %s")
+  decimal(out, dst)
+  triple(out, ", 1,", " 0, ", "%p")
+  terminate(out)
+end
+
+kernel def binary_op(out: Mut(U32), op: U32, dst: U32): Bool
+  if op == 0x46 || op == 0x47 || op == 0x49 || op == 0x4b || op == 0x4d || op == 0x4f || (op >= 0x61 && op <= 0x66)
+    compare(out, op, dst)
+    return true
+  end
+  if op >= 0xa0 && op <= 0xa3
+    text(out, select(op == 0xa0, "add", select(op == 0xa1, "sub", select(op == 0xa2, "mul", "div"))))
+    # .rn.f64 %s{dst}, %s{dst}, %s{dst + 1};
+    triple(out, ".rn.", "f64 ", "%s")
+    decimal(out, dst)
+    text(out, ", %s")
+    decimal(out, dst)
+    text(out, ", %s")
+    decimal(out, dst + 1)
+    terminate(out)
+    return true
+  end
+  if op == 0x84
+    # or.b64 %s{dst}, %s{dst}, %s{dst + 1};
+    triple(out, "or.b", "64 %", "s")
+    decimal(out, dst)
+    text(out, ", %s")
+    decimal(out, dst)
+    text(out, ", %s")
+    decimal(out, dst + 1)
+    terminate(out)
+    return true
+  end
+  if op == 0x86 || op == 0x88
+    # cvt.u32.u64 %u, %s{dst + 1};
+    triple(out, "cvt.", "u32.", "u64 ")
+    pair(out, "%u, ", "%s")
+    decimal(out, dst + 1)
+    terminate(out)
+    # and.b32 %u, %u, 63;
+    triple(out, "and.", "b32 ", "%u, ")
+    pair(out, "%u, ", "63")
+    terminate(out)
+    pair(out, select(op == 0x86, "shl.", "shr."), select(op == 0x86, "b64", "u64"))
+    #  %s{dst}, %s{dst}, %u;
+    text(out, " %s")
+    decimal(out, dst)
+    text(out, ", %s")
+    decimal(out, dst)
+    text(out, ", %u")
+    terminate(out)
+    return true
+  end
+  if op < 0x6a || op > 0x73 || op == 0x6d || op == 0x6f
+    return false
+  end
+  # cvt.u32.u64 %u, %s{dst};
+  triple(out, "cvt.", "u32.", "u64 ")
+  pair(out, "%u, ", "%s")
+  decimal(out, dst)
+  terminate(out)
+  # cvt.u32.u64 %v, %s{dst + 1};
+  triple(out, "cvt.", "u32.", "u64 ")
+  pair(out, "%v, ", "%s")
+  decimal(out, dst + 1)
+  terminate(out)
+  if op <= 0x6c
+    text(out, select(op == 0x6a, "add", select(op == 0x6b, "sub", "mul")))
+    if op == 0x6c
+      text(out, ".lo")
+    end
+    text(out, ".u32")
+  else
+    if op <= 0x70
+      # setp.eq.u32 %p, %v, 0;
+      triple(out, "setp", ".eq.", "u32 ")
+      triple(out, "%p, ", "%v, ", "0")
+      terminate(out)
+      pair(out, "@%p ", "trap")
+      terminate(out)
+      pair(out, select(op == 0x6e, "div", "rem"), ".u32")
+    else
+      pair(out, select(op == 0x71, "and", select(op == 0x72, "or", "xor")), ".b32")
+    end
+  end
+  triple(out, " %u,", " %u,", " %v")
+  terminate(out)
+  # cvt.u64.u32 %s{dst}, %u;
+  triple(out, "cvt.", "u64.", "u32 ")
+  text(out, "%s")
+  decimal(out, dst)
+  text(out, ", %u")
+  terminate(out)
+  return true
+end
+
+# Walk both arms, reserving the same destination register for either result.
+# Stack positions below floor are live in the enclosing block.
+kernel def body(out: Mut(U32), src: Array(U32), cur: Mut(U32), arity: Array(U32), floor: U32, results: U32, depth: U32): U32
+  if depth >= 256
+    return 0
+  end
+  sp = floor
+  while cur[0] < len(src) && cur[1] == 0 && out[0] < 1040000
+    op = take_byte(src, cur)
+    if op == 5 || op == 11
+      return select(sp == floor + results, op, 0)
+    end
+    if op == 4
+      if sp == floor
+        return 0
+      end
+      sp = sp - 1
+      tag = take_byte(src, cur)
+      if tag != 64 && !valid_tag(tag)
+        return 0
+      end
+      n = select(tag == 64, 0, 1)
+      label = cur[2]
+      cur[2] = label + 1
+      # setp.eq.u64 %p, %s{sp}, 0;
+      triple(out, "setp", ".eq.", "u64 ")
+      pair(out, "%p, ", "%s")
+      decimal(out, sp)
+      text(out, ", 0")
+      terminate(out)
+      # @%p bra N{label};
+      triple(out, "@%p ", "bra ", "N")
+      decimal(out, label)
+      terminate(out)
+      stop = body(out, src, cur, arity, sp, n, depth + 1)
+      if stop == 5
+        pair(out, "bra ", "E")
+        decimal(out, label)
+        terminate(out)
+        text(out, "N")
+        decimal(out, label)
+        text(out, ":")
+        line(out)
+        if body(out, src, cur, arity, sp, n, depth + 1) != 11
+          return 0
+        end
+      else
+        if n != 0 || stop != 11
+          return 0
+        end
+        pair(out, "bra ", "E")
+        decimal(out, label)
+        terminate(out)
+        text(out, "N")
+        decimal(out, label)
+        text(out, ":")
+        line(out)
+      end
+      text(out, "E")
+      decimal(out, label)
+      text(out, ":")
+      line(out)
+      sp = sp + n
+    else
+      next = operation(out, src, cur, arity, sp, op, floor)
+      if next > 256
+        return 0
+      end
+      sp = next
+    end
+  end
+  return 0
+end
+
+kernel def operation(out: Mut(U32), src: Array(U32), cur: Mut(U32), arity: Array(U32), sp: U32, op: U32, floor: U32): U32
+  if op == 0
+    text(out, "trap")
+    terminate(out)
+    return sp
+  end
+  if op == 0x41 || op == 0x42 || op == 0x44
+    immediate(out, src, cur, op, sp)
+    return sp + 1
+  end
+  if op == 0x10
+    f = number(src, cur, false)
+    if f >= len(arity) || arity[f] > sp - floor
+      return 257
+    end
+    base = sp - arity[f]
+    invoke(out, f, base, arity[f])
+    # mov.b64 %s{base}, %rv;
+    triple(out, "mov.", "b64 ", "%s")
+    decimal(out, base)
+    pair(out, ", %r", "v")
+    terminate(out)
+    return base + 1
+  end
+  if op == 0x20 || op == 0x21
+    id = number(src, cur, false)
+    if id >= cur[3]
+      return 257
+    end
+    if op == 0x20
+      # mov.b64 %s{sp}, %l{id};
+      triple(out, "mov.", "b64 ", "%s")
+      decimal(out, sp)
+      text(out, ", %l")
+      decimal(out, id)
+      terminate(out)
+      return sp + 1
+    end
+    if sp == floor
+      return 257
+    end
+    # mov.b64 %l{id}, %s{sp - 1};
+    triple(out, "mov.", "b64 ", "%l")
+    decimal(out, id)
+    text(out, ", %s")
+    decimal(out, sp - 1)
+    terminate(out)
+    return sp - 1
+  end
+  if sp == floor
+    return 257
+  end
+  if op == 0x1b
+    if sp - floor < 3
+      return 257
+    end
+    # setp.ne.u64 %p, %s{sp - 1}, 0;
+    triple(out, "setp", ".ne.", "u64 ")
+    pair(out, "%p, ", "%s")
+    decimal(out, sp - 1)
+    text(out, ", 0")
+    terminate(out)
+    # selp.b64 %s{sp - 3}, %s{sp - 3}, %s{sp - 2}, %p;
+    triple(out, "selp", ".b64", " %s")
+    decimal(out, sp - 3)
+    text(out, ", %s")
+    decimal(out, sp - 3)
+    text(out, ", %s")
+    decimal(out, sp - 2)
+    text(out, ", %p")
+    terminate(out)
+    return sp - 2
+  end
+  if op == 0x45 || op == 0x99 || op == 0x9a || op == 0x9f || op == 0xa7 || op == 0xad || op == 0xb8 || op == 0xbd || op == 0xbf || op == 0xfc
+    if op == 0xfc && take_byte(src, cur) != 3
+      return 257
+    end
+    unary(out, op, sp - 1)
+    return sp
+  end
+  if sp - floor >= 2 && binary_op(out, op, sp - 2)
+    return sp - 1
+  end
+  return 257
+end
+
+kernel def function_body(out: Mut(U32), src: Array(U32), cur: Mut(U32), arity: Array(U32), id: U32): Bool
+  size = number(src, cur, false)
+  if size > len(src)
+    return false
+  end
+  endpos = cur[0] + size
+  n = number(src, cur, false)
+  if n < 4 || n > 1024 || out[0] > 1000000
+    return false
+  end
+  for i in 0...n
+    if take_byte(src, cur) != 1 || !valid_tag(take_byte(src, cur))
+      return false
+    end
+  end
+  params = arity[id]
+  signature(out, id, params)
+  text(out, "{")
+  line(out)
+  # .reg .b64 %s<256>, %rv;
+  triple(out, ".reg", " .b6", "4 %s")
+  triple(out, "<256", ">, %", "rv")
+  terminate(out)
+  # .reg .b64 %l<{params + n}>;
+  triple(out, ".reg", " .b6", "4 %l")
+  text(out, "<")
+  decimal(out, params + n)
+  text(out, ">")
+  terminate(out)
+  # .reg .b32 %u, %v;
+  triple(out, ".reg", " .b3", "2 %u")
+  text(out, ", %v")
+  terminate(out)
+  triple(out, ".reg", " .pr", "ed %")
+  text(out, "p")
+  terminate(out)
+  for i in 0...params
+    # mov.b64 %l{i}, %a{i};
+    triple(out, "mov.", "b64 ", "%l")
+    decimal(out, i)
+    text(out, ", %a")
+    decimal(out, i)
+    terminate(out)
+  end
+  for i in params...params + n
+    # mov.b64 %l{i}, 0;
+    triple(out, "mov.", "b64 ", "%l")
+    decimal(out, i)
+    text(out, ", 0")
+    terminate(out)
+  end
+  cur[2] = 0
+  cur[3] = n + params
+  if body(out, src, cur, arity, 0, 1, 0) != 11 || cur[0] != endpos || cur[1] != 0
+    return false
+  end
+  # mov.b64 %r, %s0;
+  triple(out, "mov.", "b64 ", "%r, ")
+  text(out, "%s0")
+  terminate(out)
+  text(out, "ret")
+  terminate(out)
+  text(out, "}")
+  line(out)
+  return true
+end
+
+# Eight bytes per input slot, in argument-major order. Word values must
+# have zero upper bits. The callee checks the narrower Boolean domain.
+kernel def launch(out: Mut(U32), src: Array(U32), name: U32, size: U32, entry: U32, params: U32, types: U32): Unit
+  # .visible .entry st_
+  triple(out, ".vis", "ible", " .en")
+  pair(out, "try ", "st_")
+  for j in 0...size
+    put(out, src[name + j])
+  end
+  # (.param .u64 inputs,.param .u64 outputs,.param .u32 count){
+  triple(out, "(.pa", "ram ", ".u64")
+  triple(out, " inp", "uts,", ".par")
+  triple(out, "am .", "u64 ", "outp")
+  triple(out, "uts,", ".par", "am .")
+  triple(out, "u32 ", "coun", "t){")
+  line(out)
+  # .reg .b64 %s<256>, %rv;
+  triple(out, ".reg", " .b6", "4 %s")
+  triple(out, "<256", ">, %", "rv")
+  terminate(out)
+  # .reg .b64 %i, %addr, %size, %base;
+  triple(out, ".reg", " .b6", "4 %i")
+  triple(out, ", %a", "ddr,", " %si")
+  triple(out, "ze, ", "%bas", "e")
+  terminate(out)
+  # .reg .b32 %n, %t, %w, %b;
+  triple(out, ".reg", " .b3", "2 %n")
+  triple(out, ", %t", ", %w", ", %b")
+  terminate(out)
+  triple(out, ".reg", " .pr", "ed %")
+  text(out, "p")
+  terminate(out)
+  # ld.param.u32 %n, [count];
+  triple(out, "ld.p", "aram", ".u32")
+  triple(out, " %n,", " [co", "unt]")
+  terminate(out)
+  # mov.u32 %t, %tid.x;
+  triple(out, "mov.", "u32 ", "%t, ")
+  pair(out, "%tid", ".x")
+  terminate(out)
+  # mov.u32 %b, %ctaid.x;
+  triple(out, "mov.", "u32 ", "%b, ")
+  pair(out, "%cta", "id.x")
+  terminate(out)
+  # mov.u32 %w, %ntid.x;
+  triple(out, "mov.", "u32 ", "%w, ")
+  pair(out, "%nti", "d.x")
+  terminate(out)
+  # cvt.u64.u32 %i, %t;
+  triple(out, "cvt.", "u64.", "u32 ")
+  pair(out, "%i, ", "%t")
+  terminate(out)
+  # mad.wide.u32 %i, %b, %w, %i;
+  triple(out, "mad.", "wide", ".u32")
+  triple(out, " %i,", " %b,", " %w,")
+  text(out, " %i")
+  terminate(out)
+  # cvt.u64.u32 %size, %n;
+  triple(out, "cvt.", "u64.", "u32 ")
+  triple(out, "%siz", "e, %", "n")
+  terminate(out)
+  # setp.ge.u64 %p, %i, %size;
+  triple(out, "setp", ".ge.", "u64 ")
+  triple(out, "%p, ", "%i, ", "%siz")
+  text(out, "e")
+  terminate(out)
+  pair(out, "@%p ", "ret")
+  terminate(out)
+  # cvt.u32.u64 %t, %i;
+  triple(out, "cvt.", "u32.", "u64 ")
+  pair(out, "%t, ", "%i")
+  terminate(out)
+  # ld.param.u64 %base, [inputs];
+  triple(out, "ld.p", "aram", ".u64")
+  triple(out, " %ba", "se, ", "[inp")
+  text(out, "uts]")
+  terminate(out)
+  # mad.wide.u32 %base, %t, 8, %base;
+  triple(out, "mad.", "wide", ".u32")
+  triple(out, " %ba", "se, ", "%t, ")
+  pair(out, "8, %", "base")
+  terminate(out)
+  for i in 0...params
+    # mad.wide.u32 %addr, %n, {8 * i}, %base;
+    triple(out, "mad.", "wide", ".u32")
+    triple(out, " %ad", "dr, ", "%n, ")
+    decimal(out, 8 * i)
+    pair(out, ", %b", "ase")
+    terminate(out)
+    # ld.global.b64 %s{i}, [%addr];
+    triple(out, "ld.g", "loba", "l.b6")
+    text(out, "4 %s")
+    decimal(out, i)
+    triple(out, ", [%", "addr", "]")
+    terminate(out)
+    if src[types + i] == 127
+      # setp.gt.u64 %p, %s{i}, 4294967295;
+      triple(out, "setp", ".gt.", "u64 ")
+      pair(out, "%p, ", "%s")
+      decimal(out, i)
+      triple(out, ", 42", "9496", "7295")
+      terminate(out)
+      pair(out, "@%p ", "trap")
+      terminate(out)
+    end
+  end
+  invoke(out, entry, 0, params)
+  # ld.param.u64 %base, [outputs];
+  triple(out, "ld.p", "aram", ".u64")
+  triple(out, " %ba", "se, ", "[out")
+  pair(out, "puts", "]")
+  terminate(out)
+  # mad.wide.u32 %addr, %t, 8, %base;
+  triple(out, "mad.", "wide", ".u32")
+  triple(out, " %ad", "dr, ", "%t, ")
+  pair(out, "8, %", "base")
+  terminate(out)
+  # st.global.b64 [%addr], %rv;
+  triple(out, "st.g", "loba", "l.b6")
+  triple(out, "4 [%", "addr", "], %")
+  text(out, "rv")
+  terminate(out)
+  text(out, "ret")
+  terminate(out)
+  text(out, "}")
+  line(out)
+end
+
+kernel def compile(src: Array(U32)): Array(U32)
+  if len(src) < 16 || len(src) > 131072
+    return buffer(0, 0)
+  end
+  if src[0] != 0 || src[1] != 97 || src[2] != 115 || src[3] != 109 || src[4] != 1 || src[5] != 0 || src[6] != 0 || src[7] != 0
+    return buffer(0, 0)
+  end
+  cur = buffer(4, 0)
+  cur[0] = 8
+  stop = section_end(src, cur, 1)
+  count = number(src, cur, false)
+  if count == 0 || count > 256
+    return buffer(0, 0)
+  end
+  types = buffer(count, 0)
+  arity = buffer(count, 0)
+  out = buffer(1048576, 0)
+  triple(out, ".ver", "sion", " 7.0")
+  line(out)
+  triple(out, ".tar", "get ", "sm_7")
+  text(out, "0")
+  line(out)
+  # .address_size 64
+  triple(out, ".add", "ress", "_siz")
+  text(out, "e 64")
+  line(out)
+  for i in 0...count
+    if take_byte(src, cur) != 96
+      return buffer(0, 0)
+    end
+    params = number(src, cur, false)
+    if params > 64
+      return buffer(0, 0)
+    end
+    types[i] = cur[0]
+    arity[i] = params
+    for j in 0...params
+      if !valid_tag(take_byte(src, cur))
+        return buffer(0, 0)
+      end
+    end
+    if take_byte(src, cur) != 1 || !valid_tag(take_byte(src, cur))
+      return buffer(0, 0)
+    end
+    signature(out, i, params)
+    terminate(out)
+  end
+  if cur[0] != stop
+    return buffer(0, 0)
+  end
+  stop = section_end(src, cur, 3)
+  if number(src, cur, false) != count
+    return buffer(0, 0)
+  end
+  for i in 0...count
+    if number(src, cur, false) != i
+      return buffer(0, 0)
+    end
+  end
+  if cur[0] != stop
+    return buffer(0, 0)
+  end
+  stop = section_end(src, cur, 7)
+  if take_byte(src, cur) != 1
+    return buffer(0, 0)
+  end
+  size = number(src, cur, false)
+  name = cur[0]
+  if size == 0 || size > 128
+    return buffer(0, 0)
+  end
+  for i in 0...size
+    ch = take_byte(src, cur)
+    if ch != "_" && (ch < "a" || ch > "z") && (ch < "A" || ch > "Z") && (i == 0 || ch < "0" || ch > "9")
+      return buffer(0, 0)
+    end
+  end
+  if take_byte(src, cur) != 0
+    return buffer(0, 0)
+  end
+  entry = number(src, cur, false)
+  if entry >= count || cur[0] != stop
+    return buffer(0, 0)
+  end
+  if section_end(src, cur, 10) != len(src) || number(src, cur, false) != count
+    return buffer(0, 0)
+  end
+  for i in 0...count
+    if !function_body(out, src, cur, arity, i)
+      return buffer(0, 0)
+    end
+  end
+  if cur[0] != len(src) || cur[1] != 0 || out[0] > 1030000
+    return buffer(0, 0)
+  end
+  launch(out, src, name, size, entry, arity[entry], types[entry])
+  return finish(out)
+end

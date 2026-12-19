@@ -62,6 +62,16 @@ export function binary64Compiler(module) {
   return (text, entry) => runWords(reader, request(text, entry), 'lower64');
 }
 
+export function binary64PtxCompiler(module) {
+  const lower = binary64Compiler(module);
+  const backend = Buffer.concat([read('text.sator'), Buffer.from('\n'), read('ptx64.sator')]);
+  const writer = new WebAssembly.Module(compileSource(module, backend));
+  return (text, entry) => {
+    const wasm = lower(text, entry);
+    return { wasm, bytes: outputBytes(writer, wasm, 'compile') };
+  };
+}
+
 // The scalar reader passes its complete MIR vector to the writer unchanged.
 export function scalarCompiler(module, linked = false, target = false) {
   const elf = target === true || target === 'elf';
@@ -88,6 +98,9 @@ export function scalarCompiler(module, linked = false, target = false) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const [compiler, file, ...args] = process.argv.slice(2);
+    const gpu64 = (args[0] === '--binary64' && args[1] === '--ptx') ||
+                  (args[0] === '--ptx' && args[1] === '--binary64');
+    if (gpu64) args.splice(0, 2, '--binary64');
     const target = ['--elf', '--verilog', '--ptx'].includes(args[0]) && args[0].slice(2);
     const linked = !!target || args[0] === '--linked';
     const scalar = linked || args[0] === '--scalar';
@@ -95,11 +108,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (scalar || binary64) args.shift();
     const entry = args[0] === '--entry' ? args.splice(0, 2)[1] : scalar || binary64 ? 'main' : 'compile';
     if (!compiler || !file?.endsWith('.sator') || !entry || args.length !== 2 || args[0] !== '-o') {
-      throw new Error('usage: node tools/opera.mjs compiler.wasm file.sator [--scalar|--linked|--elf|--verilog|--ptx|--binary64] [--entry name] -o output');
+      throw new Error('usage: node tools/opera.mjs compiler.wasm file.sator [--scalar|--linked|--elf|--verilog|--ptx|--binary64 [--ptx]] [--entry name] -o output');
     }
     const module = new WebAssembly.Module(readFileSync(compiler));
     const source = readFileSync(file);
     const bytes = scalar ? scalarCompiler(module, linked, target)(source, entry).bytes
+                         : gpu64 ? binary64PtxCompiler(module)(source, entry).bytes
                          : binary64 ? binary64Compiler(module)(source, entry)
                                     : compileSource(module, source, entry);
     writeFileSync(args[1], bytes, {flag: 'wx'});
