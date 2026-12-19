@@ -34,26 +34,22 @@ structure Frame where
 
 -- Scalar words are passed by value. Each vector consumes a distinct
 -- contiguous slice, including its header even when the length is zero.
-def layout (params : List Ty) (words : Array W) : Option Frame := do
-  guard (words.size ≤ heapStart/4)
-  let mut i := 0
-  let mut args := #[]
-  let mut regions := #[]
-  for ty in params do
-    let value ← words[i]?
-    match ty with
-    | .word | .bit =>
-      guard (ty != .bit || value.toNat ≤ 1)
-      args := args.push value
-      i := i+1
-    | .exclusive | .shared =>
-      guard (i+1+value.toNat ≤ words.size)
-      args := args.push (word (4*i))
-      regions := regions.push (Region.mk i value.toNat (ty == .exclusive))
-      i := i+1+value.toNat
-    | _ => none
-  guard (i == words.size)
-  return ⟨args.toList,regions.toList⟩
+def arrange (words : Array W) : List Ty → Nat → Option Frame
+  | [],i => if i = words.size then some ⟨[],[]⟩ else none
+  | ty::rest,i =>
+    match words[i]? with
+    | none => none
+    | some value =>
+      if ty.scalar then
+        if ty == .bit && value.toNat > 1 then none
+        else (arrange words rest (i+1)).map fun f => ⟨value::f.args,f.regions⟩
+      else if ty == .exclusive || ty == .shared then
+        (arrange words rest (i+1+value.toNat)).map fun f =>
+          ⟨word (4*i)::f.args,⟨i,value.toNat,ty == .exclusive⟩::f.regions⟩
+      else none
+
+def layout (params : List Ty) (words : Array W) : Option Frame :=
+  if words.size ≤ heapStart/4 then arrange words params 0 else none
 
 def initial (input : Array W) : Store :=
   input ++ Array.replicate (heapStart / 4 - input.size) 0
