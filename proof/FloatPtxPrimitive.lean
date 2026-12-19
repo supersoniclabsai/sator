@@ -21,6 +21,26 @@ def extrema (small : Bool) : List Step :=
    .compute (if small then .fle else .fge) 2,.read 3 3,.read 4 3,.compute .fne 3,
    .compute .bor 2,.compute .choose 0] ++ publish
 
+def chainInput : Machine.Chain.Arg → Step
+  | .first => .read 1 0
+  | .second => .read 1 1
+  | .literal v => .literal 1 (.double v)
+
+def chainAlu : Machine.Chain.Binary → Alu
+  | .add => .fadd
+  | .sub => .fsub
+  | .mul => .fmul
+  | .div => .fdiv
+
+def chainSteps : Machine.Chain.Action → List Step
+  | .binary b r => [chainInput r,.compute (chainAlu b) 0]
+  | .neg => [.compute .neg 0]
+  | .abs => [.compute .abs 0]
+  | .sqrt => [.compute .sqrt 0]
+
+def chainCode (path : Machine.Chain.Path) :=
+  Step.read 0 0 :: (path.steps.reverse.flatMap chainSteps ++ publish)
+
 def method (op : Op) : Method :=
   ⟨[0x7c,0x7c],6,match op with
     | .add => alu .fadd
@@ -28,7 +48,8 @@ def method (op : Op) : Method :=
     | .mul => alu .fmul
     | .div => alu .fdiv
     | .minimum => extrema true
-    | .maximum => extrema false⟩
+    | .maximum => extrema false
+    | .chain path => chainCode path⟩
 
 def choose (a b : Bool) (x y : Bits) : Bits :=
   if (((flag a).setWidth 32 ||| (flag b).setWidth 32).setWidth 64 == 0) then y else x
@@ -136,11 +157,57 @@ theorem pick_eq (small : Bool) (x y : Bits) : pick small x y = Machine.Extrema.p
   cases (if small then Soft64.less x y || Soft64.equal x y else Soft64.less y x || Soft64.equal x y) <;>
     cases (!Soft64.equal y y) <;> rfl
 
+/-- Register zero holds the accumulator. A binary operation overwrites
+    register one, while a unary operation leaves it untouched. -/
+def scratch (x y old : Bits) : Machine.Chain.Action → Bits
+  | .binary _ r => r.value x y
+  | _ => old
+
+theorem chain_step (p : Program) (x y z w : Bits) (t : List Bits)
+    (op : Machine.Chain.Action) (tail : List Step) (n : Nat) :
+    execute p 512 (n+2) (atRegs x y 0 0 z w 0 0 0 t) (chainSteps op ++ tail) =
+    execute p 512 (n+2-(chainSteps op).length)
+      (atRegs x y 0 0 (Machine.Chain.action x y op z) (scratch x y w op) 0 0 0 t) tail := by
+  rw [execute,execute]
+  cases op <;> simp only [chainSteps,List.cons_append,List.nil_append,List.forIn_cons]
+  case binary b r => cases b <;> cases r <;> rfl
+  all_goals rfl
+
+theorem chain_run (p : Program) (x y z w : Bits) (t : List Bits)
+    (xs : List Machine.Chain.Action) (fuel : Nat) (enough : xs.length * 2 + 7 ≤ fuel) :
+    (execute p 512 fuel (atRegs x y 0 0 z w 0 0 0 t)
+      (xs.flatMap chainSteps ++ publish)).bind (fun f => f.2.regs[0]?) =
+    some (finish (Machine.Chain.run x y z xs)) := by
+  induction xs generalizing z w fuel with
+  | nil =>
+    obtain ⟨n,rfl⟩ : ∃ n, fuel = n+7 := ⟨fuel-7,by omega⟩
+    exact publish_ok p n x y 0 0 z w 0 0 0 t
+  | cons op xs ih =>
+    rw [List.length_cons] at enough
+    obtain ⟨n,rfl⟩ : ∃ n, fuel = n+2 := ⟨fuel-2,by omega⟩
+    rw [List.flatMap_cons,List.append_assoc,chain_step]
+    have width : (chainSteps op).length ≤ 2 := by cases op <;> simp [chainSteps]
+    exact ih _ _ _ (by omega)
+
+theorem chain_code (p : Program) (x y : Bits) (t : List Bits) (path : Machine.Chain.Path) :
+    (execute p 512 2000000 (atRegs x y 0 0 0 0 0 0 0 t) (chainCode path)).bind (fun r => r.2.regs[0]?) =
+    some (observe (Machine.Chain.result x y path.steps)) := by
+  have start (tail : List Step) :
+      execute p 512 2000000 (atRegs x y 0 0 0 0 0 0 0 t) (.read 0 0 :: tail) =
+      execute p 512 1999999 (atRegs x y 0 0 x 0 0 0 0 t) tail := by
+    rw [execute,execute]
+    simp only [List.forIn_cons]
+    rfl
+  have bound := path.bound
+  rw [chainCode,start,← Machine.Chain.run_reverse,← finish_eq]
+  exact chain_run p x y x 0 t _ _ (by rw [List.length_reverse]; omega)
+
 theorem registers (p : Program) (op : Op) (x y : Bits) :
     (execute p 512 2000000 (frame (method op) [x,y]) (method op).code).bind (fun r => r.2.regs[0]?) =
     some (observe (eval op x y)) := by
   rw [initial]
   cases op
+  case chain path => exact chain_code p x y _ path
   case minimum =>
     refine (select_ok p x y _ true).trans ?_
     rw [finish_eq,pick_eq,Machine.Extrema.observed]; rfl

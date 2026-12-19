@@ -88,7 +88,7 @@ def main (args : List String) : IO Unit := do
         throw (IO.userError "unsupported binary64 primitive or mismatched Wasm or PTX artifact")
       return ← IO.println "TENET_ACCEPT binary64-all-inputs-ptx 0"
     unless Machine.Primitive.check sources name raw do
-      throw (IO.userError "expected a matching F64 Wasm entry returning x + y, x - y, x * y, x / y, min(x, y) or max(x, y)")
+      throw (IO.userError "expected a matching F64 Wasm entry with two parameters and a supported arithmetic chain or direct min/max")
     return ← IO.println "TENET_ACCEPT binary64-all-inputs 0"
   let (answer,inputs) ← match rest with
     | "observe"::value::xs => pure (some value,xs)

@@ -1,0 +1,11 @@
+kernel def main(x: F64, y: F64): F64
+  return sqrt(abs((x - y) * 2.0f64))
+end
+
+kernel def residual(x: F64, y: F64): F64
+  return -((x * y + x) / 3.0f64)
+end
+
+kernel def scaled(x: F64, y: F64): F64
+  return (x * 1.0000000000000002f64 - x) * 4503599627370496.0f64 + y
+end
