@@ -1,0 +1,68 @@
+# One compiler with six device writers. The unprefixed entry selects
+# a bootstrap kernel. Each application prefix ends in a colon.
+kernel def device_mode(input: Array(U32)): U32
+  if input[0] > 7 && input[7] == ":"
+    if input[1] == "s" && input[2] == "c" && input[3] == "a" && input[4] == "l" && input[5] == "a" && input[6] == "r"
+      return 7
+    end
+  end
+  if input[0] > 9 && input[9] == ":"
+    if input[1] == "b" && input[2] == "i" && input[3] == "n" && input[4] == "a" && input[5] == "r" && input[6] == "y" && input[7] == "6" && input[8] == "4"
+      return 9
+    end
+  end
+  if input[0] > 4
+    target = input[1] * 65536 + input[2] * 256 + input[3]
+    if target == "elf" || target == "ptx" || target == "rtl"
+      if input[4] == ":"
+        return 4
+      end
+      if input[0] > 6 && input[4] == "6" && input[5] == "4" && input[6] == ":"
+        return 6
+      end
+    end
+  end
+  return 0
+end
+
+kernel def compile(input: Array(U32)): Array(U32)
+  if len(input) < 3 || len(input) > 131072 || input[0] == 0 || input[0] > 128 || input[0] + 1 >= len(input)
+    return buffer(0, 0)
+  end
+  skip = device_mode(input)
+  if skip == 0
+    return kernel_wasm(input)
+  end
+  source = buffer(len(input) - skip, 0)
+  source[0] = input[0] - skip
+  for i in 1...len(source)
+    source[i] = input[i + skip]
+  end
+  if skip == 6 || skip == 9
+    wasm = lower64(source)
+    if len(wasm) == 0 || skip == 9
+      return wasm
+    end
+    if input[1] == "e"
+      return executable(wasm)
+    end
+    if input[1] == "p"
+      return fp_ptx(wasm)
+    end
+    return fp_rtl(wasm)
+  end
+  mir = lower_linked(source)
+  if len(mir) == 0
+    return buffer(0, 0)
+  end
+  if skip == 7
+    return scalar_wasm(mir)
+  end
+  if input[1] == "e"
+    return scalar_elf(mir)
+  end
+  if input[1] == "p"
+    return scalar_ptx(mir)
+  end
+  return scalar_rtl(mir)
+end

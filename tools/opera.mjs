@@ -54,6 +54,18 @@ export function compileSource(module, source, entry = 'compile') {
   return runWords(module, request(source, entry));
 }
 
+// Portable compiler entries emit device bytes directly. The RTL64
+// entry emits just the wrapper and ROM. Link the fixed RTL library
+// separately, or select --portable --binary64 --verilog below.
+export function portableSource(module, source, entry) {
+  if (!/^(elf|ptx|rtl)(64)?:/.test(entry)) return compileSource(module, source, entry);
+  const bytes = outputBytes(module, request(source, entry), 'compile');
+  if (entry.startsWith('elf') && (bytes.length < 176 || bytes.readUInt32BE() !== 0x7f454c46)) {
+    throw new Error('invalid ELF output');
+  }
+  return bytes;
+}
+
 const read = file => readFileSync(new URL('../opera/' + file, import.meta.url));
 
 export function binary64Compiler(module) {
@@ -106,6 +118,8 @@ export function scalarCompiler(module, linked = false, target = false) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const [compiler, file, ...args] = process.argv.slice(2);
+    const portable = args[0] === '--portable';
+    if (portable) args.shift();
     const pair = args.slice(0, 2);
     const device = pair.includes('--binary64') && pair.find(x => ['--ptx', '--verilog', '--elf'].includes(x));
     if (device) args.splice(0, 2, '--binary64');
@@ -115,15 +129,26 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const binary64 = args[0] === '--binary64';
     if (scalar || binary64) args.shift();
     const entry = args[0] === '--entry' ? args.splice(0, 2)[1] : scalar || binary64 ? 'main' : 'compile';
-    if (!compiler || !file?.endsWith('.sator') || !entry || args.length !== 2 || args[0] !== '-o') {
-      throw new Error('usage: node tools/opera.mjs compiler.wasm file.sator [--scalar|--linked|--elf|--verilog|--ptx|--binary64 [--ptx|--verilog|--elf]] [--entry name] -o output');
+    if ((portable && !linked && !binary64) || !compiler || !file?.endsWith('.sator') || !entry || args.length !== 2 || args[0] !== '-o') {
+      throw new Error('usage: node tools/opera.mjs compiler.wasm file.sator [--portable] [--scalar|--linked|--elf|--verilog|--ptx|--binary64 [--ptx|--verilog|--elf]] [--entry name] -o output');
     }
     const module = new WebAssembly.Module(readFileSync(compiler));
     const source = readFileSync(file);
-    const bytes = scalar ? scalarCompiler(module, linked, target)(source, entry).bytes
-                         : device ? binary64DeviceCompiler(module, device === '--verilog' ? 'rtl' : device.slice(2))(source, entry).bytes
-                         : binary64 ? binary64Compiler(module)(source, entry)
-                                    : compileSource(module, source, entry);
+    let bytes;
+    if (portable) {
+      const kind = device ? device.slice(2) : target;
+      const tag = kind ? (kind === 'verilog' ? 'rtl' : kind) + (binary64 ? '64' : '')
+                       : binary64 ? 'binary64' : 'scalar';
+      bytes = portableSource(module, source, tag + ':' + entry);
+      if (tag === 'rtl64') bytes = Buffer.concat([bytes, read('fpu64.v'), read('rtl64.v')]);
+    } else {
+      if (scalar) bytes = scalarCompiler(module, linked, target)(source, entry).bytes;
+      else if (device) {
+        const kind = device === '--verilog' ? 'rtl' : device.slice(2);
+        bytes = binary64DeviceCompiler(module, kind)(source, entry).bytes;
+      } else if (binary64) bytes = binary64Compiler(module)(source, entry);
+      else bytes = portableSource(module, source, entry);
+    }
     writeFileSync(args[1], bytes, {flag: 'wx'});
     console.log(`wrote ${args[1]} (${bytes.length} bytes)`);
   } catch (e) {
