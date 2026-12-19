@@ -347,7 +347,10 @@ runs agree on rejection when both use the allocated prefix.
 vector invocation also yields the same output words and transfer events
 when direct access checks use the whole 32 MiB memory. No such converse
 is assumed. [Invocation.linear_sound](../proof/KernelInvocation.lean)
-connects the exact submitted frames to the aligned model. This is a
+connects the exact submitted frames to the aligned model.
+[Linear.accepted_bytes](../proof/KernelLinearBytes.lean) also relates
+the whole final memory byte by byte, using the frame's little-endian
+encoding. An aligned store preserves all bytes outside its four-byte range. This is a
 proof about the reviewed machine. Both interpreters share the dispatcher,
 arithmetic, ABI and call limits. Neither models unaligned byte accesses
 or arbitrary Wasm. The Lean evaluator and launcher remain trusted.

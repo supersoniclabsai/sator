@@ -316,6 +316,7 @@ fn append_kernel_modules(model: &mut String) {
         include_str!("../proof/KernelReplay.lean"),
         include_str!("../proof/KernelInvocation.lean"),
         include_str!("../proof/KernelCompiler.lean"),
+        include_str!("../proof/KernelLinearBytes.lean"),
     ] {
         append_module(model, file);
     }

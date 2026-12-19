@@ -5,7 +5,10 @@ import Lean
 open Sator.KernelSource.Web
 open Lean in
 run_cmd do
-  for decl in [`Sator.KernelSource.Web.Machine.Linear.full_transfer,
+  for decl in [`Sator.KernelSource.Web.Machine.Linear.accepted_bytes,
+               `Sator.KernelSource.Web.Machine.Linear.store_eq,
+               `Sator.KernelSource.Web.Machine.Linear.load_eq,
+               `Sator.KernelSource.Web.Machine.Linear.full_transfer,
                `Sator.KernelSource.Web.Machine.linear_replay,
                `Sator.KernelSource.Web.Machine.Invocation.linear_sound,
                `Sator.KernelSource.Web.Machine.Compilation.Generates.linear,

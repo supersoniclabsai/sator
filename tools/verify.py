@@ -110,6 +110,7 @@ def verifier(
             driver = ROOT / "verifier/SeedMain.lean"
         elif kernel:
             visit("KernelCompiler")
+            visit("KernelLinearBytes")
             driver = ROOT / "verifier/KernelMain.lean"
         elif tensor:
             visit("TensorPortable")

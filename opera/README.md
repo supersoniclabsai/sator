@@ -607,6 +607,11 @@ to the vector ABI. `linear_replay` covers the compiler's own bytes,
 `Generates.linear` covers both compiler and application bytes,
 `Observed.linear` includes stage inputs and results, and
 `Invocation.linear_sound` covers the return and mutable regions.
+[KernelLinearBytes](../proof/KernelLinearBytes.lean) projects each aligned
+word to four little-endian bytes. It proves readback and preservation of
+every byte outside a store. For an accepted mutable replay,
+`accepted_bytes` gives a full-bound run of the decoded program, the same
+final bytes throughout memory and the exact serialized result file.
 The proof lets TENET run the dense interpreter once. Both semantics
 share the decoded control flow, arithmetic, fuel, ABI and observation
 policy. This comparison cannot detect a defect common to those definitions.
