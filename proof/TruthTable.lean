@@ -31,6 +31,13 @@ theorem bool (x : W) (valid : x = 0 ∨ x = 1) :
   rw [projected]
   rcases valid with rfl | rfl <;> decide
 
+/-- Resolve the register index before evaluating any data-dependent gate.
+    The circuit link uses this rule on the raw environment, including
+    arbitrary words outside the Boolean input domain. -/
+theorem read_put (input : Env) (dst : Nat) (value : W) (i : Nat) :
+    put input dst value i = cond (i == dst) value (input i) := by
+  by_cases h : i = dst <;> simp [put, h]
+
 /-- Enumerate only the data of the indices. Coverage follows by induction,
     without evaluating dependent proofs in each row. -/
 def every (p : Nat → Bool) : Nat → Bool
@@ -87,6 +94,7 @@ theorem transfer {inputs : List Ty} {a b : Body} {ρ : Env} {x y : W}
 #print axioms read
 #print axioms read_left
 #print axioms bool
+#print axioms read_put
 #print axioms complete
 #print axioms output_well
 #print axioms equal
