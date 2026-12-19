@@ -22,7 +22,7 @@ Every matrix has at most 2²⁴ words and scratch has at most 2²⁶. An individ
 
 ## Work distribution and arithmetic
 
-Keep the CPU product tile at four rows by 32 columns. For a worker allowance `w` round the ceiling of rows divided by `w` up to a multiple of four. Give the caller the first contiguous block and lend disjoint remaining blocks to [scoped threads](https://doc.rust-lang.org/std/thread/fn.scope.html). A clipped last block never introduces a padded arithmetic term. Join all launched workers even after a spawn failure. Release the private output if any worker fails. Use a single worker when threads are unavailable or the product is too small. Every other operation keeps the original traversal order.
+The [CPU product tile](tensor-tiles.md) covers four rows by 64 columns. For a worker allowance `w` round the ceiling of rows divided by `w` up to a multiple of four. Give the caller the first contiguous block and lend disjoint remaining blocks to [scoped threads](https://doc.rust-lang.org/std/thread/fn.scope.html). A clipped last block never introduces a padded arithmetic term. Join all launched workers even after a spawn failure. Release the private output if any worker fails. Use a single worker when threads are unavailable or the product is too small. Every other operation keeps the original traversal order.
 
 The optional `ROTAS_THREADS` setting on the executable is an integer from 1 to 256. It caps concurrency. The executor also limits it to 16 workers, the host's reported parallelism and one worker per 2²⁰ multiply-add pairs with a minimum of one. Products with at most four rows run locally. The library keeps its existing default and does not read the executable's environment variable. The reservation count includes the caller. There are at most 15 additional threads per product. A valid host report can change between invocations. There is no throughput guarantee.
 
@@ -37,6 +37,8 @@ Check actual executables against both the library and independent scalar results
 The [native integration tests](../tests/tensor_native.rs) run with `cargo test --locked --test tensor_native`. The Linux tests also pass a directory as the input handle and a full output device as the sink. Lean 4.36.0 checked the 26 native theorems with warnings treated as errors. The standalone programs passed the native tests on Linux and Windows x86-64.
 
 ## CPU measurements
+
+The [current tile measurements](../benchmarks/tensor_tiles/README.md) compare one and four workers across five dense layers. The following earlier measurements used four rows by 32 columns.
 
 These timings cover one whole process, including startup, pipe transfers in both directions, allocation, evaluation and termination. Each call reads a 385 × 509 matrix, a 509 × 391 matrix and a 1 × 391 bias. It computes the ordered product followed by bias addition and ReLU. A Linux x86-64 host with an Intel Xeon Platinum 8488C ran the generated Rust 2021 binary compiled by rustc 1.100.0 with `-O -Ccodegen-units=1 -Cstrip=symbols -Dwarnings`. The launcher and children shared affinity to logical CPUs 24–27 with niceness 5. Using `--raw`, the launcher alternated the order of `ROTAS_THREADS=1` and `ROTAS_THREADS=4` in each pair, discarded two warmup pairs and measured 18 pairs by monotonic wall clock. Building programs, generating inputs and checking results were outside the timer.
 

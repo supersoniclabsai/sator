@@ -1,0 +1,3 @@
+def main(x: Tensor(F32, 256, 256), w: Tensor(F32, 256, 256), bias: Tensor(F32, 1, 256)): Tensor(F32, 256, 256)
+  relu(add(matmul(x, w), bias))
+end
