@@ -148,3 +148,5 @@ jobs:
         run: node tools/check_device_programs.mjs target/debug/tenet "$RUNNER_TEMP/device-seed.wasm"
       - name: Verify standalone PTX and Verilog and simulate the resulting circuit
         run: python3 tools/check_devices.py target/debug/tenet
+      - name: Check binary64 PTX translation, register execution and compiler fault rejection
+        run: python3 tools/check_ptx64.py target/debug/tenet

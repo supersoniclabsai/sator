@@ -436,6 +436,56 @@ with the same output on one input. The [isolated test](../tools/check_direct64.p
 rebuilds the compiler and checks its output with an empty PATH after
 creating the initial compiler.
 
+### Checking binary64 PTX
+
+Use [OPERA's PTX commands](../opera/README.md#binary64-ptx) for pure
+U32, Bool and F64 kernels. `--binary64 --ptx FILE` requires a concrete
+observation. The only compiler artifacts consumed by this verdict are
+PTX bytes and, optionally, the intermediate Wasm bytes. The reviewer
+reads the original source and contracts itself. It accepts no generated
+Lean code, device instructions to execute, or additional evidence bundle.
+It checks every byte, including unexecuted branches and the launch wrapper.
+
+1. [FloatPtx](../proof/FloatPtx.lean) decodes the independently checked
+   Wasm into a register schedule. It tracks stack height and assigns call
+   arguments, result slots and branch labels. The register evaluator uses
+   raw 64-bit cells and shares Soft64 arithmetic with the source and Wasm
+   models. [Operation lemmas](../proof/FloatPtxOps.lean) establish agreement
+   with the Wasm model for arbitrary appropriately typed operands.
+2. [Gpu.sound](../proof/FloatPtxFile.lean) relates the exact canonical PTX
+   text to that schedule, the source, Wasm bytes, both executions, supplied
+   result and truth of all supplied laws on this input.
+   [OperaPipeline.gpu_application](../proof/OperaApplication.lean) also
+   connects execution of the SATOR reader and writer to the same intermediate
+   when compiling directly from source.
+3. [Gpu.batch](../proof/FloatPtxBatch.lean) composes verdicts for a logical
+   batch. Every active lane needs its own accepted input for the same
+   program, contracts, Wasm and PTX. Inactive lanes keep their old outputs.
+   One accepted example gives no guarantee for a different input.
+
+Launch `st_<entry>(inputs: u64, outputs: u64, count: u32)` with a
+one-dimensional grid. Supply distinct, aligned buffers large enough
+for the batch. Input argument j of lane k starts at byte offset
+`8 * (j * count + k)`. Its output starts at `8 * k`. Use binary64 bits
+or a zero-extended U32 or Bool (0 or 1). The layout lemmas establish
+distinct cells and bounds for relative offsets. The caller must provide
+valid base addresses, a non-wrapping range and enough threads and stack.
+
+The PTX path limits intermediate bytes to 131072, entry names to 128
+bytes, functions to 256, parameters to 64 per function, declared locals
+to 1024 per function, stack slots to 256 and PTX to 1 MiB. The writer
+can reject earlier on size or fuel. The register model allows two million
+steps and 512 levels of calls and branches. Unsupported instructions,
+exhaustion, traps and any disagreement reject the invocation.
+
+Trust the reviewed source semantics, Soft64, schedule, printer and launch
+model, Lean and the driver enforcing the premises and file limits. The
+theorems do not derive instruction semantics from the PTX ISA or cover
+assembly, cubin bytes, driver behavior, actual device execution, allocation,
+timing or stack capacity. The [CI test](../tools/check_ptx64.py) checks
+Wasm in Node and PTX in the Lean model. It injects a synthetic compiler
+fault in an isolated copy and requires rejection before output creation.
+
 ## Regression checks
 
 ```sh
@@ -443,6 +493,7 @@ python3 tools/check_verdict.py target/debug/tenet
 python3 tools/check_float_verdict.py target/debug/tenet
 python3 tools/check_float_wasm.py target/debug/tenet
 python3 tools/check_direct64.py target/debug/tenet
+python3 tools/check_ptx64.py target/debug/tenet
 python3 tools/check_observation.py target/debug/tenet
 python3 tools/check_execution.py target/debug/tenet
 python3 tools/proofs.py --core
