@@ -39,6 +39,7 @@ pub(in crate::dynamic) fn emit(plan: &Plan, limits: Limits) -> Result<String> {
     embed(&mut out, "parallel", include_str!("../parallel.rs"));
     out.push_str("use runtime::*;\nuse parallel::{Shape,Query};\nstruct Program;\n");
     out.push_str("impl parallel::Code for Program {\n");
+    out.push_str("const LOCAL_FRAMES: bool = true;\n");
     let _ = writeln!(
         out,
         "fn max_nodes(&self) -> usize {{ {} }}",
