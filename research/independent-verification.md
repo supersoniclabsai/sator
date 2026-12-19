@@ -246,11 +246,42 @@ relying on the producer executable. The theorem gives no universal law,
 termination guarantee for other inputs, native machine-code equivalence
 or hardware execution guarantee. This mode is separate from `--verified`.
 
+### Checking a binary64 Wasm file
+
+Use the same source, contract and evidence directory as above. Keep the
+Wasm file outside the directory. Pass `--wasm FILE` to either reviewer to
+require byte identity. Without that argument the verdict covers Rust text
+and the observation only.
+
+```sh
+target/debug/sator build "$src" --target wasm -o "$dir.wasm"
+target/debug/tenet verify "$src" --binary64 --wasm "$dir.wasm" --contract "$law" --evidence "$dir" --result 33153 -- 257 1.0000000000000002
+python3 tools/verify.py "$src" --binary64 --wasm "$dir.wasm" --contract "$law" --evidence "$dir" --result 33153 --arg 257 --arg 1.0000000000000002
+```
+
+[FloatWasm.lean](../proof/FloatWasm.lean) reconstructs the header, types,
+function indices, single export and bodies, including parameter guards,
+locals, recursive calls, lazy branches and canonical NaNs. The reviewer
+accepts a regular file up to 1 MiB. The module uses i32 for U32 and Bool
+and f64 for F64. A Bool other than 0 or 1 traps. It has no imports.
+Floating-point remainder is rejected before writing the file.
+
+[FloatSelect.lean](../proof/FloatSelect.lean) proves the encoded scratch
+local and select sequences for NaN publication and min/max against the
+integer model for every pair of bit patterns. This includes ties between
+oppositely signed zeros. Other instruction sequences and complete Wasm
+execution remain outside that semantic proof. Byte agreement does not
+establish that a particular engine ran the module. The [execution
+suite](../tools/check_float_wasm.py) runs trusted examples and synthetic
+programs in Node and on the CPU, then checks both against Lean. It also
+substitutes a different valid binary with the same output on one input.
+
 ## Regression checks
 
 ```sh
 python3 tools/check_verdict.py target/debug/tenet
 python3 tools/check_float_verdict.py target/debug/tenet
+python3 tools/check_float_wasm.py target/debug/tenet
 python3 tools/check_observation.py target/debug/tenet
 python3 tools/check_execution.py target/debug/tenet
 python3 tools/proofs.py --core

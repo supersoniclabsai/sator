@@ -4,7 +4,7 @@ use std::fmt::Write;
 
 mod c;
 mod ptx;
-mod wasm;
+pub(crate) mod wasm;
 
 pub use c::{c, object_source};
 pub use ptx::cuda;

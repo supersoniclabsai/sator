@@ -1,6 +1,6 @@
 use super::{validate, Function, Inst, Op, Ty};
 
-fn unsigned(buf: &mut Vec<u8>, mut v: usize) {
+pub(crate) fn unsigned(buf: &mut Vec<u8>, mut v: usize) {
     loop {
         let b = (v & 127) as u8;
         v >>= 7;
@@ -12,7 +12,7 @@ fn unsigned(buf: &mut Vec<u8>, mut v: usize) {
     }
 }
 
-fn signed(buf: &mut Vec<u8>, mut v: i32) {
+pub(crate) fn signed(buf: &mut Vec<u8>, mut v: i32) {
     loop {
         let b = (v as u8) & 127;
         if (-64..64).contains(&v) {
@@ -23,12 +23,12 @@ fn signed(buf: &mut Vec<u8>, mut v: i32) {
         v >>= 7;
     }
 }
-fn section(buf: &mut Vec<u8>, id: u8, data: &[u8]) {
+pub(crate) fn section(buf: &mut Vec<u8>, id: u8, data: &[u8]) {
     buf.push(id);
     unsigned(buf, data.len());
     buf.extend_from_slice(data);
 }
-fn get(buf: &mut Vec<u8>, id: usize) {
+pub(crate) fn get(buf: &mut Vec<u8>, id: usize) {
     buf.push(0x20);
     unsigned(buf, id);
 }

@@ -1,7 +1,7 @@
 import Verdict
 import Lean
 
-/-! This file is compiled against a private assembly of FloatVerdict.
+/-! This file is compiled against a private assembly of FloatWasm.
     module.rs and the evidence are only ever read as bounded data. -/
 open Sator.FloatSource
 
@@ -11,12 +11,20 @@ run_cmd do
     unless [`propext, `Classical.choice, `Quot.sound].contains ax do
       throwError "unexpected binary64 proof dependency {ax}"
 
-def readText (path : System.FilePath) : IO String := do
+  for ax in ← Lean.collectAxioms `Sator.FloatSource.Web.accepted_wasm_sound do
+    unless [`propext, `Classical.choice, `Quot.sound].contains ax do
+      throwError "unexpected Wasm proof dependency {ax}"
+
+def readBytes (path : System.FilePath) (limit : Nat) : IO ByteArray := do
   let info ← path.symlinkMetadata
-  unless info.type == .file && info.byteSize.toNat ≤ 4194304 do
+  unless info.type == .file && info.byteSize.toNat ≤ limit do
     throw (IO.userError "expected bounded regular file")
   let data ← IO.FS.readBinFile path
   unless data.size == info.byteSize.toNat do throw (IO.userError "file changed during read")
+  return data
+
+def readText (path : System.FilePath) : IO String := do
+  let data ← readBytes path 4194304
   let some text := String.fromUTF8? data | throw (IO.userError "invalid UTF-8")
   return text
 
@@ -36,6 +44,9 @@ def evidence (dir : System.FilePath) : IO Bundle := do
 def main (args : List String) : IO Unit := do
   let _ :: dir :: name :: count :: paths := args | throw (IO.userError "missing binary64 arguments")
   let some n := count.toNat? | throw (IO.userError "invalid source count")
+  let (wasm,paths) := match paths with
+    | "wasm" :: file :: rest => (some file,rest)
+    | _ => (none,paths)
   let (paths,rest) := paths.span (fun path => path != "observe" && path != "predict")
   unless 0 < n && n ≤ paths.length && paths.length ≤ 64 do throw (IO.userError "invalid file count")
   let (answer,inputs) ← match rest with
@@ -57,7 +68,14 @@ def main (args : List String) : IO Unit := do
       throw (IO.userError "binary64 Rust artifact mismatch")
     throw (IO.userError "binary64 contract false or unsupported for these arguments")
   match answer with
-  | none => IO.println s!"TENET_ACCEPT prediction {c.program.laws.length}"
+  | none =>
+    if wasm.isSome then throw (IO.userError "Wasm requires an observation")
+    IO.println s!"TENET_ACCEPT prediction {c.program.laws.length}"
   | some v =>
     unless matchesValue c v do throw (IO.userError "binary64 result mismatch")
-    IO.println s!"TENET_ACCEPT binary64 {c.program.laws.length}"
+    if let some path := wasm then
+      let file ← readBytes path 1048576
+      unless Web.checkBytes c (file.data.toList.map UInt8.toNat) do
+        throw (IO.userError "binary64 Wasm artifact mismatch or unsupported operation")
+      IO.println s!"TENET_ACCEPT binary64-wasm {c.program.laws.length}"
+    else IO.println s!"TENET_ACCEPT binary64 {c.program.laws.length}"

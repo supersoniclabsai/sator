@@ -11,6 +11,7 @@ mod parse;
 mod recursive;
 mod rust;
 mod scalar;
+mod wasm;
 pub use parse::parse;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
