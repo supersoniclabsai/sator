@@ -85,9 +85,15 @@ embedded Lean model, staging directory and final write.
 For translation identity, trust the reviewed Lean source and kernel,
 Lean execution, launcher and file I/O. The standalone reviewer does not
 run the module or load compiler-supplied Lean code. The seed compiler
-and Rust toolchain need not be trusted for byte identity. The arithmetic
-lemmas for allocation and access assume a well-formed heap and the
-specified unsigned checks. [KernelAddress](../proof/KernelAddress.lean)
+and Rust toolchain need not be trusted for byte identity.
+
+[KernelHeap](../proof/KernelHeap.lean) models the allocation bytes through
+the heap cursor update. Given a valid cursor and writable heap words,
+insufficient capacity traps. Otherwise the length word is stored, other
+words are preserved at this point, and the cursor advances by exactly
+four bytes per element plus the length word without wrapping. The
+subsequent fill loop remains outside this proof.
+[KernelAddress](../proof/KernelAddress.lean)
 executes the encoded address helper in a small Lean machine. For an
 in-bounds vector and a readable length word, it proves the exact byte
 address for every valid index and a trap for every out-of-range index.
