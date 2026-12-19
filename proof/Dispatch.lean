@@ -90,6 +90,22 @@ theorem ordered_result (p : Nat → α) (f : Transition ε σ α)
     (ranges lo (hi-lo)).foldl (group p f) s = scalar p f s (List.range' lo (hi-lo)) := by
   rw [concatenation, ordered]
 
+/-- A cost decision is made after the dependence check. An assignment
+    to a private binary32 cell can qualify a short step. -/
+def useGroups (updatesFloat : Bool) (cost : Nat) : Bool :=
+  decide ((if updatesFloat then 8 else 12) ≤ cost)
+
+theorem short_step (updatesFloat : Bool) (cost : Nat) (short : cost < 12) :
+    useGroups updatesFloat cost = true ↔ updatesFloat = true ∧ 8 ≤ cost := by
+  cases updatesFloat <;> simp [useGroups, Nat.not_le.mpr short]
+
+theorem selected_result (updatesFloat : Bool) (cost lo hi : Nat)
+    (p : Nat → α) (f : Transition ε σ α) (s : Except ε σ) :
+    (if useGroups updatesFloat cost then (ranges lo (hi-lo)).foldl (group p f) s
+      else scalar p f s (List.range' lo (hi-lo))) =
+        scalar p f s (List.range' lo (hi-lo)) := by
+  rw [ordered_result, ite_self]
+
 theorem stopped (p : Nat → α) (f : Transition ε σ α)
     (e : ε) (is : List Nat) : scalar p f (.error e) is = .error e := by
   induction is with
@@ -145,6 +161,8 @@ theorem charge_preserves (size remaining limit old new : Nat)
 #print axioms local_result
 #print axioms concatenation
 #print axioms ordered_result
+#print axioms short_step
+#print axioms selected_result
 #print axioms stopped
 #print axioms first_error
 #print axioms constant_divisor

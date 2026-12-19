@@ -107,6 +107,7 @@ impl Emitter<'_> {
         bind.push(')');
         let before = budget.left();
         let mut changed = false;
+        let mut updates_float = false;
         for s in steps {
             let value = match s {
                 Stmt::Let(_, e) => e,
@@ -118,6 +119,7 @@ impl Emitter<'_> {
                     value,
                 ) if prep.iter().any(|s| matches!(s, Stmt::Let(v,_) if v == key)) => {
                     changed = true;
+                    updates_float |= value.ty == Ty::F32;
                     value
                 }
                 _ => return None,
@@ -129,8 +131,11 @@ impl Emitter<'_> {
         // Suffix evaluations are never speculated. Their checked arithmetic
         // runs at the original logical index with the exact preceding state.
         budget.checked = true;
+        // Private floating-point recurrence steps can be latency bound
+        // even when the inner expression has relatively few nodes.
+        let minimum = if updates_float { 8 } else { 12 };
         if !changed
-            || before - budget.left() < 12
+            || before - budget.left() < minimum
             || !ordered(suffix, outer, &mut budget)
             || !ordered(outer, &[], &mut budget)
             || !budget.expr(lo, 0)
