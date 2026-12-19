@@ -347,9 +347,9 @@ fn one_worker_completes_partial_reads_without_reusing_stale_bytes() {
     assert!(
         matches!(waiting.read(&mut [0]), Err(e) if matches!(e.kind(), io::ErrorKind::TimedOut|io::ErrorKind::WouldBlock))
     );
+    waiting.set_read_timeout(Some(WAIT)).unwrap();
     let first = finish(split, b"Host: a\r\n\r\n");
     assert!(first.ends_with(b"{\"result\":123}"));
-    waiting.set_read_timeout(Some(WAIT)).unwrap();
     assert_eq!(response(&waiting).unwrap(), first);
 }
 
