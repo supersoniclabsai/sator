@@ -353,10 +353,22 @@ subtraction module for an addition source. The two programs even agree
 on the chosen input. The independent compilation check rejects it.
 
 For a source-only build, [compile_sator.py](../tools/compile_sator.py)
-runs the SATOR reader and, for scalar code, its Wasm or Linux writer in Lean.
+runs the SATOR reader and any selected writer in Lean.
 The [MIR check](../proof/OperaPipeline.lean) compares the full linked
 scalar vector before calling the writer. A separate direct verdict checks
 the final bytes and contracts. See [scope and commands](../opera/README.md#compiling-applications-directly-from-source).
+
+For scalar and binary64 builds, the [optional stage review](../opera/README.md#rebuilding-the-compiler-stages)
+uses a single reviewed compiler seed for all stages. The
+[reproduction theorems](../proof/OperaRebuild.lean) combine the fixed
+point, regenerated reader and writer images, decoding and stage executions
+with the exact MIR or Wasm intermediate. The build runs the independently
+translated methods. The proof establishes that the decoded methods are
+identical, so their modeled execution gives the same result. This does
+not verify the host Wasm engine. The [cross-check](../tools/check_rebuild.py)
+compares the artifacts with Node and exercises a synthetic compiler defect
+that changes only a writer build. The existing application verdict and
+its assumptions still apply.
 
 ## Binary64 kernels
 

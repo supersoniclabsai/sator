@@ -7,7 +7,9 @@ open Sator.OperaPipeline
 
 open Lean in
 run_cmd do
-  for decl in [`Sator.OperaPipeline.kernel_application,
+  for decl in [`Sator.OperaPipeline.rebuilt_scalar,
+               `Sator.OperaPipeline.rebuilt_binary64, `Sator.OperaPipeline.rebuilt_device64,
+               `Sator.OperaPipeline.kernel_application,
                `Sator.OperaPipeline.linked_sound, `Sator.OperaPipeline.build_sound,
                `Sator.OperaPipeline.stage_sound, `Sator.OperaPipeline.gpu_sound,
                `Sator.OperaPipeline.device64_sound, `Sator.OperaPipeline.emit64_sound] do
@@ -25,8 +27,30 @@ def readSource (path : System.FilePath) : IO String := do
   let some src := String.fromUTF8? data | throw (IO.userError "invalid UTF-8")
   return src
 
+def checkStages (compiler : String) (path : Option String)
+    (stages : List (String × String)) : IO Unit := do
+  let some file := path | return
+  let file := System.FilePath.mk file
+  let info ← file.symlinkMetadata
+  unless info.type == .file && info.byteSize.toNat ≤ 1048576 do
+    throw (IO.userError "expected a bounded regular compiler Wasm")
+  let bytes ← IO.FS.readBinFile file
+  unless bytes.size == info.byteSize.toNat do throw (IO.userError "compiler changed during read")
+  let seed := bytes.data.toList.map UInt8.toNat
+  match Sator.KernelSource.Web.Machine.replay compiler seed with
+  | .error e => throw (IO.userError ("compiler replay failed: " ++ e))
+  | .ok _ =>
+    for (src,name) in stages do
+      match rebuild compiler seed src name with
+      | .error e => throw (IO.userError ("OPERA " ++ name ++ ": " ++ e))
+      | .ok _ => pure ()
+    IO.println s!"OPERA_REBUILT {stages.length}"
+
 def main (args : List String) : IO Unit := do
   let root :: mode :: src :: entry :: paths := args | throw (IO.userError "expected OPERA directory, mode, source, entry")
+  let (seed,paths) := match paths with
+    | "--compiler-wasm" :: file :: rest => (some file,rest)
+    | _ => (none,paths)
   unless paths.length < 64 do throw (IO.userError "too many contracts")
   let contracts ← paths.mapM (fun p => readSource (System.FilePath.mk p))
   let dir := System.FilePath.mk root
@@ -35,6 +59,7 @@ def main (args : List String) : IO Unit := do
     throw (IO.userError "invalid OPERA request size")
   let base ← readSource (dir / "compiler.sator")
   if mode == "kernel" then
+    if seed.isSome then throw (IO.userError "review kernel seed at the final verdict")
     unless contracts.isEmpty do throw (IO.userError "mutable kernel contracts are unsupported")
     match kernel base text entry with
     | .error e => throw (IO.userError ("kernel compilation rejected: " ++ e))
@@ -49,6 +74,7 @@ def main (args : List String) : IO Unit := do
     let writer := (← readSource (dir / "text.sator")) ++ "\n" ++ common ++
       (← readSource (dir / (mode ++ ".sator")))
     let method := if mode == "elf64" then "executable" else "compile"
+    checkStages base seed [(reader,"lower64"),(writer,method)]
     match emit64 method reader writer text entry contracts with
     | .error e => throw (IO.userError ("compilation rejected: " ++ e))
     | .ok (wasm,image) =>
@@ -66,6 +92,9 @@ def main (args : List String) : IO Unit := do
       pure (reader, some writer)
     | "binary64" => pure (base ++ "\n" ++ (← readSource (dir / "float.sator")), none)
     | _ => throw (IO.userError "unsupported OPERA mode")
+  match writer with
+  | some w => checkStages base seed [(reader,"lower_linked"),(w,"compile")]
+  | none => checkStages base seed [(reader,"lower64")]
   match build reader writer text entry contracts with
   | .error e => throw (IO.userError ("compilation rejected: " ++ e))
   | .ok bytes =>

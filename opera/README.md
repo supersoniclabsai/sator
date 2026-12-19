@@ -122,6 +122,34 @@ Run `python3 tools/check_pipeline.py target/debug/opera` after building the
 Rust binaries for a separate cross-check. The test introduces the Rust seed
 and Node only after exercising source-only compilation with an empty PATH.
 
+### Rebuilding the compiler stages
+
+Use the [standalone seed](#standalone-compiler) to check that the compiler
+can also regenerate every selected reader and writer. For example, build
+a Linux executable and check the recursive binary64 example with its law.
+
+```sh
+python3 tools/compile_sator.py examples/checked64/tree.sator --binary64 --elf \
+  --compiler-wasm compiler.wasm --contract examples/checked64/spec.sator \
+  --arg 257 --arg 1.0000000000000002 --result 33153 -o checked-tree
+```
+
+Add `--compiler-wasm compiler.wasm` to scalar or binary64 builds targeting
+Wasm, ELF, PTX or Verilog. Lean checks the seed against `compiler.sator`,
+runs it on itself, then uses the same seed to build every required stage.
+It checks the full Wasm of each stage and decodes its instructions.
+[OperaRebuild](../proof/OperaRebuild.lean) proves that these methods give
+the same execution as the reviewed stage sources for this compilation.
+Scalar readers pass the full MIR to the writer. Binary64 readers produce
+Wasm directly, with one further stage for other targets. The binary64
+Verilog writer produces only the ROM. The independently checked hardware
+files are appended separately.
+
+The compiler seed is optional. With or without it, the launcher requires
+a separate TENET verdict on the application before writing the output.
+The rebuild check covers this set of compiler inputs. Only the application
+verdict checks the application's contracts.
+
 ## Linux x86-64 executables
 
 [linux.sator](linux.sator) writes a complete static ELF from the same

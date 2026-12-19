@@ -57,7 +57,7 @@ def verifier(
             modules.append(re.sub(r"^(import |#print ).*$", "", source, flags=re.M))
 
         if pipeline:
-            visit("OperaPipeline")
+            visit("OperaRebuild")
             driver = ROOT / "verifier/CompileMain.lean"
         elif seed:
             visit("KernelSeed")
@@ -157,22 +157,29 @@ def verifier(
                 raise SystemExit("seed output size mismatch")
             return int(accepted[1]), data
 
-        def compile_source(source, entry, mode, contracts):
+        def compile_source(source, entry, mode, contracts, *, compiler_wasm=None):
             artifact = Path(tmp, "candidate.bin")
             intermediate = Path(tmp, "intermediate.wasm")
             artifact.unlink(missing_ok=True)
             intermediate.unlink(missing_ok=True)
+            seed = [] if compiler_wasm is None else ["--compiler-wasm", str(Path(compiler_wasm).absolute())]
             result = run(*flags, "--run", driver, ROOT / "opera", mode,
-                         str(Path(source).absolute()), entry, *contracts)
+                         str(Path(source).absolute()), entry, *seed, *contracts)
             if result.returncode:
                 raise SystemExit(result.stdout or "compilation failed")
+            response = result.stdout
+            if seed:
+                marker = f"OPERA_REBUILT {1 if mode == 'binary64' else 2}\n"
+                if not response.startswith(marker):
+                    raise SystemExit("missing OPERA stage review")
+                response = response[len(marker):]
             data = artifact.read_bytes()
             if mode in ("ptx64", "rtl64", "elf64"):
                 wasm = intermediate.read_bytes()
-                if not data or not wasm or result.stdout != f"OPERA_CANDIDATE {mode} {len(data)} {len(wasm)}\n":
+                if not data or not wasm or response != f"OPERA_CANDIDATE {mode} {len(data)} {len(wasm)}\n":
                     raise SystemExit("unexpected binary64 device compiler response")
                 return data, wasm
-            if not data or result.stdout != f"OPERA_CANDIDATE {mode} {len(data)}\n":
+            if not data or response != f"OPERA_CANDIDATE {mode} {len(data)}\n":
                 raise SystemExit("unexpected compiler response")
             return data
 
