@@ -28,6 +28,31 @@ Text uses the C numeric locale. Trim space around fields, require a complete dec
 
 The proofs concern framing, bounds, publication and the existing arithmetic models. They assume the standard library and CUDA calls satisfy their specifications. Compiler output, decimal library internals, physical hardware and operating-system behavior require separate validation. Write to standard output only after constructing the whole result. Report write, flush and close failures with a failing exit status. A stream can accept a prefix before failing and offers no general rollback. A consumer must check successful process exit before using the bytes.
 
-## Validation plan
+## Running and validating
 
-Compile generated sources under C11 with warnings treated as errors. Exercise argument counts, malformed fields, short and oversized raw streams, read and write errors, allocation failures, driver failure and canonical byte output. Use a compatible GPU for both widths, include multi-input and multi-stage methods, compare the entire output with independent expected values and CPU results, repeat runs for determinism, and run the memory checker. Verify that the executable still works when the source and build intermediates are absent.
+Build an executable for the architecture in the source header. The default target is `sm_75`. The build host needs `ptxas`, the CUDA headers and driver link library, and a C11 compiler. Set `CUDA_HOME` for a nondefault toolkit location.
+
+```sh
+sator build examples/tensor64.sator --target cuda -o layer
+./layer 1.0000000000000002,1,1,2 4503599627370496,-4503599627370496 0
+./layer --raw <inputs.bin >result.bin
+```
+
+The text example prints `1` and `0` on separate lines. Its binary form reads 56 bytes for the three input matrices and writes 16 bytes for the result. Command-line argument limits depend on the host. Use `--raw` for large tensors.
+
+```sh
+cargo test --locked --test tensor_program
+cargo test --locked --lib tensor::
+cargo build --locked
+python3 tools/check_tensor_gpu.py target/debug/sator --sanitize
+```
+
+The host tests on Linux substitute the checked C tensor implementation at the seven-argument boundary. They exercise the actual C11 command-line code with malformed fields, a binary32 double-rounding case, wrong matrix and byte counts, read and write errors, and injected allocation, formatting and driver errors. The separate driver tests cover failures at individual CUDA calls. The device check builds both executables, verifies image inclusion and removes the temporary source and image before execution. It compares the interpreter and both executables against independent expected values. Each GPU program runs three binary trials, one text trial, six negative controls and an optional full leak and memory check. Use `--arch sm_75` to override the architecture detected from the first GPU.
+
+A Linux x64 run on a Tesla T4 with CUDA 13.5 compiled all six generated GPU programs under C11 with `-Wall -Wextra -Werror`. The interpreter, standalone CPU, standalone GPU and independent expected results agreed on all 6,984 output bytes per trial after decoding text. The raw comparisons included canonical NaNs, both zeros, subnormals, separate product rounding, broadcast bias and partial matrix tiles. All 36 invalid invocations failed without writing results and all six Compute Sanitizer runs reported zero errors. Windows stream mode is covered by source checks. This hardware run covered Linux only.
+
+| Method | F32 bytes | F64 bytes |
+| --- | ---: | ---: |
+| Identity with exceptional values | 72 | 144 |
+| Matrix product with sensitive rounding | 12 | 24 |
+| Fused affine layer, scaling and transpose | 2,244 | 4,488 |
