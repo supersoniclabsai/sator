@@ -429,6 +429,17 @@ The [synthetic fault test](../tools/check_portable_fault.py) changes a
 comment before the scalar reader only during device compilation. The
 mutant reproduces itself and both application files remain unchanged.
 
+[Portable.scalar_artifacts and Portable.binary64_artifacts](../proof/OperaPortableTargets.lean)
+combine the three device reviews with a common application Wasm and
+compiler. Each device execution must observe the same linked MIR or the
+same F64 Wasm at its writer input. The scalar theorem relates modeled
+results on typed inputs for an active lane with matching input columns.
+The F64 theorem checks the supplied invocation, including its laws,
+decoded ELF, PTX registers and circuit ROM. The RTL library is appended
+separately. These theorems require the independent artifact verdicts
+in addition to the compiler traces. They do not establish what physical
+hardware did or prove every possible compiler invocation correct.
+
 For [scalar targets](../opera/README.md#unified-scalar-targets),
 [Trace.scalar_writer](../proof/OperaTrace.lean) ties the reproduced
 writer to the same word sequence observed inside the compiler.
