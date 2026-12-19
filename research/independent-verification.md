@@ -110,6 +110,39 @@ does not execute the Linux loader, startup argument parser, output system
 calls, physical processors, a Wasm engine, PTX or a synthesized bitstream.
 Protect the reviewed files against replacement before execution.
 
+## Checking standalone Verilog and PTX
+
+Pass exactly one of `--verilog FILE` or `--ptx FILE` to `tenet verify` or
+`tools/verify.py`. Supply the original sources, entry and any contracts,
+as in the [OPERA examples](../opera/README.md#standalone-verilog-and-ptx).
+These modes accept no bundle, compiler theorem, optimization hints, binary64
+observation or additional target. The only evidence is the candidate file.
+Lean reads the original files and checks the laws. A verdict with zero laws
+makes no user-specified functional claim.
+
+[device_sound](../proof/Verdict.lean) links acceptance to the selected
+method, all supplied laws and exact bytes through EOF. The independent
+[printers and semantics](../proof/TextBytes.lean) share a typed circuit
+or scheduled instruction list. For typed arguments the circuit yields
+the linked return word. For an active PTX lane with a well-typed input
+column, the scheduled computation yields that same word independently
+of the initial scratch registers and predicate. Column `lane` reads
+argument `j` at word index `j * count + lane`.
+[four_targets](../proof/OperaAgreement.lean) takes separate ELF, Wasm,
+Verilog and PTX verdicts over identical sources, contracts and entry and
+relates their four little-endian result bytes.
+
+The [source-only launcher](../proof/OperaApplication.lean) also checks
+the entire MIR vector between the executed SATOR reader and writer.
+A direct file review alone cannot identify a producer, reconstruct its
+internal data or distinguish two sources with the same canonical output.
+Keep source selection, host I/O and the reviewed Lean implementation
+within the trust boundary. The proof does not parse general Verilog or
+PTX or establish the printers against external language specifications.
+It excludes assembler and synthesis behavior, device memory allocation,
+launch geometry, drivers, resource limits, timing and physical execution.
+The simulations exercise synthetic inputs and do not extend the theorem.
+
 ## Publication from OPERA
 
 A closed scalar `.sator` build with `--verified`, an external contract or an

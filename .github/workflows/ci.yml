@@ -41,10 +41,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &review-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install verification tools
+      - &review-tools
+        name: Install verification tools
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends iverilog yosys yosys-dev
@@ -55,7 +57,8 @@ jobs:
           "$RUNNER_TEMP/elan-init" -y --no-modify-path --default-toolchain none
           "$HOME/.elan/bin/elan" toolchain install "$(cat lean-toolchain)"
           echo "SATOR_LEAN=$("$HOME/.elan/bin/elan" which lean)" >> "$GITHUB_ENV"
-      - run: cargo +stable build --locked --bins
+      - &review-build
+        run: cargo +stable build --locked --bins
       - name: Run tests requiring Lean
         run: cargo +stable test --locked --no-fail-fast -- --ignored --test-threads=1
       - name: Audit core theorem dependencies
@@ -68,6 +71,15 @@ jobs:
         run: python3 tools/check_float_wasm.py target/debug/tenet
       - name: Check independent Lean verdicts and tampered bundles
         run: python3 tools/check_verdict.py target/debug/tenet
+
+  bootstrap:
+    name: OPERA bootstrap and replay
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - *review-checkout
+      - *review-tools
+      - *review-build
       - name: Reproduce OPERA comparison rules and check the exact Rust module
         run: |
           cargo +stable run --locked --example bootstrap
@@ -88,6 +100,15 @@ jobs:
         run: python3 tools/check_seed.py target/debug/opera
       - name: Replay the standalone compiler in Lean and reject incorrect compiler behavior
         run: python3 tools/check_replay.py target/debug/tenet
+
+  standalone:
+    name: Standalone compiler and execution
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - *review-checkout
+      - *review-tools
+      - *review-build
       - name: Verify the exact compiler, reader and writer Wasm images from SATOR sources
         run: python3 tools/check_kernel_host.py target/debug/tenet
       - name: Rebuild the SATOR compiler twice in Wasm and review the resulting adder
@@ -108,3 +129,18 @@ jobs:
         run: python3 tools/check_induction.py
       - name: Check WebAssembly, RTL and simulated iCE40 cells
         run: python3 tools/check_ice40.py target/debug/tenet
+
+  devices:
+    name: SATOR device writers and simulation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - *review-checkout
+      - *review-tools
+      - *review-build
+      - name: Check raw scalar MIR inputs and writer limits
+        run: |
+          target/debug/opera bootstrap -o "$RUNNER_TEMP/device-seed.wasm"
+          node tools/check_device_mir.mjs "$RUNNER_TEMP/device-seed.wasm"
+      - name: Verify standalone PTX and Verilog and simulate the resulting circuit
+        run: python3 tools/check_devices.py target/debug/tenet

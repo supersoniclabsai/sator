@@ -92,8 +92,8 @@ compiler-supplied Lean code is needed.
 * Scalar mode runs `lower_linked` from the combined compiler and scalar
   sources. [OperaPipeline.linked_sound](../proof/OperaPipeline.lean) shows
   that the entire returned U32 vector equals the encoding of the independently
-  linked entry and is the input to `compile` in `wasm.sator` or, with
-  `--elf`, in `linux.sator`. This includes
+  linked entry and is the input to `compile` in the selected Wasm, ELF,
+  Verilog or PTX writer. This includes
   the header, type tags, label and four words per instruction. For example,
   a Bool literal and result replaced with U32 can produce identical Wasm.
   The MIR check rejects this substitution. The separate direct verdict
@@ -167,6 +167,47 @@ output. It exercises both reviewed backends on 512 synthetic adder inputs,
 checks unsigned boundaries and malformed invocations, and rejects altered
 images and malformed MIR. A synthetic writer that swaps the add and
 subtract opcodes must fail review without publishing a file.
+
+## Standalone Verilog and PTX
+
+[verilog.sator](verilog.sator) emits combinational wires and assignments.
+[ptx.sator](ptx.sator) emits a PTX 7.0 batch kernel for sm_70. It fuses
+adjacent multiply/add and comparison/select pairs where applicable,
+slices the program backwards from its result and checks Boolean rows in
+groups of four, including unused Booleans. Both use [text.sator](text.sator)
+to check MIR shape, identifiers, slot types, operand order and padding.
+The writers accept at most 128 ASCII name bytes, 127 arguments and 1008
+slots including parameters. The linked reader currently limits each
+declaration to 64 arguments. These targets accept the linked integer and
+Boolean subset. Floating-point programs require a different backend.
+
+To build with Python and Lean alone, choose new output paths.
+
+```sh
+export SATOR_LEAN="$(elan which lean)"
+python3 tools/compile_sator.py examples/adder/ripple.sator --entry ripple \
+  --contract examples/adder/spec.sator --verilog -o adder.v
+python3 tools/compile_sator.py examples/adder/ripple.sator --entry ripple \
+  --contract examples/adder/spec.sator --ptx -o adder.ptx
+```
+
+With a Wasm seed, Node can also emit unchecked candidates. Check them
+against the original files before use. The Python and Rust launchers
+support both targets.
+
+```sh
+node tools/opera.mjs compiler.wasm examples/adder/ripple.sator --verilog --entry ripple -o candidate.v
+node tools/opera.mjs compiler.wasm examples/adder/ripple.sator --ptx --entry ripple -o candidate.ptx
+python3 tools/verify.py examples/adder/ripple.sator --entry ripple --contract examples/adder/spec.sator --verilog candidate.v
+target/debug/tenet verify examples/adder/ripple.sator --entry ripple --contract examples/adder/spec.sator --ptx candidate.ptx
+```
+
+[Device verification](../research/independent-verification.md#checking-standalone-verilog-and-ptx)
+covers exact source text for the target and its modeled behavior before
+assembly or synthesis. Run `python3 tools/check_devices.py target/debug/tenet`
+to compare the three routes, simulate RTL and synthesized iCE40 cells,
+and check synthetic altered or unrelated programs. For synthetic raw MIR
+limits, run `node tools/check_device_mir.mjs compiler.wasm`.
 
 ## Independent bootstrap review
 
