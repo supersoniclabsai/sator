@@ -233,6 +233,12 @@ correctness and real engine execution outside the claim. The count in this mode
 is the number of source functions. Contracts and observed results require
 the scalar or binary64 modes.
 
+For a source-only build, [compile_sator.py](../tools/compile_sator.py)
+runs the SATOR reader and, for scalar code, its Wasm writer in Lean.
+The [MIR check](../proof/OperaPipeline.lean) compares the full linked
+scalar vector before calling the writer. A separate direct verdict checks
+the final bytes and contracts. See [scope and commands](../opera/README.md#compiling-applications-directly-from-source).
+
 ## Binary64 kernels
 
 Use this separate protocol to check one call. Supply the original files,

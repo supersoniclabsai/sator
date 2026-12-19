@@ -24,7 +24,9 @@ def readSource (path : System.FilePath) : IO String := do
   return src
 
 def main (args : List String) : IO Unit := do
-  let [root,mode,src,entry] := args | throw (IO.userError "expected OPERA directory, mode, source, entry")
+  let root :: mode :: src :: entry :: paths := args | throw (IO.userError "expected OPERA directory, mode, source, entry")
+  unless paths.length < 64 do throw (IO.userError "too many contracts")
+  let contracts ← paths.mapM (fun p => readSource (System.FilePath.mk p))
   let dir := System.FilePath.mk root
   let text ← readSource src
   unless !entry.isEmpty && entry.utf8ByteSize ≤ 128 && text.utf8ByteSize + entry.utf8ByteSize + 1 ≤ 131072 do
@@ -35,7 +37,7 @@ def main (args : List String) : IO Unit := do
                         some (← readSource (dir / "wasm.sator")))
     | "binary64" => pure (base ++ "\n" ++ (← readSource (dir / "float.sator")), none)
     | _ => throw (IO.userError "unsupported OPERA mode")
-  match build reader writer text entry with
+  match build reader writer text entry contracts with
   | .error e => throw (IO.userError ("compilation rejected: " ++ e))
   | .ok bytes =>
     IO.FS.writeBinFile "candidate.wasm" ⟨bytes.toArray⟩

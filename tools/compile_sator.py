@@ -21,25 +21,30 @@ def main():
         parser.error("output already exists")
     if args.binary64 != (args.result is not None) or (args.arg and not args.binary64):
         parser.error("provide --result and any --arg values only with --binary64, which requires --result")
-    source = args.source
-    if source.suffix != ".sator" or source.is_symlink() or not source.is_file():
-        parser.error("expected a regular .sator file")
+    if len(args.contract) >= 64:
+        parser.error("expected at most 63 contracts")
     mode = "binary64" if args.binary64 else "linked"
     observation = (args.result, args.arg) if args.binary64 else None
     with tempfile.TemporaryDirectory(prefix="opera-") as tmp:
         # Both readers see identical bytes even if the original path changes.
-        snapshot = Path(tmp, "source.sator")
-        with source.open("rb") as f:
-            text = f.read(131073)
-        if len(text) > 131072:
-            parser.error("source exceeds 131072 bytes")
-        snapshot.write_bytes(text)
+        paths = []
+        for i, source in enumerate([args.source, *args.contract]):
+            if source.suffix != ".sator" or source.is_symlink() or not source.is_file():
+                parser.error(f"expected a regular .sator file at {source}")
+            snapshot = Path(tmp, f"input-{i}.sator")
+            with source.open("rb") as f:
+                text = f.read(131073)
+            if len(text) > 131072:
+                parser.error(f"{source} exceeds 131072 bytes")
+            snapshot.write_bytes(text)
+            paths.append(snapshot)
+        program, *contracts = paths
         with verifier(pipeline=True) as compile_source:
-            data = compile_source(snapshot, args.entry, mode)
+            data = compile_source(program, args.entry, mode, contracts)
         candidate = Path(tmp, "program.wasm")
         candidate.write_bytes(data)
         with verifier(binary64=args.binary64) as check:
-            result = check(None, args.entry, [snapshot], args.contract, observation, wasm=candidate)
+            result = check(None, args.entry, [program], contracts, observation, wasm=candidate)
         kind = "direct-binary64-wasm" if args.binary64 else "direct-wasm"
         if result.returncode or not re.fullmatch(rf"TENET_ACCEPT {kind} [0-9]+\n", result.stdout):
             raise SystemExit(result.stdout or "missing TENET verdict")

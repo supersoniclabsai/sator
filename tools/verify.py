@@ -110,11 +110,11 @@ def verifier(*, bootstrap=False, binary64=False, kernel=False, seed=False, pipel
                 raise SystemExit("seed output size mismatch")
             return int(accepted[1]), data
 
-        def compile_source(source, entry, mode):
+        def compile_source(source, entry, mode, contracts):
             artifact = Path(tmp, "candidate.wasm")
             artifact.unlink(missing_ok=True)
             result = run(*flags, "--run", driver, ROOT / "opera", mode,
-                         str(Path(source).absolute()), entry)
+                         str(Path(source).absolute()), entry, *contracts)
             if result.returncode:
                 raise SystemExit(result.stdout or "compilation failed")
             data = artifact.read_bytes()

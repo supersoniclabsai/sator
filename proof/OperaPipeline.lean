@@ -58,8 +58,8 @@ def wire (m : VerifySource.Method) : Option Data := do
   let params := m.types.map (fun t => OperaWasm.kind (some t))
   return header ++ label ++ params ++ (← m.body.code.mapM record).flatten
 
-def linked (reader writer src entry : String) : R Data :=
-  match VerifySource.read [src] [] with
+def linked (reader writer src entry : String) (contracts : List String) : R Data :=
+  match VerifySource.read [src] contracts with
   | .error e => .error e
   | .ok book =>
     match book.defs.find? (·.name == entry) with
@@ -71,9 +71,9 @@ def linked (reader writer src entry : String) : R Data :=
         if wire root == some mir then stage writer "compile" mir
         else .error "OPERA MIR disagrees with linked source"
 
-theorem linked_sound {reader writer src entry : String} {file : Data}
-    (ok : linked reader writer src entry = .ok file) :
-    ∃ book root mir, VerifySource.read [src] [] = .ok book ∧
+theorem linked_sound {reader writer src entry : String} {contracts : List String} {file : Data}
+    (ok : linked reader writer src entry contracts = .ok file) :
+    ∃ book root mir, VerifySource.read [src] contracts = .ok book ∧
       book.defs.find? (·.name == entry) = some root ∧
       Ran reader "lower_linked" (request src entry) mir ∧
       wire root = some mir ∧ Ran writer "compile" mir file := by
@@ -92,9 +92,10 @@ theorem linked_sound {reader writer src entry : String} {file : Data}
   rename_i eq
   exact ⟨book,root,mir,hr,he,stage_sound hm,eq_of_beq eq,stage_sound ok⟩
 
-def build (reader : String) (writer : Option String) (src entry : String) : R (List UInt8) :=
+def build (reader : String) (writer : Option String) (src entry : String)
+    (contracts : List String) : R (List UInt8) :=
   let compiled := match writer with
-    | some w => linked reader w src entry
+    | some w => linked reader w src entry contracts
     | none => stage reader "lower64" (request src entry)
   match compiled with
   | .error e => .error e
@@ -103,9 +104,9 @@ def build (reader : String) (writer : Option String) (src entry : String) : R (L
     if bytes.map UInt8.toNat == file then .ok bytes else .error "non-byte output"
 
 theorem build_sound {reader src entry : String} {writer : Option String} {bytes : List UInt8}
-    (ok : build reader writer src entry = .ok bytes) :
+    {contracts : List String} (ok : build reader writer src entry contracts = .ok bytes) :
     match writer with
-    | some w => linked reader w src entry = .ok (bytes.map UInt8.toNat)
+    | some w => linked reader w src entry contracts = .ok (bytes.map UInt8.toNat)
     | none => Ran reader "lower64" (request src entry) (bytes.map UInt8.toNat) := by
   cases writer <;> simp only [build] at ok <;> split at ok <;> try contradiction
   all_goals
