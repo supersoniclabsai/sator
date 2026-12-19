@@ -190,7 +190,26 @@ kernel def intern(src: Array(U32), table: Mut(U32), start: U32, n: U32): U32
   return 0
 end
 
-kernel def scan(src: Array(U32), t: Mut(U32)): Bool
+# In pure def files U1..U32 are types. U followed by any decimal
+# sequence is reserved, including invalid widths. Keep U-prefixed names.
+kernel def pure_token(src: Array(U32), start: U32, n: U32, fallback: U32): U32
+  if src[start] != 85 || n < 2
+    return fallback
+  end
+  size = 0
+  for i in 1...n
+    if !digit(src[start + i])
+      return fallback
+    end
+    size = size * 10 + src[start + i] - 48
+  end
+  if n > 3 || src[start + 1] == 48 || size > 32
+    return 319
+  end
+  return 400 + size
+end
+
+kernel def scan(src: Array(U32), t: Mut(U32), pure: Bool): Bool
   table = buffer(32768, 0)
   entry = intern(src, table, 1, src[0])
   i = 1 + src[0]
@@ -219,6 +238,9 @@ kernel def scan(src: Array(U32), t: Mut(U32)): Bool
           return false
         end
         x = keyword(src, start, i - start)
+        if pure
+          x = pure_token(src, start, i - start, x)
+        end
         v = intern(src, table, start, i - start)
         if v == 0
           return false
@@ -227,7 +249,7 @@ kernel def scan(src: Array(U32), t: Mut(U32)): Bool
         if digit(x)
           base = 10
           i = start
-          if x == 48 && y == 120
+          if !pure && x == 48 && (y == 120 || y == 88)
             base = 16
             i = i + 2
           end
@@ -1043,7 +1065,7 @@ kernel def compile(input: Array(U32)): Array(U32)
   end
   t = buffer(len(input) * 2 + 8, 0)
   p = buffer(48192, 0)
-  if !scan(input, t) || !declarations(t, p)
+  if !scan(input, t, false) || !declarations(t, p)
     return buffer(0, 0)
   end
   entry = find_fn(p, 1)

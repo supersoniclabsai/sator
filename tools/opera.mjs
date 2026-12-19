@@ -3,10 +3,10 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-export function runWords(module, words) {
-  const { memory, compile } = new WebAssembly.Instance(module, {}).exports;
+function invoke(module, entry, words) {
+  const { memory, [entry]: compile } = new WebAssembly.Instance(module, {}).exports;
   if (!(memory instanceof WebAssembly.Memory) || typeof compile !== 'function') {
-    throw new Error('expected exports memory and compile');
+    throw new Error(`expected exports memory and ${entry}`);
   }
   if (words.length >= 524288) throw new Error('request exceeds input region');
   const data = new DataView(memory.buffer);
@@ -19,9 +19,17 @@ export function runWords(module, words) {
   const n = data.getUint32(ptr, true);
   if (!n) throw new Error('SATOR rejected input (invalid, unsupported or over limit)');
   if (n > (data.byteLength - ptr - 4) / 4) throw new Error('invalid result size');
+  const result = new Uint32Array(n);
+  for (let i = 0; i < n; ++i) result[i] = data.getUint32(ptr + 4 + 4 * i, true);
+  return result;
+}
+
+export function runWords(module, words) {
+  const result = invoke(module, 'compile', words);
+  const n = result.length;
   const bytes = Buffer.alloc(n);
   for (let i = 0; i < n; ++i) {
-    const byte = data.getUint32(ptr + 4 + 4 * i, true);
+    const byte = result[i];
     if (byte > 255) throw new Error('invalid result byte');
     bytes[i] = byte;
   }
@@ -29,23 +37,44 @@ export function runWords(module, words) {
   return bytes;
 }
 
-export function compileSource(module, source, entry = 'compile') {
+function request(source, entry) {
   const name = Buffer.from(entry);
   if (name.length > 128 || name.length + source.length + 1 > 131072) {
     throw new Error('oversize entry or source');
   }
-  return runWords(module, [name.length, ...name, ...source]);
+  return [name.length, ...name, ...source];
+}
+
+export function compileSource(module, source, entry = 'compile') {
+  return runWords(module, request(source, entry));
+}
+
+// Both compiler stages are built by SATOR. Pass the complete MIR vector
+// unchanged from the source reader to the binary writer.
+export function scalarCompiler(module) {
+  const read = file => readFileSync(new URL('../opera/' + file, import.meta.url));
+  const source = Buffer.concat([read('compiler.sator'), Buffer.from('\n'), read('scalar.sator')]);
+  const reader = new WebAssembly.Module(compileSource(module, source, 'lower'));
+  const writer = new WebAssembly.Module(compileSource(module, read('wasm.sator')));
+  return (text, entry) => {
+    const mir = invoke(reader, 'lower', request(text, entry));
+    return { mir, bytes: runWords(writer, mir) };
+  };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const [compiler, file, ...args] = process.argv.slice(2);
-    const entry = args[0] === '--entry' ? args.splice(0, 2)[1] : 'compile';
+    const scalar = args[0] === '--scalar';
+    if (scalar) args.shift();
+    const entry = args[0] === '--entry' ? args.splice(0, 2)[1] : scalar ? 'main' : 'compile';
     if (!compiler || !file?.endsWith('.sator') || !entry || args.length !== 2 || args[0] !== '-o') {
-      throw new Error('usage: node tools/opera.mjs compiler.wasm file.sator [--entry name] -o output.wasm');
+      throw new Error('usage: node tools/opera.mjs compiler.wasm file.sator [--scalar] [--entry name] -o output.wasm');
     }
     const module = new WebAssembly.Module(readFileSync(compiler));
-    const bytes = compileSource(module, readFileSync(file), entry);
+    const source = readFileSync(file);
+    const bytes = scalar ? scalarCompiler(module)(source, entry).bytes
+                         : compileSource(module, source, entry);
     writeFileSync(args[1], bytes, {flag: 'wx'});
     console.log(`wrote ${args[1]} (${bytes.length} bytes)`);
   } catch (e) {

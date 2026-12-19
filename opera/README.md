@@ -48,6 +48,40 @@ exclude shared bugs. The Lean verdict covers the adder artifact. The
 kernel compiler, seed toolchain, Wasm runtime and host remain trusted
 for self-compilation. The bootstrap command rejects `--verified`.
 
+## Standalone scalar translation
+
+With the standalone compiler above, `--scalar` compiles the [scalar
+reader](scalar.sator) and [writer](wasm.sator) in memory. The reader
+shares the kernel tokenizer and symbol table. It parses the original
+file, checks all definitions, and lowers the selected entry to a vector
+of typed MIR records. The driver passes the vector unchanged to the
+writer. Neither stage invokes Rust. Keep the three SATOR sources next
+to the driver in the repository layout.
+
+```sh
+node tools/opera.mjs compiler.wasm examples/adder/ripple.sator --scalar --entry ripple -o ripple-direct.wasm
+target/debug/tenet evidence examples/adder/ripple.sator --entry ripple --contract examples/adder/spec.sator --no-opt -o ripple-data
+target/debug/tenet verify examples/adder/ripple.sator --entry ripple --contract examples/adder/spec.sator --evidence ripple-data --wasm ripple-direct.wasm
+python3 tools/check_scalar_host.py target/debug/tenet
+```
+
+This path supports pure `def` with U1 through U32, Bool, decimal
+constants, immutable bindings, casts, literal shifts, comparisons,
+arithmetic, bit operations and nested conditionals. It has no optimizer.
+It rejects calls, embedded laws, non-scalar types and reserved kernel
+identifiers. Use separate contracts for review. The instruction limit
+including parameters is 50000. The full evidence verifier has a smaller
+limit of 1008 slots and requires `--no-opt` on the evidence producer
+to reproduce the direct schedule reliably.
+
+The [test](../tools/check_scalar_host.py) translates the adder and both OPERA
+comparison rules before asking Rust for any evidence. It compares every
+record and byte, submits the translations to Lean, swaps valid modules
+between programs, and checks execution. The [external image
+theorem](../proof/Verdict.lean) connects a separately supplied Wasm
+file to execution of the original scalar body on typed inputs. The
+test also exercises synthetic width, shift and rejection cases.
+
 ## Scalar Wasm backend
 
 [wasm.sator](wasm.sator) writes the complete binary module used in a

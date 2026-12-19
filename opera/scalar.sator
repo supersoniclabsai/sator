@@ -1,0 +1,339 @@
+# Scalar source to linked MIR. Loaded together with compiler.sator.
+# Value encoding: ID << 12 | literal width << 6 | type width (0 means Bool).
+# A nonzero literal width allows a bare constant to adopt a narrower type.
+# State p extends the kernel reader with arity [7] and record count [8].
+# code contains the same four-word records consumed by wasm.sator.
+
+kernel def scalar_op(x: U32): U32
+  if x == 0x2a # *
+    return 7 * 256 + 5
+  end
+  if x == 0x2b # +
+    return 6 * 256 + 3
+  end
+  if x == 0x2d # -
+    return 6 * 256 + 4
+  end
+  if x == 0x3c3c # <<
+    return 5 * 256 + 15
+  end
+  if x == 0x3e3e # >>
+    return 5 * 256 + 16
+  end
+  if x == 0x26 # &
+    return 4 * 256 + 6
+  end
+  if x == 0x5e # ^
+    return 3 * 256 + 8
+  end
+  if x == 0x7c # |
+    return 2 * 256 + 7
+  end
+  if x == 0x3d3d # ==
+    return 1 * 256 + 9
+  end
+  if x == 0x213d # !=
+    return 1 * 256 + 10
+  end
+  if x == 0x3c # <
+    return 1 * 256 + 11
+  end
+  if x == 0x3c3d # <=
+    return 1 * 256 + 12
+  end
+  if x == 0x3e # >
+    return 1 * 256 + 13
+  end
+  if x == 0x3e3d # >=
+    return 1 * 256 + 14
+  end
+  return 0
+end
+
+kernel def scalar_type(t: Array(U32), p: Mut(U32)): U32
+  expect(t, p, 58)
+  x = t[p[0]]
+  if x == 303
+    p[0] = p[0] + 2
+    return 0
+  end
+  if x >= 401 && x <= 432
+    p[0] = p[0] + 2
+    return x - 400
+  end
+  p[1] = 1
+  return 0
+end
+
+kernel def record(p: Mut(U32), code: Mut(U32), tag: U32, a: U32, b: U32, c: U32, ty: U32): U32
+  id = p[7] + p[8]
+  if id >= 50000 || p[1] != 0
+    p[1] = 1
+    return 0
+  end
+  at = p[8] * 4
+  code[at] = tag
+  code[at + 1] = a
+  code[at + 2] = b
+  code[at + 3] = c
+  p[8] = p[8] + 1
+  return (id << 12) | ty
+end
+
+kernel def narrow(p: Mut(U32), code: Mut(U32), value: U32): U32
+  ty = value & 63
+  if ty == 32 || ty == 0
+    return value
+  end
+  mask = record(p, code, 0, (1 << ty) - 1, 0, 0, ty)
+  return record(p, code, 6, value >> 12, mask >> 12, 0, ty)
+end
+
+kernel def permits(v: U32, ty: U32): Bool
+  bound = (v >> 6) & 63
+  return (v & 63) == ty || (bound != 0 && bound <= ty)
+end
+
+kernel def common_type(p: Mut(U32), a: U32, b: U32): U32
+  if permits(a, b & 63)
+    return b & 63
+  end
+  if permits(b, a & 63)
+    return a & 63
+  end
+  p[1] = 1
+  return 0
+end
+
+kernel def shift_word(p: Mut(U32), code: Mut(U32), tag: U32, value: U32, k: U32): U32
+  ty = value & 63
+  id = value >> 12
+  if k >= ty
+    p[1] = 1
+    return 0
+  end
+  if k == 0
+    return (id << 12) | ty
+  end
+  if tag == 15
+    factor = record(p, code, 0, 1 << k, 0, 0, ty)
+    product = record(p, code, 5, id, factor >> 12, 0, ty)
+    return narrow(p, code, product)
+  end
+  zero = record(p, code, 0, 0, 0, 0, ty)
+  acc = zero
+  for i in 0...ty - k
+    src = record(p, code, 0, 1 << (i + k), 0, 0, ty)
+    dst = record(p, code, 0, 1 << i, 0, 0, ty)
+    part = record(p, code, 6, id, src >> 12, 0, ty)
+    absent = record(p, code, 9, part >> 12, zero >> 12, 0, 0)
+    bit = record(p, code, 2, absent >> 12, zero >> 12, dst >> 12, ty)
+    acc = record(p, code, 7, acc >> 12, bit >> 12, 0, ty)
+  end
+  return acc
+end
+
+kernel def scalar_atom(t: Array(U32), p: Mut(U32), code: Mut(U32), depth: U32): U32
+  x = t[p[0]]
+  v = t[p[0] + 1]
+  if x == 0
+    p[1] = 1
+    return 0
+  end
+  p[0] = p[0] + 2
+  if x == 257
+    required = 1
+    while required < 32 && (v >> required) != 0
+      required = required + 1
+    end
+    return record(p, code, 0, v, 0, 0, 32 | (required << 6))
+  end
+  if x == 314 || x == 315
+    return record(p, code, 1, 315 - x, 0, 0, 0)
+  end
+  if x == 40
+    value = scalar_expr(t, p, code, depth, 1)
+    expect(t, p, 41)
+    return value
+  end
+  if x >= 401 && x <= 432
+    expect(t, p, 40)
+    value = scalar_expr(t, p, code, depth, 1)
+    expect(t, p, 41)
+    from = value & 63
+    to = x - 400
+    if from == 0
+      p[1] = 1
+    end
+    cast = ((value >> 12) << 12) | to
+    if to < from
+      return narrow(p, code, cast)
+    end
+    return cast
+  end
+  if x == 256
+    at = binding(p, v)
+    if at == 0
+      p[1] = 1
+      return 0
+    end
+    return p[at + 2]
+  end
+  if x == 307
+    guard = scalar_expr(t, p, code, depth, 1)
+    if (guard & 63) != 0
+      p[1] = 1
+      return 0
+    end
+    newline(t, p)
+    yes = scalar_block(t, p, code, depth)
+    expect(t, p, 308)
+    newline(t, p)
+    no = scalar_block(t, p, code, depth)
+    expect(t, p, 309)
+    ty = common_type(p, yes, no)
+    a = (yes >> 6) & 63
+    b = (no >> 6) & 63
+    if a != 0 && b != 0
+      ty = ty | (select(a > b, a, b) << 6)
+    end
+    return record(p, code, 2, guard >> 12, yes >> 12, no >> 12, ty)
+  end
+  p[1] = 1
+  return 0
+end
+
+kernel def scalar_expr(t: Array(U32), p: Mut(U32), code: Mut(U32), depth: U32, floor: U32): U32
+  if depth >= 48 || p[1] != 0
+    p[1] = 1
+    return 0
+  end
+  a = scalar_atom(t, p, code, depth + 1)
+  comparison = false
+  while p[1] == 0
+    op = scalar_op(t[p[0]])
+    prec = op >> 8
+    if prec < floor
+      return a
+    end
+    tag = op & 255
+    p[0] = p[0] + 2
+    if tag >= 15
+      k = t[p[0] + 1]
+      expect(t, p, 257)
+      if (scalar_op(t[p[0]]) >> 8) > 5
+        p[1] = 1
+        return 0
+      end
+      a = shift_word(p, code, tag, a, k)
+    else
+      b = scalar_expr(t, p, code, depth + 1, prec + 1)
+      ty = common_type(p, a, b)
+      if (ty == 0 && (tag <= 5 || tag > 10)) || (prec == 1 && comparison)
+        p[1] = 1
+        return 0
+      end
+      if prec == 1
+        comparison = true
+        ty = 0
+      end
+      a = record(p, code, tag, a >> 12, b >> 12, 0, ty)
+      if tag <= 5
+        a = narrow(p, code, a)
+      end
+    end
+  end
+  return a
+end
+
+kernel def scalar_block(t: Array(U32), p: Mut(U32), code: Mut(U32), depth: U32): U32
+  mark = p[3]
+  while p[1] == 0 && t[p[0]] == 256 && t[p[0] + 2] == 61
+    sym = t[p[0] + 1]
+    p[0] = p[0] + 4
+    v = scalar_expr(t, p, code, depth, 1)
+    newline(t, p)
+    declare(p, sym, v & 0xfffff03f, 0)
+  end
+  result = scalar_expr(t, p, code, depth, 1)
+  newline(t, p)
+  p[3] = mark
+  return result
+end
+
+# Check every declaration, including those outside the selected entry.
+kernel def lower(input: Array(U32)): Array(U32)
+  if len(input) < 3 || len(input) > 131072 || input[0] == 0 || input[0] > 128 || input[0] + 1 >= len(input)
+    return buffer(0, 0)
+  end
+  t = buffer(len(input) * 2 + 8, 0)
+  p = buffer(48192, 0)
+  if !scan(input, t, true)
+    return buffer(0, 0)
+  end
+  code = buffer(200000, 0)
+  result = buffer(0, 0)
+  lines(t, p)
+  while t[p[0]] != 0
+    expect(t, p, 301)
+    name = t[p[0] + 1]
+    expect(t, p, 256)
+    if p[1] != 0 || p[2] >= 256 || find_fn(p, name) != 256
+      return buffer(0, 0)
+    end
+    p[signature(p[2])] = name
+    p[2] = p[2] + 1
+    p[3] = 0
+    p[4] = 0
+    p[8] = 0
+    expect(t, p, 40)
+    while t[p[0]] != 41 && p[1] == 0
+      if p[3] >= 64
+        return buffer(0, 0)
+      end
+      if p[3] != 0
+        expect(t, p, 44)
+      end
+      sym = t[p[0] + 1]
+      expect(t, p, 256)
+      ty = scalar_type(t, p)
+      declare(p, sym, ty, 0)
+    end
+    expect(t, p, 41)
+    ret = scalar_type(t, p)
+    newline(t, p)
+    n = p[3]
+    p[7] = n
+    for i in 0...n
+      j = 35000 + i * 4
+      v = (i << 12) | p[j + 2]
+      masked = narrow(p, code, v)
+      p[j + 2] = masked
+    end
+    value = scalar_block(t, p, code, 0)
+    expect(t, p, 309)
+    newline(t, p)
+    if p[1] != 0 || !permits(value, ret)
+      return buffer(0, 0)
+    end
+    if name == 1
+      base = 5 + input[0] + n
+      result = buffer(base + p[8] * 4, 0)
+      result[0] = input[0]
+      result[1] = n
+      result[2] = p[8]
+      result[3] = value >> 12
+      result[4] = select(ret == 0, 1, 0)
+      for i in 0...input[0]
+        result[5 + i] = input[1 + i]
+      end
+      for i in 0...n
+        result[5 + input[0] + i] = select((p[35002 + i * 4] & 63) == 0, 1, 0)
+      end
+      for i in 0...p[8] * 4
+        result[base + i] = code[i]
+      end
+    end
+  end
+  return result
+end
