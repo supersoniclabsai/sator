@@ -52,6 +52,9 @@ fn pure_domain_excludes_unsupported_helpers_and_statements() {
         "def helper(x:Nat):Nat\n x + 1\nend\ndef main(x:I64):I64\n x\nend",
         "def helper(x:I32):I32\n n = Nat(x)\n I32(n)\nend\ndef main(x:I32):I32\n helper(x)\nend",
         "def main(x:I32):I32\n I32(123456789012345678901234567890_nat) + x\nend",
+        "def main(x:I32):I32\n select(true, x, I32(Nat(x)))\nend",
+        "def omitted():U32\n U32(1.25f64)\nend\ndef main(x:I32):I32\n x\nend",
+        "def main(x:I32):I32\n p = pack(x, x)\n p.0\nend",
         // Unsigned-only modules still pass through the existing binary64 checks.
         "kernel def main(x:U32):U32\n return x << 1\nend",
         "kernel def main(x:U64):U64\n return x + 1\nend",
@@ -95,12 +98,40 @@ fn cli_publishes_only_a_supported_unverified_module() {
     let path = dir.0.join("module.wasm");
     let expected = compile(NESTED);
     assert_eq!(fs::read(&path).unwrap(), expected);
+    // Use an absent path so refusing to overwrite a valid file cannot
+    // accidentally satisfy a negative test.
+    fs::remove_file(&path).unwrap();
     let mut verified = args.to_vec();
     verified.push("--verified");
     dir.run(SATOR, &verified, false);
-    dir.file("main.sator", "def main(x:I64):I64\n I64(Nat(x))\nend");
-    dir.run(SATOR, &args, false);
-    assert_eq!(fs::read(path).unwrap(), expected);
+    assert!(!path.exists());
+    for source in [
+        "def main(x:I64):I64\n I64(Nat(x))\nend",
+        "def main(x:I32):I32\n x >> -1i32\nend",
+        "def main():I32\n 2147483648\nend",
+        "def main():I64\n -9223372036854775809\nend",
+    ] {
+        dir.file("main.sator", source);
+        dir.run(SATOR, &args, false);
+        assert!(!path.exists(), "{source}");
+    }
+    dir.file(
+        "main.sator",
+        "kernel def main(x:I32):I32\n return x + 1\nend",
+    );
+    for mode in [false, true] {
+        let mut evidence = vec!["evidence", "main.sator", "-o", "evidence"];
+        if mode {
+            evidence.push("--binary64");
+        }
+        dir.run(env!("CARGO_BIN_EXE_tenet"), &evidence, false);
+        assert!(!dir.0.join("evidence").exists());
+    }
+    dir.run(
+        SATOR,
+        &["run", "main.sator", "--check-f64", "--", "5"],
+        false,
+    );
 }
 
 fn operations(dir: &Scratch, width: usize) {
