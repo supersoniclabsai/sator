@@ -77,7 +77,11 @@ Lean execution, launcher and file I/O. The standalone reviewer does not
 run the module or load compiler-supplied Lean code. The seed compiler
 and Rust toolchain need not be trusted for byte identity. The arithmetic
 lemmas for allocation and access assume a well-formed heap and the
-specified unsigned checks. There is no general proof of the mutable
+specified unsigned checks. [KernelAddress](../proof/KernelAddress.lean)
+executes the encoded address helper in a small Lean machine. For an
+in-bounds vector and a readable length word, it proves the exact byte
+address for every valid index and a trap for every out-of-range index.
+There is no general proof of the mutable
 kernel translation's execution semantics, of termination, or of the
 compiler algorithm for arbitrary inputs. Running the module still relies
 on the host ABI, memory invariants and Wasm engine. Review each output
