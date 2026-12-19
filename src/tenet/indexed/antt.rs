@@ -128,14 +128,14 @@ impl Stage {
             .map_err(|e| e.to_string())?
             .as_nanos();
         let path = std::env::temp_dir().join(format!("sator-antt-{}-{nonce}", std::process::id()));
-        let mut dir = fs::DirBuilder::new();
         #[cfg(unix)]
-        {
+        let created = {
             use std::os::unix::fs::DirBuilderExt;
-            dir.mode(0o700);
-        }
-        dir.create(&path)
-            .map_err(|e| format!("cannot create AnTT project ({e})"))?;
+            fs::DirBuilder::new().mode(0o700).create(&path)
+        };
+        #[cfg(not(unix))]
+        let created = fs::create_dir(&path);
+        created.map_err(|e| format!("cannot create AnTT project ({e})"))?;
         Ok(Self(path))
     }
 }
