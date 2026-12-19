@@ -8,6 +8,7 @@ These documents describe design decisions and the evidence required to support t
 | [Interaction nets](nets.md) | [Scheduling](mir.md) · [Ownership](ownership.md) · [Arena initialization](lazy-arena.md) · [Bit inference](inference.md) |
 | [Recursive functions](net-hir.md) | [Dynamic reduction](dynamic.md) · [Storage reuse](net-reuse.md) · [Standalone binaries](dynamic-aot.md) |
 | [Parallel recursion](recursive-parallel.md) | [Recognition](../proof/Fork.lean) · [CPU execution](../proof/ForkExecution.lean) · [GPU traversal](recursive-gpu.md) · [Ordered kernel trees](recursive-trees.md) |
+| [Schedule certificates](fork-certificate.md) | [Independence and ordered joins](../proof/ForkCertificate.lean) · [Plan validation](../src/dynamic/fork/certificate.rs) |
 | [Assembly](assembly.md) | [Linking](link.md) · [Register allocation](registers.md) · [Native objects](objects.md) |
 | [Backend equivalence](byte-equivalence.md) | [Finite laws](truth-tables.md) · [WebAssembly bytes](wasm-bytes.md) · [Verilog and PTX text](text-bytes.md) · [C source](c-abi.md) |
 | [Independent verification](independent-verification.md) | [Source replay](../proof/VerifySource.lean) · [Verdict](../proof/Verdict.lean) · [Standalone checker](../tools/verify.py) |

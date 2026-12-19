@@ -207,6 +207,18 @@ The CPU command returns **1597**. ROTAS distributes independent subtrees among u
 
 The [CPU](research/recursive-parallel.md) and [GPU](research/recursive-gpu.md) share a check for independent calls on `U32` and `Bool`. A call that needs an earlier call's result in the same frame cannot run beside it. The CPU uses the graph reducer for these programs and for closures. Use `sator run --stats` or an explicit CPU budget to select that reducer. The GPU reports unsupported plans at compile time. Each schedule has its own peak storage requirement. The [CPU proof](proof/ForkExecution.lean) and [GPU proof](proof/RecursiveGpu.lean) cover traversal and accounting under the modeled operations.
 
+With [Lean installed](#proofs-and-circuits), TENET can also check the schedule of this particular program.
+
+```sh
+tenet prove fib.sator
+sator run fib.sator --verified -- 17
+opera build fib.sator --target cuda --verified --nodes 65536 -o fib-verified
+```
+
+The [schedule certificate](research/fork-certificate.md) checks every reachable definition. It proves that independent calls can finish in any order and the join still reads the same results. In [recursive_net.sator](examples/recursive_net.sator), the join subtracts the right result from the left even if the right call finishes first.
+
+Termination, available memory and the emitted machine code remain outside this proof. Verified CPU execution requires automatic scheduling, so omit `--stats`, `--no-opt`, `--steps` and `--nodes`. The GPU build accepts explicit budgets.
+
 ### Memory and ownership
 
 The net runtimes reclaim storage without a tracing garbage collector. A [prepared scalar net](src/mir/net/prepared.rs) reuses a scratch slot after its last read. A recursive call graph lives in an [arena](src/arena.rs) owned by one execution. Handles carry a region and a generation, so a stale handle fails even after the runtime reuses its slot. See [ownership and reclamation](research/ownership.md) for the model and its limits.
