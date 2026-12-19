@@ -5,14 +5,15 @@ open Sator.OperaPipeline
 
 open Lean in
 run_cmd do
-  let decl := `Sator.OperaPipeline.Portable.review_sound
-  unless (← getEnv).contains decl do throwError "missing portable review theorem"
-  for ax in ← Lean.collectAxioms decl do
-    unless [`propext, `Classical.choice, `Quot.sound].contains ax do
-      throwError "unexpected portable proof dependency {ax}"
+  for decl in [`Sator.OperaPipeline.Portable.review_sound,
+               `Sator.OperaPipeline.Portable.reviewCall_sound] do
+    unless (← getEnv).contains decl do throwError "missing portable review theorem"
+    for ax in ← Lean.collectAxioms decl do
+      unless [`propext, `Classical.choice, `Quot.sound].contains ax do
+        throwError "unexpected portable proof dependency {ax}"
 
 def main (args : List String) : IO Unit := do
-  let [root, source, entry, compiler, wasm, elf, ptx, verilog] := args |
+  let root :: source :: entry :: compiler :: wasm :: elf :: ptx :: verilog :: rest := args |
     throw (IO.userError "expected a portable compiler, source, entry and all four artifacts")
   let dir := System.FilePath.mk root
   let src ← readSource source
@@ -25,6 +26,15 @@ def main (args : List String) : IO Unit := do
   let cpu ← readSeed elf
   let gpu ← readSeed ptx
   let rtl ← readSeed verilog
-  unless Portable.review trusted seed src entry web cpu gpu rtl lib do
-    throw (IO.userError "unsupported F64 entry or mismatched portable compiler, trace or artifact")
-  IO.println "TENET_ACCEPT portable-binary64-all-inputs 0"
+  if rest.isEmpty then
+    unless Portable.review trusted seed src entry web cpu gpu rtl lib do
+      throw (IO.userError "unsupported F64 entry or mismatched portable compiler, trace or artifact")
+    return ← IO.println "TENET_ACCEPT portable-binary64-all-inputs 0"
+  let (specs,obs) := rest.span (· != "observe")
+  let "observe" :: out :: inputs := obs | throw (IO.userError "missing binary64 observation")
+  unless specs.length < 64 && inputs.length ≤ 64 do
+    throw (IO.userError "too many contracts or binary64 arguments")
+  let contracts ← specs.mapM (fun file => readSource (System.FilePath.mk file))
+  let some c := Portable.reviewCall trusted seed src entry out contracts inputs web cpu gpu rtl lib |
+    throw (IO.userError "invalid binary64 invocation, contract, compiler trace or artifact")
+  IO.println s!"TENET_ACCEPT portable-binary64 {c.program.laws.length}"
