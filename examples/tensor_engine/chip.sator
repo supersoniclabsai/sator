@@ -1,0 +1,46 @@
+require "source"
+require "layout/bundle"
+
+# Link opera/compiler.sator and opera/scalar.sator at build time. The native
+# executable consumes source bytes, and does all subsequent work in memory.
+kernel def explore(src: Array(U32), pairs: U32, seed: U32, limit: U32): Array(U32)
+  leaf = cellSource(src, true)
+  merge = cellSource(src, false)
+  return chBundle(leaf, merge, pairs, seed, limit)
+end
+
+kernel def main(src: Array(U32)): Array(U32)
+  return explore(src, 64, 73, 2000)
+end
+
+# Accept an existing pair of scalar Verilog files instead of SATOR source.
+kernel def fromRTL(leaf: Array(U32), merge: Array(U32), pairs: U32, seed: U32, limit: U32): Array(U32)
+  return chBundle(leaf, merge, pairs, seed, limit)
+end
+
+# Recheck or repair an imported GDS against the selected reference layout.
+# layoutRule returns 99 for a rejected source or an infeasible timing goal.
+kernel def layoutRule(src: Array(U32), file: Array(U32), pairs: U32, seed: U32, limit: U32): U32
+  a = cellSource(src, true)
+  b = cellSource(src, false)
+  net = compose(a, b, pairs / 4)
+  table = chSearch(net, seed, limit)
+  if pairs % 4 != 0 || len(table) == 0
+    return 99
+  end
+  pos = chPlace(net, seed, table[0])
+  rects = gds_read(file)
+  return chRule(net, pos, rects)
+end
+
+kernel def repair(src: Array(U32), file: Array(U32), pairs: U32, seed: U32, limit: U32): Array(U32)
+  a = cellSource(src, true)
+  b = cellSource(src, false)
+  net = compose(a, b, pairs / 4)
+  table = chSearch(net, seed, limit)
+  if pairs % 4 != 0 || len(table) == 0
+    return buffer(0, 0)
+  end
+  pos = chPlace(net, seed, table[0])
+  return chRepair(net, pos, file, limit)
+end
