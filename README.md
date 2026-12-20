@@ -2,6 +2,8 @@
 
 SATOR is an experimental language for software and digital circuits. A pure function can produce a native executable, a WebAssembly module and combinational Verilog. You can specify a law separately and ask TENET to check it with Lean.
 
+SATOR originated at Supersonic Labs, where Júlia Klee conceived the language and conducted the initial research.
+
 [Quick start](#quick-start) · [Tests and packages](#tests-and-packages) · [CPU benchmarks](#cpu-benchmarks) · [GPU benchmarks](#gpu-benchmarks) · [Interaction nets](#interaction-nets) · [Parallel recursion](#parallel-recursion) · [Bit masks](#bit-masks-and-comparisons) · [Proofs and circuits](#proofs-and-circuits) · [CPU and GPU kernels](#parallel-kernels) · [Dependent types](#dependent-types) · [Tensors](#tensors) · [Services and libraries](#services-and-libraries) · [Research](research/README.md)
 
 ## Quick start
