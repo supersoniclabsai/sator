@@ -1,0 +1,334 @@
+# Source assembly for OPERA, compiled with opera/text.sator.
+# Files use the same two-call ABI as the native compiler. Pack templates
+# separately so neither invocation needs more than 64 file arguments.
+# Arguments are relative to the checkout. File 1 is the module manifest.
+# "pack" reads the runtime files and "join" takes the packed text last.
+# "core" and "full" include the compact and portable drivers respectively.
+
+kernel def chunk(a: Array(U32), at: U32, size: U32): U32
+  v = 0
+  for i in 0...size
+    v = (v << 8) | a[at + i]
+  end
+  return v
+end
+
+kernel def same(a: Array(U32), i: U32, b: Array(U32), j: U32, n: U32): Bool
+  for k in 0...n
+    if a[i + k] != b[j + k]
+      return false
+    end
+  end
+  return true
+end
+
+kernel def append(out: Mut(U32), a: Array(U32), start: U32, stop: U32): Unit
+  for i in start...stop
+    put(out, a[i])
+  end
+end
+
+kernel def read_name(a: Array(U32), start: U32, stop: U32): Bool
+  if stop <= start
+    return false
+  end
+  for i in start...stop
+    c = a[i]
+    if c != "_" && (c < "A" || c > "Z") && (c < "a" || c > "z") && (i == start || c < "0" || c > "9")
+      return false
+    end
+  end
+  return true
+end
+
+# Match a manifest name under opera/, with a .sator suffix for modules.
+kernel def locate(a: Array(U32), names: Array(U32), args: Array(U32), last: U32, start: U32, stop: U32, module: Bool): U32
+  n = stop - start
+  for i in 2...last + 1
+    p = args[i]
+    if args[i + 1] == p + 7 + n + select(module, 6, 0)
+      if chunk(names, p, 4) == "oper" && chunk(names, p + 4, 2) == "a/" && same(names, p + 6, a, start, n)
+        if !module || (chunk(names, p + 6 + n, 4) == ".sat" && chunk(names, p + 10 + n, 2) == "or")
+          return i
+        end
+      end
+    end
+  end
+  return 0
+end
+
+# Match the sequential, literal old( -> new( substitutions of the
+# independent packagers. Limit each substitution to the current module.
+kernel def rename(out: Mut(U32), work: Mut(U32), base: U32, a: Array(U32), start: U32, stop: U32): Bool
+  sep = start
+  while sep < stop && a[sep] != "="
+    sep = sep + 1
+  end
+  if !read_name(a, start, sep) || !read_name(a, sep + 1, stop) || out[0] >= len(out)
+    return false
+  end
+  n = sep - start
+  entry = n == 7 && chunk(a, start, 4) == "comp" && chunk(a, start + 4, 3) == "ile"
+  seen = false
+  work[0] = 0
+  i = base + 1
+  while i <= out[0]
+    if i + n <= out[0] && out[i + n] == "(" && same(out, i, a, start, n)
+      if entry
+        if seen || i <= base + 11 || chunk(out, i - 11, 4) != "kern" || chunk(out, i - 7, 4) != "el d" || chunk(out, i - 3, 3) != "ef "
+          return false
+        end
+        seen = true
+      end
+      append(work, a, sep + 1, stop)
+      i = i + n
+    else
+      put(work, out[i])
+      i = i + 1
+    end
+  end
+  if (entry && !seen) || work[0] >= len(work)
+    return false
+  end
+  out[0] = base
+  append(out, work, 1, work[0] + 1)
+  return out[0] < len(out)
+end
+
+# A template is a kernel that emits up to three packed words per call.
+kernel def template(out: Mut(U32), a: Array(U32), name: U32, endname: U32, start: U32, stop: U32): Bool
+  triple(out, "kern", "el d", "ef ")
+  append(out, a, name, endname)
+  triple(out, "(out", ": Mu", "t(U3")
+  triple(out, "2)):", " Uni", "t")
+  line(out)
+  i = start
+  while i < stop
+    n = select(stop - i < 12, stop - i, 12)
+    if n > 8
+      pair(out, "  tr", "iple")
+    else
+      pair(out, "  ", select(n > 4, "pair", "text"))
+    end
+    text(out, "(out")
+    for j in 0...n
+      if j % 4 == 0
+        text(out, ", 0x")
+      end
+      ch = a[i + j]
+      if ch == 0
+        return false
+      end
+      nibble(out, ch >> 4)
+      nibble(out, ch & 15)
+    end
+    put(out, ")")
+    line(out)
+    i = i + n
+  end
+  text(out, "end")
+  line(out)
+  return out[0] < len(out)
+end
+
+kernel def space(c: U32): Bool
+  return c == 32 || (c >= 9 && c <= 13)
+end
+
+kernel def skip_spaces(a: Array(U32), at: U32, stop: U32): U32
+  i = at
+  while i < stop && space(a[i])
+    i = i + 1
+  end
+  return i
+end
+
+kernel def field_end(a: Array(U32), at: U32, stop: U32): U32
+  i = at
+  while i < stop && !space(a[i])
+    i = i + 1
+  end
+  return i
+end
+
+kernel def manifest(out: Mut(U32), a: Array(U32), names: Array(U32), args: Array(U32), files: Array(U32), last: U32, mode: U32): Bool
+  work = buffer(len(out), 0)
+  pos = files[1]
+  limit = files[2] - 1
+  while pos < limit
+    start = pos
+    while pos < limit && a[pos] != 10 && a[pos] != 35
+      pos = pos + 1
+    end
+    stop = pos
+    while pos < limit && a[pos] != 10
+      pos = pos + 1
+    end
+    pos = pos + 1
+    key = skip_spaces(a, start, stop)
+    if key < stop
+      k = field_end(a, key, stop)
+      name = skip_spaces(a, k, stop)
+      endname = field_end(a, name, stop)
+      if !read_name(a, name, endname)
+        return false
+      end
+      core = k - key == 4 && chunk(a, key, 4) == "core"
+      device = k - key == 6 && chunk(a, key, 4) == "devi" && chunk(a, key + 4, 2) == "ce"
+      packed = k - key == 8 && chunk(a, key, 4) == "temp" && chunk(a, key + 4, 4) == "late"
+      if !core && !device && !packed
+        return false
+      end
+      next = skip_spaces(a, endname, stop)
+      if packed && mode == "pack"
+        pathend = field_end(a, next, stop)
+        if next == pathend || skip_spaces(a, pathend, stop) != stop
+          return false
+        end
+        f = locate(a, names, args, last, next, pathend, false)
+        if out[0] != 0
+          line(out)
+        end
+        if f == 0 || !template(out, a, name, endname, files[f], files[f + 1] - 1)
+          return false
+        end
+      end
+      if mode != "pack" && (core || (device && mode != "core"))
+        m = locate(a, names, args, last, name, endname, true)
+        if m == 0
+          return false
+        end
+        if out[0] != 0
+          line(out)
+        end
+        base = out[0]
+        append(out, a, files[m], files[m + 1] - 1)
+        while next < stop
+          endpair = field_end(a, next, stop)
+          if !rename(out, work, base, a, next, endpair)
+            return false
+          end
+          next = skip_spaces(a, endpair, stop)
+        end
+      end
+    end
+  end
+  return out[0] > 0 && out[0] < len(out)
+end
+
+kernel def before(names: Array(U32), left: U32, right: U32): Bool
+  i = 0
+  while names[left + i] != 0 && names[left + i] == names[right + i]
+    i = i + 1
+  end
+  return names[left + i] < names[right + i]
+end
+
+# Sort the native modules by filename, independent of the shell and locale.
+# For the two smaller profiles, select only the corresponding driver.
+kernel def drivers(out: Mut(U32), a: Array(U32), names: Array(U32), args: Array(U32), files: Array(U32), last: U32, mode: U32): Bool
+  order = buffer(64, 0)
+  count = 0
+  for i in 2...last + 1
+    p = args[i]
+    n = args[i + 1] - p - 1
+    if n > 12 && chunk(names, p, 4) == "oper" && chunk(names, p + 4, 2) == "a/" && chunk(names, p + n - 6, 4) == ".sat" && chunk(names, p + n - 2, 2) == "or"
+      core = mode == "core" && n == 18 && chunk(names, p + 6, 4) == "driv" && chunk(names, p + 10, 2) == "er"
+      full = mode == "full" && n == 20 && chunk(names, p + 6, 4) == "port" && chunk(names, p + 10, 4) == "able"
+      native = mode == "join" && n > 19 && chunk(names, p + 6, 4) == "nati" && chunk(names, p + 10, 3) == "ve/"
+      if core || full || native
+        j = count
+        while j > 0 && before(names, p, args[order[j - 1]])
+          order[j] = order[j - 1]
+          j = j - 1
+        end
+        order[j] = i
+        count = count + 1
+      end
+    end
+  end
+  for i in 0...count
+    f = order[i]
+    line(out)
+    append(out, a, files[f], files[f + 1] - 1)
+  end
+  return count != 0
+end
+
+kernel def compile(input: Array(U32)): Array(U32)
+  if len(input) == 0 || len(input) >= 524288 || input[0] >= len(input) || input[0] >= 65536 || input[input[0]] != 0
+    return buffer(0, 0)
+  end
+  names = buffer(input[0] + 1, 0)
+  args = buffer(67, 0)
+  argc = 0
+  pos = 1
+  while pos < len(names)
+    if argc == len(args) || input[pos] == 0
+      return buffer(0, 0)
+    end
+    args[argc] = pos
+    argc = argc + 1
+    while input[pos] != 0
+      names[pos] = select(input[pos] == 92, "/", input[pos])
+      pos = pos + 1
+    end
+    pos = pos + 1
+  end
+  if argc < 5 || args[1] != 6 || args[argc - 1] - args[argc - 2] != 3 || chunk(names, args[argc - 2], 2) != "-o"
+    return buffer(0, 0)
+  end
+  mode = chunk(names, 1, 4)
+  if mode != "pack" && mode != "join" && mode != "core" && mode != "full"
+    return buffer(0, 0)
+  end
+  plan = buffer(202, 0)
+  plan[0] = 13
+  plan[1] = 1
+  plan[2] = argc - 1
+  n = argc - 3
+  plan[137] = n
+  for i in 1...n + 1
+    for j in 1...i
+      size = args[i + 1] - args[i]
+      if args[j + 1] - args[j] == size && same(names, args[i], names, args[j], size)
+        return buffer(0, 0)
+      end
+    end
+    plan[137 + i] = i
+  end
+  if pos == len(input)
+    return plan
+  end
+  files = buffer(n + 2, 0)
+  for i in 1...n + 1
+    if pos >= len(input) || input[pos] != 256
+      return buffer(0, 0)
+    end
+    pos = pos + 1
+    files[i] = pos
+    while pos < len(input) && input[pos] < 256
+      pos = pos + 1
+    end
+  end
+  if pos != len(input)
+    return buffer(0, 0)
+  end
+  files[n + 1] = pos + 1
+  last = select(mode == "join", n - 1, n)
+  out = buffer(524288, 0)
+  if !manifest(out, input, names, args, files, last, mode)
+    return buffer(0, 0)
+  end
+  if mode != "pack" && !drivers(out, input, names, args, files, last, mode)
+    return buffer(0, 0)
+  end
+  if mode == "join"
+    if files[n] >= pos
+      return buffer(0, 0)
+    end
+    line(out)
+    append(out, input, files[n], pos)
+  end
+  return finish(out)
+end

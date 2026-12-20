@@ -4,6 +4,7 @@ import hashlib
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import tempfile
 
@@ -150,6 +151,128 @@ def seed_host(tmp, source, seed, apple):
     return ["node", ROOT/"tools/native.mjs", module], module
 
 
+def rebuild_checkout(tmp, seed, exe, source, target, files):
+    # One checkout contains a Wasm file host. The second starts with only
+    # the dialect sources, their runtime text and an existing OPERA binary.
+    apple = target == "macos-arm64"
+    cold, warm = tmp / "seed build", tmp / "native build"
+    cold_tools = (["tools/apple.swift", "tools/build_apple.sh"] if apple
+                  else ["tools/opera.mjs", "tools/native.mjs"])
+    tools = ["tools/rebuild_native.sh", "tools/assemble.sator", "examples/soma.sator"]
+    for folder, extra in [(cold, cold_tools), (warm, [])]:
+        for name in files + tools + extra:
+            path = folder / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / name, path)
+    recipe = ["tools/build_apple.sh"] if apple else ["tools/rebuild_native.sh", "--seed"]
+    run("bash", *recipe, seed, "products", cwd=cold)
+    # Restrict the recipe itself to essential shell tools. Compiler and
+    # source assembly invocations run with an entirely empty PATH.
+    bin_dir = warm / "bin"
+    bin_dir.mkdir()
+    utility = ["codesign", "shasum"] if apple else ["sha256sum"]
+    for tool in ["uname", "mkdir", "dirname", "mktemp", "cmp", "rm"] + utility:
+        path = shutil.which(tool)
+        if not path:
+            raise RuntimeError(f"missing shell utility {tool}")
+        (bin_dir / tool).symlink_to(Path(path).absolute())
+    shutil.copy2(exe, warm / "opera-in")
+    env = {"PATH": str(bin_dir), "LC_ALL": "C"}
+    subprocess.run([shutil.which("bash"), "tools/rebuild_native.sh", "./opera-in", "products"],
+                   cwd=warm, env=env, check=True, timeout=240)
+    baseline = cold / "products"
+    actual = warm / "products"
+    identical(source, actual / "opera.sator")
+    identical(exe, actual / "opera")
+    identical(seed, actual / "seed.wasm")
+    if sorted(p.name for p in baseline.iterdir()) != sorted(p.name for p in actual.iterdir()):
+        raise AssertionError("different product lists")
+    for path in baseline.iterdir():
+        identical(path, actual / path.name)
+    print("Isolated builds from the seed and the native executable matched", flush=True)
+
+
+def assembly_checks(tmp, exe, seed, source, target, apple):
+    # Exercise the assembler through both ABIs. Reverse the lists so file
+    # order cannot accidentally substitute for the manifest and filename sort.
+    parts = ["opera/text.sator", "tools/assemble.sator"]
+    combined = tmp / "assemble.sator"
+    combined.write_bytes(b"\n".join((ROOT / f).read_bytes() for f in parts))
+    native = tmp / "assemble.exe"
+    wasm, rebuilt = tmp / "assemble.wasm", tmp / "rebuilt.wasm"
+    run(exe, "bootstrap", *parts, "--target", target, "-o", native, isolated=True)
+    run(exe, "bootstrap", *parts, "--target", "wasm", "-o", rebuilt, isolated=True)
+    if apple:
+        run(tmp/"apple", seed, "compile", "compile", combined, "-o", wasm, isolated=True)
+        host = [tmp/"apple", wasm, "--native"]
+    else:
+        run("node", ROOT/"tools/opera.mjs", seed, combined, "-o", wasm)
+        host = ["node", ROOT/"tools/native.mjs", wasm]
+    identical(wasm, rebuilt)
+    recovered = tmp / "seed-from-native.wasm"
+    run(exe, "bootstrap", "opera/compiler.sator", "--target", "wasm", "-o", recovered, isolated=True)
+    identical(seed, recovered)
+
+    def inputs(*patterns):
+        return sorted((p.relative_to(ROOT).as_posix() for pat in patterns
+                       for p in (ROOT/"opera").glob(pat) if p.is_file()), reverse=True)
+
+    manifest = "opera/modules"
+    texts = inputs("c/*.c", "swift/*.swift", "runtime/*", "*.v")
+    common, drivers = inputs("*.sator"), inputs("native/*.sator")
+    packed = tmp / "packed-native"
+    for name, launcher in [("native", [native]), ("wasm", host)]:
+        templates = tmp / f"packed-{name}"
+        joined = tmp / f"joined-{name}.sator"
+        run(*launcher, "pack", manifest, *texts, "-o", templates, isolated=name == "native" or apple)
+        run(*launcher, "join", manifest, *common, *drivers, templates, "-o", joined,
+            isolated=name == "native" or apple)
+        identical(source, joined)
+        if name == "wasm":
+            identical(packed, templates)
+    for mode in ("core", "full"):
+        dest = tmp / (mode + ".sator")
+        run(native, mode, manifest, *common, "-o", dest, isolated=True)
+        if dest.read_bytes() != assemble(portable=mode == "full"):
+            raise AssertionError(f"different {mode} assembly")
+
+    def reject(*args, cwd=ROOT):
+        path = tmp / "forbidden.sator"
+        run(native, *args, "-o", path, fail=True, isolated=True, cwd=cwd)
+        if path.exists():
+            raise AssertionError(f"unexpected output for {args}")
+
+    reject("pack", manifest, *(p for p in texts if p != "opera/c/files.c"))
+    reject("pack", manifest, *texts, texts[0])
+    reject("join", manifest, *common, packed)
+    reject("full", manifest, *(p for p in common if p != "opera/wasm.sator"))
+    reject("core", manifest, *(["opera/compiler.sator"] * 64))
+    repo = tmp / "fixture"
+    op = repo / "opera"
+    op.mkdir(parents=True)
+    (op / "modules").write_bytes(b" # comment\ncore\tdemo a=b b=c compile=run # renamed")
+    (op / "driver.sator").write_bytes(b"driver")
+    api = ["core", manifest, "opera/driver.sator", "opera/demo.sator"]
+    demo = op / "demo.sator"
+    demo.write_bytes(b"kernel def compile()\na() b() a b\nend")
+    result = tmp / "renamed"
+    run(native, *api, "-o", result, isolated=True, cwd=repo)
+    if result.read_bytes() != b"kernel def run()\nc() c() a b\nend\ndriver":
+        raise AssertionError("incorrect sequential renaming")
+    for invalid in (b"compile()", b"kernel def compile()\ncompile()", b"missing()"):
+        demo.write_bytes(invalid)
+        reject(*api, cwd=repo)
+    for bad in (b"unknown demo", b"core demo a", b"core demo a==b", b"core demo a="):
+        (op / "modules").write_bytes(bad)
+        reject(*api, cwd=repo)
+    (op / "modules").write_bytes(b"template chunk demo.sator")
+    demo.write_bytes(b"contains\0nul")
+    reject("pack", manifest, "opera/demo.sator", cwd=repo)
+    print("SATOR assembled all profiles and reproduced the seed and native source", flush=True)
+    if target != "windows-x64":
+        rebuild_checkout(tmp, seed, exe, source, target, [manifest, *texts, *common, *drivers])
+
+
 def source_checks(tmp, exe, source, target, apple):
     # Run a third, independent host for the whole file protocol. Check the
     # source and the image it generates without an assembler in PATH.
@@ -266,6 +389,7 @@ def main():
                 run(compiler, *args, *flags, "-o", path, isolated=True)
                 identical(generated, path)
         print("Three stages, Wasm round-trip, CLI and all 16 level pairs passed", flush=True)
+        assembly_checks(tmp, stages[1], seed, source, target, apple)
         check_objects(stages[3], tmp, target, opts.cases)
         check_devices(stages[3], tmp)
         soft_check(stages[3], tmp, source, target)
