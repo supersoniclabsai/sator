@@ -1,0 +1,125 @@
+require "archive"
+require "repair"
+require "compose"
+
+# The 25 records stay in enumeration order. Negative slack means that the
+# layout misses the requested model delay. A zero bound has no slack column
+# value. A conductor tick is 20 nm, exactly one fiftieth of a micrometer.
+kernel def chCsv(table: Array(U32), pairs: U32, seed: U32, budget: U32): Array(U32)
+  out = buffer(8192, 0)
+  p = dsText(out, 0, "pair")
+  p = dsText(out, p, "s,se")
+  p = dsText(out, p, "ed,i")
+  p = dsText(out, p, "d,be")
+  p = dsText(out, p, "st,p")
+  p = dsText(out, p, "s,wi")
+  p = dsText(out, p, "re_2")
+  p = dsText(out, p, "0nm,")
+  p = dsText(out, p, "trac")
+  p = dsText(out, p, "ks,e")
+  p = dsText(out, p, "nd,e")
+  p = dsText(out, p, "dges")
+  p = dsText(out, p, ",lim")
+  p = dsText(out, p, "it_p")
+  p = dsText(out, p, "s,sl")
+  p = dsText(out, p, "ack_")
+  p = dsText(out, p, "ps")
+  out[p] = 10
+  p = p + 1
+  for variant in 0...25
+    p = dsNumber(out, p, pairs, ",")
+    p = dsNumber(out, p, seed, ",")
+    p = dsNumber(out, p, variant, ",")
+    p = dsNumber(out, p, select(variant == table[0], 1, 0), ",")
+    at = 1 + 5 * variant
+    for j in 0...5
+      p = dsNumber(out, p, table[at + j], ",")
+    end
+    p = dsNumber(out, p, budget, ",")
+    if budget == 0
+      out[p] = 10
+      p = p + 1
+    else
+      t = table[at]
+      if t > budget
+        out[p] = "-"
+        p = dsNumber(out, p + 1, t - budget, 10)
+      else
+        p = dsNumber(out, p, budget - t, 10)
+      end
+    end
+  end
+  result = buffer(p, 0)
+  for i in 0...p
+    result[i] = out[i]
+  end
+  return result
+end
+
+# Each graph includes the intended netlist, exact observed rectangle table,
+# timing from the intact parent, and a label computed on binary readback.
+kernel def chSample(z: Mut(U32), net: Array(U32), pos: Array(U32), rects: Array(U32), times: Array(U32), pred: Array(U32), seed: U32, pairs: U32, label: U32, rule: U32): Unit
+  stream = gds_write(rects)
+  observed = gds_read(stream)
+  if !chEqual(rects, observed) || chRule(net, pos, observed) != rule
+    z[0] = 65
+    return
+  end
+  graph = layoutGraph(net, pos, observed, times, pred, seed, select(rule == 0, 1, 0), rule, pairs)
+  picture = layoutImage(observed, 1)
+  mask = layoutImage(observed, 0)
+  zipFile(z, stream, label, ".gds", 0, 0)
+  zipFile(z, graph, label, ".jso", "n", 0)
+  zipFile(z, picture, label, ".png", 0, 0)
+  zipFile(z, mask, label, "-rgb", ".png", 0)
+end
+
+kernel def chBundle(leaf: Array(U32), merge: Array(U32), pairs: U32, seed: U32, budget: U32): Array(U32)
+  if pairs % 4 != 0
+    return buffer(0, 0)
+  end
+  net = compose(leaf, merge, pairs / 4)
+  table = chSearch(net, seed, budget)
+  if len(table) == 0
+    return buffer(0, 0)
+  end
+  z = zipBegin(33554432)
+  csv = chCsv(table, pairs, seed, budget)
+  zipFile(z, leaf, "matc", "h4.v", 0, 0)
+  zipFile(z, merge, "merg", "e.v", 0, 0)
+  zipFile(z, csv, "timi", "ng.c", "sv", 0)
+  n = len(net) / 3
+  times = buffer(n, 0)
+  pred = buffer(n, 0)
+  info = buffer(5, 0)
+  start = chPlace(net, seed, 0)
+  baseline = chChecked(net, start, times, pred, info)
+  chSample(z, net, start, baseline, times, pred, seed, pairs, "base", 0)
+  pos = chPlace(net, seed, table[0])
+  target = chChecked(net, pos, times, pred, info)
+  if len(target) == 0 || info[0] != table[1 + 5 * table[0]]
+    return buffer(0, 0)
+  end
+  chSample(z, net, pos, target, times, pred, seed, pairs, "best", 0)
+  canonical = gds_write(target)
+  for i in 0...3
+    rule = select(i == 0, 5, 13 + i)
+    label = select(i == 0, "via", select(i == 1, "open", "link"))
+    sample = chFault(target, rule, seed)
+    if len(sample) == 0
+      return buffer(0, 0)
+    end
+    chSample(z, net, pos, sample, times, pred, seed, pairs, label, rule)
+    stream = gds_write(sample)
+    fixed = chRepair(net, pos, stream, budget)
+    if !chEqual(fixed, canonical)
+      return buffer(0, 0)
+    end
+    zipFile(z, fixed, label, "-fix", ".gds", 0)
+  end
+  stable = chRepair(net, pos, canonical, budget)
+  if !chEqual(stable, canonical)
+    return buffer(0, 0)
+  end
+  return zipEnd(z)
+end
