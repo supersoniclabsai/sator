@@ -101,6 +101,25 @@ fn standalone_output(o: &Options, source: &str, cuda: bool, checked: bool) -> Re
     if o.command != "run" && o.command != "build" {
         return Err("expected build or run".into());
     }
+    if o.command == "build" {
+        let path = o.output.as_deref().ok_or("build needs -o output")?;
+        if Path::new(path).exists() {
+            return Err(format!("output already exists: {path}"));
+        }
+        let program = prepare(o, source, cuda)?;
+        let bytes = fs::read(&program.path).map_err(|e| e.to_string())?;
+        return write_file(path, &bytes, true);
+    }
+    run_host(&prepare(o, source, cuda)?, o, checked)
+}
+
+/// Hold the private compilation directory for the lifetime of this entry.
+pub(super) struct Program {
+    _stage: Stage,
+    path: PathBuf,
+}
+
+pub(super) fn prepare(o: &Options, source: &str, cuda: bool) -> Result<Program> {
     let mut windows = cfg!(windows);
     let mut triple = None;
     match o.target.as_deref() {
@@ -120,15 +139,6 @@ fn standalone_output(o: &Options, source: &str, cuda: bool, checked: bool) -> Re
         }
         _ => return Err("unsupported standalone target".into()),
     }
-    let out = if o.command == "build" {
-        let path = o.output.as_deref().ok_or("build needs -o output")?;
-        if Path::new(path).exists() {
-            return Err(format!("output already exists: {path}"));
-        }
-        Some(path)
-    } else {
-        None
-    };
     let stage = Stage::new()?;
     let src = stage.0.join(if cuda { "main.cpp" } else { "main.rs" });
     let dst = stage
@@ -172,11 +182,14 @@ fn standalone_output(o: &Options, source: &str, cuda: bool, checked: bool) -> Re
     if !status.success() {
         return Err(format!("standalone compilation failed ({status})"));
     }
-    if let Some(path) = out {
-        let bytes = fs::read(&dst).map_err(|e| e.to_string())?;
-        return write_file(path, &bytes, true);
-    }
-    let mut run = Command::new(&dst);
+    Ok(Program {
+        _stage: stage,
+        path: dst,
+    })
+}
+
+pub(super) fn run_host(program: &Program, o: &Options, checked: bool) -> Result<String> {
+    let mut run = Command::new(&program.path);
     run.args(&o.args);
     // Word arrays and raw checked procedures own stdout. Let the child
     // write bytes directly, including an empty stream or a final newline.

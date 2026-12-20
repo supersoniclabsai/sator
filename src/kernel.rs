@@ -122,6 +122,12 @@ impl Module {
     pub fn is_empty(&self) -> bool {
         self.functions.is_empty()
     }
+    /// Array arguments and results use files or binary streams in the host driver.
+    pub(crate) fn value_entry(&self, name: &str) -> Result<bool> {
+        let f = &self.functions[self.entry(name)?];
+        Ok(!matches!(f.ret, Ty::Array(_))
+            && f.params.iter().all(|(_, ty)| !matches!(ty, Ty::Array(_))))
+    }
     fn entry(&self, name: &str) -> Result<usize> {
         self.names
             .get(name)

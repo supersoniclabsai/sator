@@ -1,4 +1,4 @@
-use super::{header, Options, Plan, Result};
+use super::{dependencies::Graph, header, Options, Plan, Result};
 use std::collections::HashSet;
 use std::fs;
 use std::io::Read;
@@ -6,9 +6,32 @@ use std::path::{Component, Path, PathBuf};
 
 pub(crate) type Files = Vec<(String, String)>;
 
+pub(super) struct Sources {
+    pub local: Files,
+    pub packages: Graph,
+}
+
+impl Sources {
+    pub(super) fn into_files(mut self) -> Files {
+        self.local.extend(self.packages.files);
+        self.local
+    }
+}
+
+pub(super) fn text(path: &Path, budget: &mut u64) -> Result<String> {
+    let mut text = String::new();
+    fs::File::open(path)
+        .and_then(|f| f.take(*budget + 1).read_to_string(&mut text))
+        .map_err(|e| format!("{} ({e})", path.display()))?;
+    *budget = budget
+        .checked_sub(text.len() as u64)
+        .ok_or("input exceeds 16 MiB")?;
+    Ok(text)
+}
+
 // Only a truly absent entry permits a fallback. Dangling links, invalid
 // manifests, directories and I/O errors never select another program.
-fn present(path: &Path) -> Result<bool> {
+pub(super) fn present(path: &Path) -> Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
@@ -67,7 +90,7 @@ fn resolve(root: &Path, base: &Path, name: &str, source: bool) -> Result<PathBuf
     Ok(full)
 }
 
-fn utf8(path: &Path) -> Result<String> {
+pub(super) fn utf8(path: &Path) -> Result<String> {
     path.to_str()
         .map(str::to_owned)
         .ok_or_else(|| "expected a UTF-8 project path".into())
@@ -78,6 +101,7 @@ struct Modules {
     budget: u64,
     visiting: HashSet<PathBuf>,
     seen: HashSet<PathBuf>,
+    manifest: Option<String>,
 }
 
 impl Modules {
@@ -100,18 +124,19 @@ impl Modules {
         }
         self.visiting.insert(full.clone());
         let name = utf8(path)?;
-        let mut text = String::new();
-        fs::File::open(&full)
-            .and_then(|f| f.take(self.budget + 1).read_to_string(&mut text))
-            .map_err(|e| format!("{name} ({e})"))?;
-        self.budget = self
-            .budget
-            .checked_sub(text.len() as u64)
-            .ok_or("input exceeds 16 MiB")?;
+        let mut text = if let Some(replacement) = self.manifest.take() {
+            self.budget = self
+                .budget
+                .checked_sub(replacement.len() as u64)
+                .ok_or("input exceeds 16 MiB")?;
+            replacement
+        } else {
+            text(&full, &mut self.budget)?
+        };
         let deps = header::extract(&name, &mut text, main, plan)?;
         if main && path.file_name().is_some_and(|n| n == "sator.sator") {
             if !plan.declared || text.lines().any(|s| !header::line_content(s).is_empty()) {
-                return Err(format!("{name} expects a build block and optional require lines. Place program definitions in the source file"));
+                return Err(format!("{name} expects a build block and optional require or dependency lines. Place program definitions in the source file"));
             }
             let source = if let Some(ref source) = plan.source {
                 source.as_str()
@@ -123,8 +148,14 @@ impl Modules {
             let source = resolve(root, root, source, true)?;
             self.visit(&source, root, plan, false)?;
         } else {
-            if main && (plan.source.is_some() || plan.version.is_some()) {
-                return Err("source and version belong in a sator.sator manifest".into());
+            if main
+                && (plan.source.is_some()
+                    || plan.version.is_some()
+                    || !plan.dependencies.is_empty())
+            {
+                return Err(
+                    "source, version and dependency belong in a sator.sator manifest".into(),
+                );
             }
             self.files.push((name, text));
         }
@@ -142,12 +173,27 @@ impl Modules {
     }
 }
 
-pub(super) fn read(o: &mut Options, plan: &mut Plan) -> Result<Files> {
+pub(super) fn read(o: &mut Options, plan: &mut Plan) -> Result<Sources> {
+    resolve_inputs(o, plan, None)
+}
+
+/// Resolve a proposed manifest exactly as a build would, before replacing the old one.
+pub(super) fn validate_manifest(path: &Path, proposed: &str) -> Result<()> {
+    let mut o = Options::new("list");
+    o.inputs.push(utf8(path)?);
+    resolve_inputs(&mut o, &mut Plan::default(), Some(proposed.to_owned()))?;
+    Ok(())
+}
+
+fn resolve_inputs(o: &mut Options, plan: &mut Plan, proposed: Option<String>) -> Result<Sources> {
     if o.inputs.is_empty() {
         return Err("expected a source file".into());
     }
     if o.inputs[0].ends_with(".sasm") {
-        return crate::cli::load(&o.inputs, "sasm");
+        return Ok(Sources {
+            local: crate::cli::load(&o.inputs, "sasm")?,
+            packages: Graph::default(),
+        });
     }
     let manifest = Path::new(&o.inputs[0])
         .file_name()
@@ -160,7 +206,9 @@ pub(super) fn read(o: &mut Options, plan: &mut Plan) -> Result<Files> {
         budget: 16 * 1024 * 1024,
         visiting: HashSet::new(),
         seen: HashSet::new(),
+        manifest: proposed,
     };
+    let mut packages = Graph::default();
     for (i, path) in o.inputs.iter().enumerate() {
         let source = checked(Path::new(path))?;
         let root = source.parent().ok_or("missing project directory")?;
@@ -175,6 +223,7 @@ pub(super) fn read(o: &mut Options, plan: &mut Plan) -> Result<Files> {
         }
         modules.visit(Path::new(path), root, plan, i == 0)?;
         if i == 0 {
+            packages = Graph::resolve(root, plan, &mut modules.budget, &mut modules.seen)?;
             for file in &plan.contracts {
                 o.contracts.push(utf8(&resolve(root, root, file, true)?)?);
             }
@@ -199,5 +248,8 @@ pub(super) fn read(o: &mut Options, plan: &mut Plan) -> Result<Files> {
             }
         }
     }
-    Ok(modules.files)
+    Ok(Sources {
+        local: modules.files,
+        packages,
+    })
 }

@@ -2,21 +2,23 @@
 use super::{Plan, Product, Result};
 use std::collections::HashSet;
 
-fn quoted(s: &str) -> Result<&str> {
+pub(super) fn quoted(s: &str) -> Result<&str> {
     s.strip_prefix('"')
         .and_then(|s| s.strip_suffix('"'))
         .filter(|s| !s.is_empty() && !s.contains('"') && !s.chars().any(char::is_control))
         .ok_or_else(|| "expected a nonempty double-quoted string".to_owned())
 }
 
+pub(super) fn identifier(s: &str) -> bool {
+    s.as_bytes()
+        .first()
+        .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
 fn symbol(s: &str) -> Result<&str> {
     s.strip_prefix(':')
-        .filter(|s| {
-            s.as_bytes()
-                .first()
-                .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
-                && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        })
+        .filter(|s| identifier(s))
         .ok_or_else(|| format!("expected a symbol such as :main, got '{s}'"))
 }
 
@@ -27,25 +29,26 @@ fn count(s: &str) -> Result<usize> {
         .ok_or_else(|| "expected a positive decimal count".to_owned())
 }
 
+pub(super) fn version(s: &str) -> Result<&str> {
+    let mut parts = s.split('.');
+    if !(0..3).all(|_| {
+        parts.next().is_some_and(|s| {
+            s.bytes().all(|b| b.is_ascii_digit())
+                && (s == "0" || !s.starts_with('0'))
+                && s.parse::<u64>().is_ok()
+        })
+    }) || parts.next().is_some()
+    {
+        return Err("expected a numeric version such as \"0.1.0\"".into());
+    }
+    Ok(s)
+}
+
 fn directive(plan: &mut Plan, key: &str, value: &str) -> Result<()> {
     match key {
         "name" => plan.name = Some(quoted(value)?.to_owned()),
         "source" => plan.source = Some(quoted(value)?.to_owned()),
-        "version" => {
-            let version = quoted(value)?;
-            let mut parts = version.split('.');
-            if !(0..3).all(|_| {
-                parts.next().is_some_and(|s| {
-                    s.bytes().all(|b| b.is_ascii_digit())
-                        && (s == "0" || !s.starts_with('0'))
-                        && s.parse::<u64>().is_ok()
-                })
-            }) || parts.next().is_some()
-            {
-                return Err("expected a numeric version such as \"0.1.0\"".into());
-            }
-            plan.version = Some(version.to_owned());
-        }
+        "version" => plan.version = Some(version(quoted(value)?)?.to_owned()),
         "entry" => plan.entry = Some(symbol(value)?.to_owned()),
         "gpu" => {
             let sm = symbol(value)?
@@ -148,6 +151,22 @@ pub(super) fn extract(
             }
         } else if key == "require" {
             required.push(quoted(value).map_err(|e| error(&e))?.to_owned());
+        } else if key == "dependency" {
+            if !root {
+                return Err(error("declare package dependencies in sator.sator"));
+            }
+            let pin = super::dependencies::Pin::parse(value).map_err(|e| error(&e))?;
+            if plan.dependencies.len() >= 1024 {
+                return Err(error("too many package dependencies"));
+            }
+            if plan
+                .dependencies
+                .iter()
+                .any(|p| p.name.eq_ignore_ascii_case(&pin.name))
+            {
+                return Err(error(&format!("duplicate dependency '{}'", pin.name)));
+            }
+            plan.dependencies.push(pin);
         } else if key == "build" {
             if !root {
                 return Err(error("only the root module can declare a build"));
@@ -169,7 +188,7 @@ pub(super) fn extract(
     if let Some(line) = block {
         return Err(format!("{name}:{line}: unterminated build block"));
     }
-    if declared || !required.is_empty() {
+    if declared || !required.is_empty() || (root && !plan.dependencies.is_empty()) {
         let spaces: String = input[..consumed]
             .chars()
             .map(|c| if c == '\n' { '\n' } else { ' ' })

@@ -12,14 +12,20 @@ use std::process::ExitCode;
 
 const HELP: &str = "\
 SATOR
+  sator new NAME [--lib]
+  sator init [directory] [--name NAME] [--lib]
+  sator check [file.sator | directory]
+  sator test [file.sator | directory] [--list] [--filter TEXT] [--fail-fast]
   sator build [file.sator | directory]
-  sator run [file.sator] [--verified] [-- values...]
+  sator run [file.sator | directory] [--verified] [-- values...]
   sator run kernel.sator --check-f64 [--contract spec.sator] [-- values...]
+  sator add PATH | remove NAME | tree | list | metadata | clean
+  sator install [--path DIR] [--root DIR] | uninstall NAME
 
 Use sator.sator for project settings or start with a single main.sator.
 Build products go under build/. Use require \"math\" for local modules.
 Use opera to compile, tenet to verify proofs and arepo to manage local packages.
-Use sator help tools for individual compiler stages.";
+Use sator help packages, sator help test or sator help tools for details.";
 
 const TOOLS: &str = "\
 SATOR tools
@@ -127,25 +133,41 @@ struct Options {
     args: Vec<String>,
     no_opt: bool,
     stats: bool,
+    tests: Option<arepo::Selection>,
 }
 
 impl Options {
-    fn from_args() -> Result<Self> {
-        let mut it = env::args_os()
-            .skip(1)
-            .map(|s| {
-                s.into_string()
-                    .map_err(|_| "expected UTF-8 command arguments".to_owned())
-            })
-            .collect::<Result<Vec<_>>>()?
-            .into_iter();
-        let mut options = Self {
-            command: it.next().unwrap_or_else(|| "--help".into()),
+    fn new(command: &str) -> Self {
+        Self {
+            command: command.into(),
             entry: "main".into(),
             ..Self::default()
-        };
+        }
+    }
+
+    fn parse(command: &str, mut it: impl Iterator<Item = String>) -> Result<Self> {
+        let mut options = Self::new(command);
+        if command == "test" {
+            options.tests = Some(arepo::Selection::default());
+        }
         while let Some(arg) = it.next() {
             match arg.as_str() {
+                "--list" | "--fail-fast" | "--filter" | "--json" if command == "test" => {
+                    let tests = options.tests.as_mut().ok_or("missing test selection")?;
+                    match arg.as_str() {
+                        "--list" if !tests.list => tests.list = true,
+                        "--json" if !tests.json => tests.json = true,
+                        "--fail-fast" if !tests.fail_fast => tests.fail_fast = true,
+                        "--filter" if tests.filter.is_none() => {
+                            tests.filter = Some(
+                                it.next()
+                                    .filter(|v| !v.is_empty() && !v.starts_with('-'))
+                                    .ok_or("missing test filter")?,
+                            );
+                        }
+                        _ => return Err(format!("duplicate option {arg}")),
+                    }
+                }
                 "--contract" => options
                     .contracts
                     .push(it.next().ok_or("missing contract file")?),
@@ -242,13 +264,13 @@ impl Options {
                     )
                 }
                 "--verified" => options.verified = true,
-                "--entry" => {
+                "--entry" if command != "test" => {
                     options.entry = it.next().ok_or("missing entry name")?;
                     options.explicit_entry = true;
                 }
                 "--stats" => options.stats = true,
                 "--no-opt" => options.no_opt = true,
-                "--" => {
+                "--" if command != "test" => {
                     options.args.extend(it);
                     break;
                 }
@@ -288,7 +310,7 @@ impl Options {
         if options.output.is_some()
             && matches!(
                 options.command.as_str(),
-                "check" | "prove" | "run" | "serve" | "reduce" | "tensor"
+                "check" | "test" | "prove" | "run" | "serve" | "reduce" | "tensor"
             )
         {
             return Err("unexpected output path".into());
@@ -654,6 +676,9 @@ fn kernel_command(o: &Options, sources: &[(&str, &str)], session: &mut Session) 
         return Err("kernel Rust output requires the host target".into());
     }
     let mut m = kernel::parse(sources)?;
+    if o.tests.is_some() && !m.value_entry(&o.entry)? {
+        return Err("tests require a kernel with scalar inputs and result".into());
+    }
     if o.binary64 {
         return opera::verdict::run_float(o, sources, &session.contracts, &m);
     }
@@ -734,6 +759,10 @@ fn kernel_command(o: &Options, sources: &[(&str, &str)], session: &mut Session) 
             opera::standalone(o, &m.gpu_host(&o.entry, image)?, true)
         }
         "run" | "build" | "rust" => {
+            if o.tests.is_some() {
+                let program = opera::prepare(o, &m.rust(&o.entry)?, false)?;
+                return session.example.insert(ExampleEntry::Kernel(program)).run(o);
+            }
             let mut native = o.clone();
             native.word_output = m.word_output(&o.entry)?;
             opera::standalone(&native, &m.rust(&o.entry)?, false)
@@ -792,18 +821,32 @@ impl Tool {
             Self::Sator=>HELP,
             Self::Opera=>"OPERA · SATOR compiler\n  opera build [file.sator | directory]\n  opera check [file.sator]\n  opera bootstrap [--verified opera/compiler.sator] -o compiler.wasm\n  opera help tools",
             Self::Tenet=>"TENET · SATOR proof checker\n  tenet verify compiler.sator --self-host --wasm FILE\n  tenet verify file.sator --unified-wasm COMPILER --wasm FILE --all-targets ELF PTX VERILOG [--entry name] [--contract spec.sator] [--binary64 (--all-inputs [--reference kernel.sator] | --result N -- values...)]\n  tenet verify file.sator --binary64 --all-inputs [--contract spec.sator] --wasm FILE [--elf FILE | --ptx FILE | --verilog FILE] [--entry name] [--unified-wasm COMPILER]\n  tenet verify file.sator --unified-wasm COMPILER --wasm FILE [--elf FILE | --ptx FILE | --verilog FILE] [--contract spec.sator] [--binary64 --result N -- values...]\n  tenet verify file.sator ... --tensor --wasm FILE [--entry name]\n  tenet verify file.sator ... --kernel --wasm FILE [--entry name] [--compiler-wasm SEED | --unified-wasm COMPILER] [--replay INPUT OUTPUT]\n  tenet verify file.sator (--elf FILE | --verilog FILE | --ptx FILE) [--entry name] [--contract spec.sator]\n  tenet verify file.sator --binary64 (--elf FILE | --ptx FILE | --verilog FILE) [--wasm FILE] [--entry name] [--contract spec.sator] --result N -- values...\n  tenet verify file.sator --wasm FILE [--entry name] [--contract spec.sator] [--binary64 --result N -- values...]\n  tenet verify file.sator ... [--binary64] [--wasm FILE] [--contract spec.sator] [--entry name] --evidence DIR [--result N -- values...]\n  tenet evidence file.sator ... [--binary64] [--contract spec.sator] [--entry name] [--no-opt] -o DIR\n  tenet prove [file.sator | directory] [--contract spec.sator]\n  tenet antt file.sator [--contract spec.sator] [-o checked.antt]\n  tenet equiv [file.sator] [--entry name]\n  tenet fpga [file.sator] [--entry name] [-o ice40.v]\n  tenet certificate file.sator [-o proof.lean]",
-            Self::Arepo=>"AREPO · SATOR local package manager\n  arepo new NAME\n  arepo list [directory]\n  arepo check [directory]\n  arepo build [directory]"
+            Self::Arepo => arepo::HELP,
         }
     }
 }
 
 fn run(tool: Tool) -> Result<String> {
-    let o = Options::from_args()?;
+    let mut args = env::args_os()
+        .skip(1)
+        .map(|s| {
+            s.into_string()
+                .map_err(|_| "expected UTF-8 command arguments")
+        })
+        .collect::<std::result::Result<Vec<_>, _>>()?
+        .into_iter();
+    let command = args.next().unwrap_or_else(|| "--help".into());
+    if matches!(tool, Tool::Sator | Tool::Arepo) {
+        if let Some(result) = arepo::dispatch(&command, args.as_slice()) {
+            return result;
+        }
+    }
+    let o = Options::parse(&command, args)?;
     match o.command.as_str() {
         "-h" | "--help" | "help" if o.inputs.is_empty() => return Ok(tool.help().into()),
         "--version" | "-V" => return Ok(format!("{} {}", tool.name(), env!("CARGO_PKG_VERSION"))),
         "bootstrap" if tool == Tool::Opera => return opera::bootstrap::seed(&o),
-        "new" | "list" if tool == Tool::Arepo => return arepo::package(o),
+        "test" if matches!(tool, Tool::Sator | Tool::Arepo) => return arepo::execute(o),
         "verify" if tool == Tool::Tenet => return opera::verdict::run(&o),
         "evidence" if tool == Tool::Tenet => return evidence::write(&o),
         "prove" | "equiv" | "fpga" | "certificate" | "lean" | "antt" if tool == Tool::Tenet => {
@@ -827,9 +870,27 @@ fn run(tool: Tool) -> Result<String> {
     arepo::execute(o)
 }
 
+/// Reuse code for consecutive literal calls. Observations requiring an
+/// independent verdict always take the full verification path.
+enum ExampleEntry {
+    Scalar(crate::ir::Function),
+    Kernel(opera::Program),
+}
+
+impl ExampleEntry {
+    fn run(&self, o: &Options) -> Result<String> {
+        match self {
+            Self::Scalar(f) => Ok(mir::reduce(f, &o.words()?)?.to_string()),
+            Self::Kernel(program) => opera::run_host(program, o, false),
+        }
+    }
+}
+
 /// Only one immutable project and one entry per session. Never share
 /// evidence between invocations or read a contract twice during a build.
+#[derive(Default)]
 struct Session {
+    example: Option<ExampleEntry>,
     contracts: Vec<(String, String)>,
     laws: Option<tenet::Obligations>,
     checked: Option<tenet::Translations>,
@@ -849,15 +910,7 @@ impl Session {
             } else {
                 load(contracts, "sator")?
             },
-            laws: None,
-            checked: None,
-            indexed: None,
-            tensor: None,
-            tensor_proof: false,
-            use_antt: false,
-            verified_antt: None,
-            certify_build: false,
-            image: None,
+            ..Self::default()
         })
     }
     fn assemble(&mut self, o: &Options, ptx: String) -> Result<&[u8]> {
@@ -909,6 +962,9 @@ fn has_tensor(sources: &[(&str, &str)]) -> bool {
 }
 
 fn compile(o: Options, files: &[(String, String)], session: &mut Session) -> Result<String> {
+    if let Some(entry) = &session.example {
+        return entry.run(&o);
+    }
     let is_asm = o.inputs.first().is_some_and(|s| s.ends_with(".sasm"));
     if o.command == "link" && !is_asm {
         return Err("link expects .sasm modules".into());
@@ -1249,6 +1305,9 @@ fn compile(o: Options, files: &[(String, String)], session: &mut Session) -> Res
     if o.command == "net" {
         return output(&o, mir::dump(&f)?);
     }
+    if o.tests.is_some() && !o.verified && o.contracts.is_empty() {
+        return session.example.insert(ExampleEntry::Scalar(f)).run(&o);
+    }
     let (v, stats) = mir::reduce_with_stats(&f, &o.words()?)?;
     let value = if o.verified || !o.contracts.is_empty() {
         if is_asm {
@@ -1264,20 +1323,18 @@ fn compile(o: Options, files: &[(String, String)], session: &mut Session) -> Res
     Ok(value)
 }
 
+fn stdout(text: &str) -> Result<()> {
+    let newline = if text.is_empty() || text.ends_with('\n') {
+        ""
+    } else {
+        "\n"
+    };
+    write!(io::stdout().lock(), "{text}{newline}").map_err(|e| e.to_string())
+}
+
 pub fn main(tool: Tool) -> ExitCode {
-    match run(tool) {
-        Ok(text) => match write!(
-            io::stdout().lock(),
-            "{text}{}",
-            if text.is_empty() || text.ends_with('\n') {
-                ""
-            } else {
-                "\n"
-            }
-        ) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(_) => ExitCode::FAILURE,
-        },
+    match run(tool).and_then(|text| stdout(&text)) {
+        Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             let _ = writeln!(io::stderr().lock(), "{}: {e}", tool.name());
             ExitCode::FAILURE
