@@ -234,7 +234,7 @@ fn unified(o: &Options, compiler: &str, wasm: &str, files: &[String]) -> Result<
 }
 
 pub(in crate::cli) fn run(o: &Options) -> Result<String> {
-    if o.no_opt || o.verified || o.limit_set || o.output.is_some() || o.inputs.is_empty() {
+    if o.no_opt() || o.verified || o.limit_set || o.output.is_some() || o.inputs.is_empty() {
         return Err(
             "expected tenet verify file.sator [--contract spec.sator] --evidence DIR".into(),
         );
@@ -552,7 +552,7 @@ pub(in crate::cli) fn check_build(
         .iter()
         .map(|(n, s)| (n.as_str(), s.as_str()))
         .collect();
-    evidence::bundle(&dir, sources, &specs, p, f, !o.no_opt, Some(outputs))?;
+    evidence::bundle(&dir, sources, &specs, p, f, !o.no_opt(), Some(outputs))?;
     let path = absolute(dir.to_str().ok_or("invalid evidence path")?)?;
     let n = Reviewer::new(false, false)?.verify(&path, o, sources.len(), &files)?;
     if n == 0 || n != p.laws.len() {

@@ -1,4 +1,5 @@
 [package]
+build = "src/bootstrap.rs"
 name = "sator"
 version = "0.1.0"
 default-run = "sator"

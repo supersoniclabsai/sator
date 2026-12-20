@@ -1,7 +1,7 @@
 //! Toolchain drivers for standalone native code and foreign libraries.
 //! Keep command arguments separate. Module text cannot choose search paths,
 //! tools, object names or extra linker switches.
-use crate::cli::{write_file, Options, Result};
+use crate::cli::{write_file, Optimization, Options, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -125,6 +125,7 @@ pub(super) fn prepare(o: &Options, source: &str, cuda: bool) -> Result<Program> 
     match o.target.as_deref() {
         None | Some("host") => {}
         Some("cuda") if cuda => {}
+        Some("macos-arm64") if !cuda && host() == "macos-arm64" => {}
         Some("linux-x64") if !cuda => {
             windows = false;
             triple = Some("x86_64-unknown-linux-gnu");
@@ -153,6 +154,12 @@ pub(super) fn prepare(o: &Options, source: &str, cuda: bool) -> Result<Program> 
     let mut cmd = Command::new(&tool);
     if cuda {
         cmd.args(["-O3", "-std=c++17", "-ffp-contract=off", "-fno-fast-math"]);
+        if o.level() >= Optimization::O2 {
+            cmd.arg("-funroll-loops");
+        }
+        if o.level() == Optimization::O3 {
+            cmd.arg("-flto");
+        }
         cmd.arg("-I").arg(cuda_root().join("include"));
         cmd.arg("-L")
             .arg(cuda_root().join(if windows { "lib/x64" } else { "lib64/stubs" }));
@@ -166,9 +173,14 @@ pub(super) fn prepare(o: &Options, source: &str, cuda: bool) -> Result<Program> 
         if let Some(t) = triple {
             cmd.arg("--target").arg(t);
         }
-        if !o.no_opt {
+        if !o.no_opt() {
             cmd.arg("-O");
         }
+        match o.level() {
+            Optimization::O2 => cmd.arg("-Clto=thin"),
+            Optimization::O3 => cmd.arg("-Clto=fat"),
+            _ => &mut cmd,
+        };
     }
     cmd.arg(src);
     if cuda {
@@ -239,7 +251,7 @@ pub(super) fn target(o: &Options) -> &str {
 pub(super) fn object(o: &Options, f: &crate::ir::Function) -> Result<String> {
     if matches!(target(o), "linux-x64" | "windows-x64") && f.params.len() + f.body.len() <= 1008 {
         let path = o.output.as_deref().ok_or("obj needs -o output")?;
-        let registers = !o.no_opt;
+        let registers = !o.no_opt();
         let bytes = if target(o) == "windows-x64" {
             crate::native::coff_object(f, registers)?
         } else {
@@ -322,10 +334,16 @@ fn compile_c(o: &Options, c: &str, gpu: bool) -> Result<String> {
     cmd.current_dir(&stage.0);
     cmd.args([
         "-std=c11",
-        if o.no_opt { "-O0" } else { "-O3" },
+        if o.no_opt() { "-O0" } else { "-O3" },
         "-ffp-contract=off",
         "-fno-fast-math",
     ]);
+    if o.level() >= Optimization::O2 {
+        cmd.arg("-funroll-loops");
+    }
+    if o.level() == Optimization::O3 && !object {
+        cmd.arg("-flto");
+    }
     if object {
         cmd.arg("-c");
     }

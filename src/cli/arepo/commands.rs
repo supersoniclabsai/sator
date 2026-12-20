@@ -286,7 +286,8 @@ fn metadata(mut o: Options, mut plan: Plan, files: inputs::Sources, name: &str) 
         "dependencies": direct, "packages": packages,
         "build": {
             "entry": plan.entry, "target": super::opera::target(&o), "gpu": plan.gpu,
-            "outputs": outputs, "optimize": !plan.no_opt, "verify": plan.verify,
+            "outputs": outputs, "optimize": plan.optimization != super::Optimization::O0,
+            "optimization_level": plan.optimization as u8, "verify": plan.verify,
             "contracts": paths(&o.contracts)?, "links": paths(&o.links)?,
             "steps": plan.steps, "nodes": plan.nodes,
             "workers": plan.workers, "bind": plan.bind,
