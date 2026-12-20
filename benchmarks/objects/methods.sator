@@ -1,0 +1,38 @@
+def curve(x: U32, a: U32, b: U32, c: U32): U32
+  (x * a + b) * x + c
+end
+
+def luma(r: U8, g: U8, b: U8): U32
+  (U32(r) * 77 + U32(g) * 150 + U32(b) * 29 + 128) >> 8
+end
+
+def spread(x: U32): U32
+  a = x & 65535
+  b = (a | (a << 8)) & 16711935
+  c = (b | (b << 4)) & 252645135
+  d = (c | (c << 2)) & 858993459
+  (d | (d << 1)) & 1431655765
+end
+
+def morton(x: U32, y: U32): U32
+  spread(x) | (spread(y) << 1)
+end
+
+def saturate(x: U32, y: U32): U32
+  total = x + y
+  if total < x
+    4294967295
+  else
+    total
+  end
+end
+
+def address(x: U32, y: U32, width: U32): U32
+  (x + y * width) * 4 + 2048
+end
+
+def distance(x: U32, y: U32, u: U32, v: U32): U32
+  dx = x - u
+  dy = y - v
+  dx * dx + dy * dy
+end

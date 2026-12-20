@@ -1,5 +1,165 @@
 # Compiling OPERA with SATOR
 
+## Self-hosted native compiler
+
+The [native driver](native/driver.sator) reads arguments, type checks the
+program and writes the target artifact. The compiler itself is a program
+in the integer kernel dialect. Its build input is one SATOR file assembled
+from the [module manifest](modules), the [native modules](native/) and the
+runtime text needed by generated programs. Start in the repository root
+and use new output paths throughout.
+
+### From a Cargo build
+
+```sh
+cargo build --locked --bins
+target/debug/opera bootstrap --source -o opera.sator
+target/debug/opera bootstrap --target macos-arm64 -o opera-arm64
+PATH= ./opera-arm64 bootstrap opera.sator --target macos-arm64 -o second
+PATH= ./second bootstrap opera.sator --target macos-arm64 -o third
+cmp opera-arm64 second
+cmp second third
+```
+
+Substitute `linux-x64` on Linux or `windows-x64` on Windows x64 and
+use `.exe` filenames there. `--native` on the Cargo command is shorthand
+for `--target linux-x64`. With no target, Cargo's `opera bootstrap` writes
+the small seed Wasm. The autonomous compiler uses `linux-x64` by default,
+including when it runs on the Mac. Select the host target explicitly.
+
+### From the small Wasm seed
+
+Use a trusted `seed.wasm` matching [compiler.sator](compiler.sator).
+Generate one with `target/debug/opera bootstrap -o seed.wasm` or follow
+the Lean procedure [below](#standalone-compiler) and use its `compiler.wasm`.
+The small compiler can build its own `compile_large` entry. That entry
+can compile the assembled program, including the file driver.
+
+On Apple Silicon the [build script](../tools/build_apple.sh) uses Swift's
+JavaScriptCore framework as a Wasm host. It needs Bash, Python 3, the
+Apple command line tools and the seed. It verifies the rebuilt seed, the
+ad hoc signature, three native generations and the Wasm round trip. It
+also compares the artifacts emitted by the Wasm and native compilers.
+
+```sh
+bash tools/build_apple.sh seed.wasm opera-local -O1
+cd opera-local
+shasum -a 256 -c SHA256SUMS
+PATH= ./opera run ../examples/soma.sator
+PATH= ./opera bootstrap opera.sator --target macos-arm64 -o next
+cmp opera next
+cd ..
+```
+
+The package contains `opera`, `opera-linux-x64`, `opera-windows-x64.exe`,
+`opera.swift`, `opera.c`, `opera.wasm`, `opera.sator` and `seed.wasm`.
+The executable needs only the input files. It uses no external assembler,
+linker, compiler or language runtime to rebuild the Mach-O image.
+
+On Linux x86-64, [Node](../tools/native.mjs) can host the same first step.
+
+```sh
+python3 tools/assemble_opera.py --native -o native.sator
+node tools/native.mjs --seed seed.wasm native.sator -o native.wasm
+node tools/native.mjs native.wasm bootstrap native.sator --target linux-x64 -o first
+PATH= ./first bootstrap native.sator --target linux-x64 -o next
+cmp first next
+PATH= ./next bootstrap native.sator --target wasm -o roundtrip.wasm
+cmp native.wasm roundtrip.wasm
+```
+
+### Targets and commands
+
+In this section `./opera` is the self-hosted executable. It joins up to
+64 explicit source paths with LF separators. `check` type checks the
+source, including the supported scalar laws. It never proves a law.
+`run` interprets a scalar entry with decimal arguments after `--`.
+
+| `build --target` | Product | `bootstrap` | `obj` for scalar functions |
+| --- | --- | --- | --- |
+| `macos-arm64` | Mach-O, Darwin ARM64, ad hoc signed | Yes | Mach-O |
+| `linux-x64` | ELF64, System V | Yes | ELF64 |
+| `windows-x64` | PE32+, Windows x64 | Yes | COFF |
+| `wasm` | Wasm module | Yes | |
+| `swift` | Swift source | Yes | |
+| `c` | C11 source | Yes | |
+| `ptx` | PTX 7.0 | | |
+| `verilog` | Combinational scalar or sequential kernel RTL | | |
+
+```sh
+./opera run examples/recursive_sum.sator --entry total -- 1 101 2
+./opera obj examples/soma.sator --entry soma_saturada --target macos-arm64 -O3 -o sum.o
+otool -tvV sum.o
+./opera build examples/soma.sator --target swift -o sum.swift
+swiftc sum.swift -o sum
+./sum
+./opera lib examples/soma.sator --target c --entry soma_saturada -o libsum.c
+./opera ptx tests/native/arrays.sator --entry main -o sums.ptx
+./opera verilog tests/native/arrays.sator --entry main -o sums.v
+```
+
+`obj` exports `st_NAME` for C callers and a typed `stl_` alias. Darwin
+adds its leading underscore. Inspect the linked Swift and C examples in
+[the object tests](../tools/check_native_objects.py). `x86` writes the
+raw System V scalar body. `lib --target swift` and `lib --target c` emit
+source with a C ABI export. Use `build` to include the command-line driver.
+
+The integer kernel dialect supports loops, calls, recursion, lazy Boolean
+operators, checked arrays and mutable loans. In CPU executables and the
+Swift and C programs, an `Array(U32)` argument names a byte file. Array
+results use `--raw` for little-endian words or `--bytes [-o FILE]` for a
+nonempty byte vector. The interpreter accepts scalar entry arguments and
+results or Unit. Internal arrays work in either case. Binary64 kernels
+use unsigned decimal representations of the raw IEEE 754 bits at the
+autonomous command line. Use `--binary64` to select that profile explicitly.
+
+For integer kernels PTX accepts column-major inputs, an output pointer
+and a lane count. Each active thread has a private 4096-word arena when
+needed. The [sequential RTL](runtime/kernel.v) reads one argument at a
+time through `arg_index` after a `start` pulse. Read `trap` and `result`
+when `done` is asserted. It has 1024 stack words, 64 saved calls, 4096
+arena words including the allocator reservation, a 32768-address ROM and
+a 100 million cycle bound. Both device interfaces require scalar entry
+arguments and scalar or Unit results. The scalar and binary64 device
+writers retain their separate interfaces.
+
+### Optimization and limits
+
+`-O1` is the default. `-O0` and `--no-opt` select the baseline. The last
+flag wins. Level one simplifies constants, propagates bit and range facts
+and eliminates dead scalar instructions. Level two also removes unused
+kernel methods and selects immediate operands and direct shifts where
+supported. Level three recognizes rotates, fused arithmetic and a bounded
+class of affine scalar functions. [Specialization](native/domain.sator)
+checks each combination of the observed input bits within its budget.
+The [object benchmark](../benchmarks/native/README.md) reports each level.
+
+The native file request is limited to 524287 words including arguments,
+with fewer than 65536 argument bytes. The large kernel reader allows
+1024 methods and 64 parameters. Individual writers have additional
+size limits. Use a fresh Wasm instance per request. A successful rebuild
+establishes reproducibility for those bytes. It is not a proof of the
+new code generators. The Cargo host still handles the wider language,
+including dynamic nets, parallel operators, tensors, manifests, services,
+external linking and TENET. Use its reviewed translation paths for
+`--verified`. The autonomous driver rejects verifier options.
+
+### Reproduction tests
+
+```sh
+python3 tools/check_native.py --seed seed.wasm
+python3 tools/check_native.py --opera target/debug/opera
+python3 tools/check_native_gpu.py ./opera
+```
+
+The first two are alternatives. The second additionally compares the
+Cargo stage. Each run checks all four levels, three generations, all
+16 pairs of optimization levels, CLI behavior, linked objects, numerical
+results and generated C. macOS also checks the Swift compiler and ABI.
+The device tests exercise a PTX interpreter and check ROM destinations.
+When installed, `ptxas` assembles PTX and Icarus Verilog runs the kernel
+testbenches. The last command requires a CUDA device and driver.
+
 ## Standalone compiler
 
 [compiler.sator](compiler.sator) reads its own source, collects signatures,
@@ -923,11 +1083,10 @@ references, then serializes little-endian U32 words. Five header words
 give name length, arity, instruction count, result ID and result type. Name bytes and
 parameter tags follow, one per word. Every instruction has a tag and
 three payload words. The tags 0, 1 and 2 represent word, Bool and select.
-The remaining tags denote MIR operators. Only the embedded SATOR source
-is compiled with OPERA's kernel frontend and host `rustc` (or
-`SATOR_RUSTC`). User MIR travels in a separate file as data. This adds
-a host compilation to certified scalar Wasm builds. Ordinary uncertified
-scalar builds still use the Rust emitter directly.
+The remaining tags denote MIR operators. The [Cargo build script](../src/bootstrap.rs)
+translates only the bundled SATOR compiler with the kernel frontend.
+The resulting module accepts the MIR as data in memory. Certified scalar
+Wasm builds still compare every output byte with the checked reference.
 
 The SATOR loop independently infers the type of every destination while
 emitting. It rejects forward references, mixed operands, arithmetic or
