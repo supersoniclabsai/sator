@@ -1,0 +1,208 @@
+require "route"
+require "geometry"
+require "gds"
+
+# Static maximum arrivals on the extracted two-metal channel model.
+# Input arrival is zero. The two vias add 6 ps. Each sink adds 2 ps to
+# the driver's load. Cell and wire delays are documented model parameters.
+kernel def chGate(k: U32): U32
+  if k == 6
+    return 31
+  end
+  if k == 4 || k == 5
+    return 19
+  end
+  return select(k == 3, 12, 0)
+end
+
+kernel def chWire(pos: Array(U32), route: Array(U32), source: U32, target: U32, pin: U32): U32
+  x = chPin(pos[source], 2)
+  y = chPin(pos[target], pin)
+  horizontal = max(x, y) - min(x, y)
+  vertical = 2 * (route[4 * source + 2] - 500)
+  return 6 + (horizontal + vertical + 499) / 500 + 2 * route[4 * source + 3]
+end
+
+# A timing record holds delay in ps, conductor length in 20 nm units,
+# track count, critical output ID and the number of directed edges.
+kernel def chTime(net: Array(U32), pos: Array(U32), route: Array(U32), times: Mut(U32), pred: Mut(U32)): Array(U32)
+  info = buffer(5, 0)
+  for i in 0...len(pos)
+    h = route[4 * i + 2]
+    if h != 0
+      span = route[4 * i + 1] - route[4 * i]
+      loads = route[4 * i + 3]
+      info[1] = info[1] + span / 20 + (loads + 1) * ((h - 500) / 20)
+      info[2] = max(info[2], 1 + (h - 1000) / 260)
+      info[4] = info[4] + loads
+    end
+    k = net[3 * i]
+    pred[i] = 4294967295
+    times[i] = 0
+    if k >= 3
+      late = 0
+      for pin in 0...select(k >= 4 && k <= 6, 2, 1)
+        driver = net[3 * i + pin + 1]
+        arc = times[driver] + chWire(pos, route, driver, i, pin)
+        if arc > late
+          late = arc
+          pred[i] = driver
+        end
+      end
+      times[i] = late + chGate(k)
+      if k == 7 && times[i] > info[0]
+        info[0] = times[i]
+        info[3] = i
+      end
+    end
+  end
+  return info
+end
+
+# Check every local timing inequality and an attaining predecessor.
+# Recover trunk heights from physical vias after DRC and LVS.
+kernel def chVerifyTime(net: Array(U32), pos: Array(U32), rects: Array(U32), times: Array(U32), pred: Array(U32), info: Array(U32)): Bool
+  n = len(pos)
+  level = buffer(3 * n, 0)
+  loads = buffer(n, 0)
+  ticks = 0
+  tracks = 0
+  for i in 0...len(rects) / 6
+    p = i * 6
+    k = rects[p]
+    if k == 3
+      pin = (rects[p + 2] + 30) / 400 - 1
+      level[pin] = rects[p + 3] + 30
+    end
+    if k == 2
+      y = rects[p + 3] + 60
+      if y > 1000 + 260 * 4095 || (y - 1000) % 260 != 0
+        return false
+      end
+      ticks = ticks + (rects[p + 4] - rects[p + 2] - 120) / 20
+      tracks = max(tracks, 1 + (y - 1000) / 260)
+    end
+    if k == 1
+      ticks = ticks + (rects[p + 5] - 560) / 20
+    end
+  end
+  edges = 0
+  for i in 0...n
+    k = net[3 * i]
+    if k >= 3
+      for pin in 0...select(k >= 4 && k <= 6, 2, 1)
+        source = net[3 * i + pin + 1]
+        loads[source] = loads[source] + 1
+        edges = edges + 1
+      end
+    end
+  end
+  if ticks != info[1] || tracks != info[2] || edges != info[4]
+    return false
+  end
+  for i in 0...n
+    k = net[3 * i]
+    if k < 3
+      if times[i] != 0 || pred[i] != 4294967295
+        return false
+      end
+      continue
+    end
+    reached = false
+    for pin in 0...select(k >= 4 && k <= 6, 2, 1)
+      s = net[3 * i + pin + 1]
+      start = 3 * pos[s] + 2
+      stop = 3 * pos[i] + pin
+      if level[start] != level[stop] || level[start] == 0
+        return false
+      end
+      distance = 400 * (max(start, stop) - min(start, stop)) + 2 * level[start] - 1000
+      check = times[s] + chGate(k) + 6 + 2 * loads[s] + 1 + (distance - 1) / 500
+      if times[i] < check
+        return false
+      end
+      if pred[i] == s && times[i] == check
+        reached = true
+      end
+    end
+    if !reached || (k == 7 && times[i] > info[0])
+      return false
+    end
+  end
+  return info[3] < n && net[3 * info[3]] == 7 && times[info[3]] == info[0]
+end
+
+kernel def chEqual(a: Array(U32), b: Array(U32)): Bool
+  if len(a) != len(b)
+    return false
+  end
+  for i in 0...len(a)
+    if a[i] != b[i]
+      return false
+    end
+  end
+  return true
+end
+
+# A complete physical replay compares the serialized file, all terminal
+# partitions, and the time of every node. Any failure rejects this run.
+kernel def chChecked(net: Array(U32), pos: Array(U32), times: Mut(U32), pred: Mut(U32), info: Mut(U32)): Array(U32)
+  if len(pos) == 0
+    return buffer(0, 0)
+  end
+  spans = chRoute(net, pos)
+  rects = chDraw(net, pos, spans)
+  file = gds_write(rects)
+  again = gds_read(file)
+  if !chEqual(rects, again) || drc(again) != 0 || lvs(net, pos, again) != 0
+    return buffer(0, 0)
+  end
+  summary = chTime(net, pos, spans, times, pred)
+  if !chVerifyTime(net, pos, again, times, pred, summary)
+    return buffer(0, 0)
+  end
+  for i in 0...5
+    info[i] = summary[i]
+  end
+  return again
+end
+
+kernel def chWins(current: Array(U32), all: Array(U32), saved: U32): Bool
+  for j in 0...3
+    if current[j] != all[saved + j]
+      return current[j] < all[saved + j]
+    end
+  end
+  return false
+end
+
+# Record zero is the baseline. Candidate zero is included in the search.
+# If budget is nonzero, fail instead of releasing any late design.
+kernel def chSearch(net: Array(U32), seed: U32, budget: U32): Array(U32)
+  n = len(net) / 3
+  if n == 0 || n > 4096
+    return buffer(0, 0)
+  end
+  table = buffer(1 + 5 * 25, 0)
+  times = buffer(n, 0)
+  pred = buffer(n, 0)
+  current = buffer(5, 0)
+  for variant in 0...25
+    pos = chPlace(net, seed, variant)
+    rects = chChecked(net, pos, times, pred, current)
+    if len(rects) == 0
+      return buffer(0, 0)
+    end
+    at = 1 + 5 * variant
+    for j in 0...5
+      table[at + j] = current[j]
+    end
+    if chWins(current, table, 1 + 5 * table[0])
+      table[0] = variant
+    end
+  end
+  if budget > 0 && table[1 + 5 * table[0]] > budget
+    return buffer(0, 0)
+  end
+  return table
+end

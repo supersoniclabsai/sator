@@ -1,0 +1,251 @@
+# Logical IDs never change. A candidate is a permutation from ID to slot.
+# An input cone is walked in postorder. The high half of the stack's
+# alphabet denotes an exit marker rather than a second visit.
+kernel def chOrder(net: Array(U32), seed: U32, variant: U32): Array(U32)
+  if variant > 16
+    return chCenter(net, seed, variant)
+  end
+  n = len(net) / 3
+  pos = buffer(n, 0)
+  if variant == 0
+    for i in 0...n
+      pos[i] = i
+    end
+    return pos
+  end
+  active = buffer(n, 0)
+  stack = buffer(3 * n + 1, 0)
+  at = 0
+  outputs = 0
+  for i in 0...n
+    if net[3 * (n - 1 - i)] != 7
+      break
+    end
+    outputs = outputs + 1
+  end
+  order = (variant - 1) / 2
+  for j in 0...outputs
+    root = select((order & 1) == 0, j, outputs - 1 - j)
+    root = (root + order / 2) % outputs
+    stack[0] = n - outputs + root
+    depth = 1
+    while depth != 0
+      depth = depth - 1
+      node = stack[depth]
+      if node >= n
+        pos[node - n] = at
+        at = at + 1
+        continue
+      end
+      if active[node] != 0
+        continue
+      end
+      active[node] = 1
+      stack[depth] = node + n
+      depth = depth + 1
+      kind = net[3 * node]
+      if kind >= 3
+        a = net[3 * node + 1]
+        if kind >= 4 && kind <= 6
+          b = net[3 * node + 2]
+          bit = (seed ^ (order / 2)) * 2654435761
+          left = (bit >> (node % 32)) & 1
+          stack[depth] = select(left == 0, b, a)
+          stack[depth + 1] = select(left == 0, a, b)
+          depth = depth + 2
+        else
+          stack[depth] = a
+          depth = depth + 1
+        end
+      end
+    end
+  end
+  if at != n
+    return buffer(0, 0)
+  end
+  return pos
+end
+
+# The two operands use the same bit coordinates. A lower-level operator
+# stays close to its own pair of inputs. Wider reductions sit between the
+# leftmost and rightmost leaves they can depend on.
+kernel def chCenter(net: Array(U32), seed: U32, variant: U32): Array(U32)
+  n = len(net) / 3
+  low = buffer(n, 0)
+  high = buffer(n, 0)
+  ids = buffer(n, 0)
+  key = buffer(n, 0)
+  for i in 0...n
+    k = net[3 * i]
+    a = net[3 * i + 1]
+    b = net[3 * i + 2]
+    if k == 2
+      low[i] = a % 64
+      high[i] = a % 64
+    end
+    if k >= 3
+      low[i] = low[a]
+      high[i] = high[a]
+      if k >= 4 && k <= 6
+        low[i] = min(low[i], low[b])
+        high[i] = max(high[i], high[b])
+      end
+    end
+    tie = i
+    group = (variant - 17) / 2
+    if group == 1
+      tie = n - 1 - i
+    end
+    if group >= 2
+      tie = ((seed + i + 1) * (2654435761 + 46137 * group) ^ (i >> 1)) >> 20
+    end
+    key[i] = (low[i] + high[i]) * 4096 + tie
+    j = i
+    while j > 0 && key[ids[j - 1]] > key[i]
+      ids[j] = ids[j - 1]
+      j = j - 1
+    end
+    ids[j] = i
+  end
+  pos = buffer(n, 0)
+  for i in 0...n
+    pos[ids[i]] = i
+  end
+  return pos
+end
+
+# Alternate the raw placement with a stable sort by the mean of adjacent
+# positions. Weight the old position as much as all neighbors together.
+kernel def chPlace(net: Array(U32), seed: U32, variant: U32): Array(U32)
+  pos = chOrder(net, seed, variant)
+  n = len(pos)
+  if variant == 0 || (variant & 1) != 0
+    return pos
+  end
+  degree = buffer(n, 0)
+  sum = buffer(n, 0)
+  for i in 0...n
+    k = net[3 * i]
+    if k >= 3
+      for pin in 0...select(k >= 4 && k <= 6, 2, 1)
+        j = net[3 * i + 1 + pin]
+        degree[i] = degree[i] + 1
+        degree[j] = degree[j] + 1
+        sum[i] = sum[i] + pos[j]
+        sum[j] = sum[j] + pos[i]
+      end
+    end
+  end
+  key = buffer(n, 0)
+  ids = buffer(n, 0)
+  for i in 0...n
+    # At most 8192 incident edges and 4096 slots.
+    key[i] = 64 * pos[i] + 64 * sum[i] / max(1, degree[i])
+    ids[pos[i]] = i
+  end
+  for i in 1...n
+    node = ids[i]
+    j = i
+    while j > 0 && key[ids[j - 1]] > key[node]
+      ids[j] = ids[j - 1]
+      j = j - 1
+    end
+    ids[j] = node
+  end
+  for i in 0...n
+    pos[ids[i]] = i
+  end
+  return pos
+end
+
+kernel def chPin(slot: U32, terminal: U32): U32
+  return 400 * (3 * slot + terminal + 1)
+end
+
+# Route records by driver [leftmost pin, rightmost pin, track y, fanout].
+# Each left end is a distinct pin site. Bucket sorting by that site lets a
+# first-fit allocator reuse the lowest channel with sufficient clearance.
+kernel def chRoute(net: Array(U32), pos: Array(U32)): Array(U32)
+  n = len(pos)
+  spans = buffer(4 * n, 0)
+  first = buffer(3 * n, 0)
+  for i in 0...n
+    yPin = chPin(pos[i], 2)
+    spans[4 * i] = yPin
+    spans[4 * i + 1] = yPin
+    kind = net[3 * i]
+    if kind >= 3
+      for terminal in 0...select(kind >= 4 && kind <= 6, 2, 1)
+        sink = chPin(pos[i], terminal)
+        offset = 4 * net[3 * i + 1 + terminal]
+        spans[offset] = min(spans[offset], sink)
+        spans[offset + 1] = max(spans[offset + 1], sink)
+        spans[offset + 3] = spans[offset + 3] + 1
+      end
+    end
+  end
+  for i in 0...n
+    if spans[4 * i + 3] > 0
+      first[spans[4 * i] / 400 - 1] = i + 1
+    end
+  end
+  last = buffer(n, 0)
+  for site in 0...len(first)
+    if first[site] > 0
+      offset = 4 * (first[site] - 1)
+      track = 0
+      while last[track] + 220 > spans[offset]
+        track = track + 1
+      end
+      spans[offset + 2] = 1000 + 260 * track
+      last[track] = spans[offset + 1]
+    end
+  end
+  return spans
+end
+
+kernel def chShape(rects: Mut(U32), r: U32, layer: U32, kind: U32, left: U32, bottom: U32, right: U32, top: U32): Unit
+  rects[6 * r] = layer
+  rects[6 * r + 1] = kind
+  rects[6 * r + 2] = left
+  rects[6 * r + 3] = bottom
+  rects[6 * r + 4] = right
+  rects[6 * r + 5] = top
+end
+
+kernel def chDrop(rects: Mut(U32), r: U32, x: U32, y: U32): Unit
+  chShape(rects, r, 1, 0, x - 60, 440, x + 60, y + 60)
+  chShape(rects, r + 1, 3, 0, x - 30, y - 30, x + 30, y + 30)
+end
+
+kernel def chDraw(net: Array(U32), pos: Array(U32), spans: Array(U32)): Array(U32)
+  n = len(pos)
+  count = n
+  for i in 0...n
+    loads = spans[4 * i + 3]
+    if loads != 0
+      count = count + 3 + 2 * loads
+    end
+  end
+  rects = buffer(6 * count, 0)
+  at = n
+  for i in 0...n
+    x = 200 + 1200 * pos[i]
+    k = net[3 * i]
+    chShape(rects, i, 10, k, x, 200, x + 1200, 600)
+    y = spans[4 * i + 2]
+    if y != 0
+      chShape(rects, at, 2, 0, spans[4 * i] - 60, y - 60, spans[4 * i + 1] + 60, y + 60)
+      chDrop(rects, at + 1, chPin(pos[i], 2), y)
+      at = at + 3
+    end
+    if k >= 3
+      for pin in 0...select(k >= 4 && k <= 6, 2, 1)
+        driver = net[3 * i + 1 + pin]
+        chDrop(rects, at, chPin(pos[i], pin), spans[4 * driver + 2])
+        at = at + 2
+      end
+    end
+  end
+  return rects
+end
