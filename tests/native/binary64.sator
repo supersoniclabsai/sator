@@ -1,0 +1,21 @@
+kernel def clamp(x: F64): U32
+  return U32(x)
+end
+
+kernel def unpack(x: F64): F64
+  return as_double(bits_lo(x), bits_hi(x))
+end
+
+kernel def ordered(x: F64, y: F64): U32
+  a = select(x == y, 1, 0)
+  b = select(x != y, 2, 0)
+  c = select(x < y, 4, 0)
+  d = select(x > y, 8, 0)
+  e = select(x <= y, 16, 0)
+  f = select(x >= y, 32, 0)
+  return a | b | c | d | e | f
+end
+
+kernel def lazy(q: Bool, x: F64): F64
+  return select(q, x, double(42 / 0))
+end

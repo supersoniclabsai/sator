@@ -61,8 +61,10 @@ SATOR tools
   sator build file.sator ... [--target linux-x64|windows-x64|wasm] [--entry name] [--verified] -o program
   sator verilog|ptx file.sator ... [--entry name] [-o file]
   sator x86 file.sator ... [--entry name] -o body.bin
+  sator build file.sator --target macos-arm64|swift|c [-O0|-O1|-O2|-O3] -o file
   sator --version
 
+-O1 is the default. --no-opt selects -O0. The last optimization flag wins.
 check validates syntax and types. run evaluates the selected net (default main).
 equiv checks the scalar backend certificate in Lean. certificate only emits it.
 --verified on scalar build or obj checks source, laws and emitted bytes in Lean.
@@ -99,6 +101,32 @@ impl Standalone {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(u8)]
+enum Optimization {
+    O0,
+    #[default]
+    O1,
+    O2,
+    O3,
+}
+
+impl Optimization {
+    fn parse(value: &str) -> Result<Self> {
+        match value {
+            "0" | "false" => Ok(Self::O0),
+            "1" | "true" => Ok(Self::O1),
+            "2" => Ok(Self::O2),
+            "3" => Ok(Self::O3),
+            _ => Err("expected optimization level 0, 1, 2 or 3".into()),
+        }
+    }
+
+    fn flag(self) -> &'static str {
+        ["-O0", "-O1", "-O2", "-O3"][self as usize]
+    }
+}
+
 #[derive(Clone, Default)]
 struct Options {
     command: String,
@@ -131,12 +159,37 @@ struct Options {
     explicit_entry: bool,
     entry: String,
     args: Vec<String>,
-    no_opt: bool,
+    optimization: Option<Optimization>,
+    bootstrap_source: bool,
     stats: bool,
     tests: Option<arepo::Selection>,
 }
 
 impl Options {
+    fn level(&self) -> Optimization {
+        self.optimization.unwrap_or_default()
+    }
+
+    fn no_opt(&self) -> bool {
+        self.level() == Optimization::O0
+    }
+
+    fn check_level(&self, certificate: bool) -> Result<()> {
+        if self.level() > Optimization::O1
+            && (certificate
+                || self.verified
+                || self.binary64
+                || !self.contracts.is_empty()
+                || matches!(
+                    self.command.as_str(),
+                    "verify" | "evidence" | "certificate" | "prove" | "equiv" | "fpga" | "lean"
+                ))
+        {
+            return Err("checked translations support only -O0 and -O1".into());
+        }
+        Ok(())
+    }
+
     fn new(command: &str) -> Self {
         Self {
             command: command.into(),
@@ -269,7 +322,12 @@ impl Options {
                     options.explicit_entry = true;
                 }
                 "--stats" => options.stats = true,
-                "--no-opt" => options.no_opt = true,
+                "--no-opt" => options.optimization = Some(Optimization::O0),
+                "-O0" | "-O1" | "-O2" | "-O3" => {
+                    options.optimization = Some(Optimization::parse(&arg[2..])?)
+                }
+                "--source" if command == "bootstrap" => options.bootstrap_source = true,
+                "--native" if command == "bootstrap" => options.target = Some("linux-x64".into()),
                 "--" if command != "test" => {
                     options.args.extend(it);
                     break;
@@ -303,9 +361,12 @@ impl Options {
             && options.target.as_deref() == Some("cuda");
         if options.target.is_some()
             && !gpu_binding
-            && !matches!(options.command.as_str(), "lib" | "obj" | "build")
+            && !matches!(
+                options.command.as_str(),
+                "lib" | "obj" | "build" | "bootstrap"
+            )
         {
-            return Err("--target requires lib, obj, build or a CUDA binding".into());
+            return Err("--target requires lib, obj, build, bootstrap or a CUDA binding".into());
         }
         if options.output.is_some()
             && matches!(
@@ -315,6 +376,7 @@ impl Options {
         {
             return Err("unexpected output path".into());
         }
+        options.check_level(false)?;
         Ok(options)
     }
 
@@ -389,7 +451,7 @@ fn tensor_command(o: &Options, sources: &[(&str, &str)], session: &mut Session) 
         || session.certify_build
         || session.tensor_proof
         || matches!(o.command.as_str(), "prove" | "equiv");
-    if o.no_opt && (wasm || prove || matches!(o.command.as_str(), "lean" | "certificate")) {
+    if o.no_opt() && (wasm || prove || matches!(o.command.as_str(), "lean" | "certificate")) {
         return Err("portable tensor verification and Wasm require the optimized schedule".into());
     }
     if prove && session.tensor.is_none() {
@@ -417,7 +479,7 @@ fn tensor_command(o: &Options, sources: &[(&str, &str)], session: &mut Session) 
             };
         }
         "build" if o.target.as_deref() == Some("cuda") => {
-            if o.no_opt {
+            if o.no_opt() {
                 return Err("CUDA does not support --no-opt".into());
             }
             let image = session.assemble(o, f.emit_ptx()?)?;
@@ -514,7 +576,7 @@ fn net_command(
         hir::net::parse(sources)?
     };
     // Explicit budgets and diagnostics use the observable FIFO schedule.
-    let auto = !o.no_opt && !o.limit_set && !o.stats;
+    let auto = !o.no_opt() && !o.limit_set && !o.stats;
     if o.command == "lean" && !o.verified {
         return output(o, m.fork_obligations(&o.entry)?.script().to_string());
     }
@@ -558,7 +620,7 @@ fn net_command(
         }
         "ptx" | "cubin" | "sass" => session.gpu_output(o, m.ptx(&o.entry, o.limits)?),
         "build" if o.target.as_deref() == Some("cuda") => {
-            if o.no_opt {
+            if o.no_opt() {
                 return Err("CUDA does not support --no-opt".into());
             }
             let image = session.assemble(o, m.ptx(&o.entry, o.limits)?)?;
@@ -593,7 +655,7 @@ fn indexed_command(o: &Options, sources: &[(&str, &str)], session: &mut Session)
         .indexed
         .as_ref()
         .ok_or("missing checked procedure")?;
-    let plan = proc.plan(!o.no_opt);
+    let plan = proc.plan(!o.no_opt());
     if o.explicit_entry && proc.name() != o.entry {
         return Err(format!("unknown checked procedure {}", o.entry));
     }
@@ -661,7 +723,7 @@ fn check_observation(
     f: &crate::ir::Function,
     value: String,
 ) -> Result<String> {
-    let checked = tenet::backends_with_registers(p, f, !o.no_opt)?;
+    let checked = tenet::backends_with_registers(p, f, !o.no_opt())?;
     let mut run = o.clone();
     run.observed = Some(value.clone());
     opera::verdict::check_build(&run, sources, &session.contracts, p, f, &checked)?;
@@ -702,7 +764,7 @@ fn kernel_command(o: &Options, sources: &[(&str, &str)], session: &mut Session) 
             .map(|(n, s)| (n.as_str(), s.as_str()))
             .collect();
         let p = hir::parse_contract(&[("pure kernel", &scalar)], &specs)?;
-        let f = mir::lower(&p, p.function(&o.entry)?, !o.no_opt)?;
+        let f = mir::lower(&p, p.function(&o.entry)?, !o.no_opt())?;
         // Run the actual native kernel. Its stdout is the claim, and Lean
         // reads the original kernel, including its own expression precedence.
         let value = opera::standalone(o, &m.rust(&o.entry)?, false)?;
@@ -743,6 +805,11 @@ fn kernel_command(o: &Options, sources: &[(&str, &str)], session: &mut Session) 
         }
         _ => {}
     }
+    if count == 0 && bounds == 0 && !session.certify_build && !session.tensor_proof {
+        if let Some(output) = opera::bootstrap::application(o, sources, true)? {
+            return Ok(output);
+        }
+    }
     match o.command.as_str() {
         "check" => Ok(format!("checked {} kernel methods", m.len())),
         "cuda" => output(o, m.cuda(&o.entry)?),
@@ -752,7 +819,7 @@ fn kernel_command(o: &Options, sources: &[(&str, &str)], session: &mut Session) 
             write_file(path, &m.wasm(&o.entry)?, false)
         }
         "build" if o.target.as_deref() == Some("cuda") => {
-            if o.no_opt {
+            if o.no_opt() {
                 return Err("CUDA does not support --no-opt".into());
             }
             let image = session.assemble(o, m.ptx(&o.entry)?)?;
@@ -819,7 +886,7 @@ impl Tool {
     fn help(self) -> &'static str {
         match self {
             Self::Sator=>HELP,
-            Self::Opera=>"OPERA · SATOR compiler\n  opera build [file.sator | directory]\n  opera check [file.sator]\n  opera bootstrap [--verified opera/compiler.sator] -o compiler.wasm\n  opera help tools",
+            Self::Opera=>"OPERA · SATOR compiler\n  opera build [file.sator | directory]\n  opera check [file.sator]\n  opera bootstrap [--verified opera/compiler.sator] -o compiler.wasm\n  opera bootstrap [--source | --native | --target name] [-O0..3] -o file\n  opera help tools",
             Self::Tenet=>"TENET · SATOR proof checker\n  tenet verify compiler.sator --self-host --wasm FILE\n  tenet verify file.sator --unified-wasm COMPILER --wasm FILE --all-targets ELF PTX VERILOG [--entry name] [--contract spec.sator] [--binary64 (--all-inputs [--reference kernel.sator] | --result N -- values...)]\n  tenet verify file.sator --binary64 --all-inputs [--contract spec.sator] --wasm FILE [--elf FILE | --ptx FILE | --verilog FILE] [--entry name] [--unified-wasm COMPILER]\n  tenet verify file.sator --unified-wasm COMPILER --wasm FILE [--elf FILE | --ptx FILE | --verilog FILE] [--contract spec.sator] [--binary64 --result N -- values...]\n  tenet verify file.sator ... --tensor --wasm FILE [--entry name]\n  tenet verify file.sator ... --kernel --wasm FILE [--entry name] [--compiler-wasm SEED | --unified-wasm COMPILER] [--replay INPUT OUTPUT]\n  tenet verify file.sator (--elf FILE | --verilog FILE | --ptx FILE) [--entry name] [--contract spec.sator]\n  tenet verify file.sator --binary64 (--elf FILE | --ptx FILE | --verilog FILE) [--wasm FILE] [--entry name] [--contract spec.sator] --result N -- values...\n  tenet verify file.sator --wasm FILE [--entry name] [--contract spec.sator] [--binary64 --result N -- values...]\n  tenet verify file.sator ... [--binary64] [--wasm FILE] [--contract spec.sator] [--entry name] --evidence DIR [--result N -- values...]\n  tenet evidence file.sator ... [--binary64] [--contract spec.sator] [--entry name] [--no-opt] -o DIR\n  tenet prove [file.sator | directory] [--contract spec.sator]\n  tenet antt file.sator [--contract spec.sator] [-o checked.antt]\n  tenet equiv [file.sator] [--entry name]\n  tenet fpga [file.sator] [--entry name] [-o ice40.v]\n  tenet certificate file.sator [-o proof.lean]",
             Self::Arepo => arepo::HELP,
         }
@@ -1035,7 +1102,7 @@ fn compile(o: Options, files: &[(String, String)], session: &mut Session) -> Res
     }
     if foreign
         || (matches!(o.command.as_str(), "lib" | "header" | "rust" | "c")
-            && opera::target(&o) != "cuda"
+            && !matches!(opera::target(&o), "cuda" | "swift" | "c")
             && !matches!(first, Some("get" | "post"))
             && !o.explicit_entry
             && !is_asm
@@ -1195,9 +1262,9 @@ fn compile(o: Options, files: &[(String, String)], session: &mut Session) -> Res
             p.laws.len()
         ));
     }
-    let f = mir::lower(&p, p.function(&o.entry)?, !o.no_opt)?;
+    let f = mir::lower(&p, p.function(&o.entry)?, !o.no_opt())?;
     if o.command == "certificate" {
-        let certificate = tenet::backends_with_registers(&p, &f, !o.no_opt)?;
+        let certificate = tenet::backends_with_registers(&p, &f, !o.no_opt())?;
         return output(&o, certificate.proof.script().into());
     }
     let batch = opera::target(&o) == "cuda"
@@ -1217,7 +1284,7 @@ fn compile(o: Options, files: &[(String, String)], session: &mut Session) -> Res
                 )))
     {
         if session.checked.is_none() {
-            let checked = tenet::backends_with_registers(&p, &f, !o.no_opt)?;
+            let checked = tenet::backends_with_registers(&p, &f, !o.no_opt())?;
             checked.proof.verify()?;
             if o.verified || !o.contracts.is_empty() {
                 if is_asm {
@@ -1254,6 +1321,11 @@ fn compile(o: Options, files: &[(String, String)], session: &mut Session) -> Res
         let source = opera::batch::host(&f, image, o.command == "build")?;
         return opera::gpu_artifact(&o, &source);
     }
+    if !is_asm && !session.certify_build && !session.tensor_proof {
+        if let Some(output) = opera::bootstrap::application(&o, &sources, false)? {
+            return Ok(output);
+        }
+    }
     if o.command == "obj" {
         return opera::object(&o, &f);
     }
@@ -1280,7 +1352,7 @@ fn compile(o: Options, files: &[(String, String)], session: &mut Session) -> Res
     if o.command == "build" || o.command == "x86" {
         let path = o.output.as_deref().ok_or("expected -o output file")?;
         if o.command == "x86" {
-            let bytes = if o.no_opt {
+            let bytes = if o.no_opt() {
                 native::stack_body(&f)?
             } else {
                 native::body(&f)?
@@ -1298,7 +1370,7 @@ fn compile(o: Options, files: &[(String, String)], session: &mut Session) -> Res
         };
         return write_file(
             path,
-            &native::executable_with_registers(&f, target, !o.no_opt)?,
+            &native::executable_with_registers(&f, target, !o.no_opt())?,
             true,
         );
     }

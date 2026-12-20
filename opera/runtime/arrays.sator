@@ -1,0 +1,129 @@
+# Linked into native applications with file arguments or word-array output.
+# Each file begins with a word outside the byte alphabet. File contents
+# have no delimiter restrictions, including embedded NUL and LF.
+kernel def __io_plan(a: Array(U32), kinds: Array(U32), result: Bool, args: Mut(U32)): Array(U32)
+  plan = buffer(202, 0)
+  plan[0] = 13
+  n = len(kinds)
+  at = 1
+  index = 0
+  stop = a[0] + 1
+  data = stop
+  if result
+    if stop < 7 || a[1] != 45 || a[2] != 45
+      return buffer(0, 0)
+    end
+    if a[3] == 114 && a[4] == 97 && a[5] == 119 && a[6] == 0
+      args[n] = 4
+      at = 7
+    else
+      if stop < 9 || a[3] != 98 || a[4] != 121 || a[5] != 116 || a[6] != 101 || a[7] != 115 || a[8] != 0
+        return buffer(0, 0)
+      end
+      args[n] = 1
+      at = 9
+      if at + 2 < stop && a[at] == 45 && a[at + 1] == 111 && a[at + 2] == 0
+        at = at + 3
+        if at >= stop || a[at] == 0
+          return buffer(0, 0)
+        end
+        while at < stop && a[at] != 0
+          at = at + 1
+        end
+        at = at + 1
+        index = 2
+        plan[2] = 2
+      end
+    end
+    index = index + 1
+  end
+  for i in 0...n
+    if at >= stop || a[at] == 0
+      return buffer(0, 0)
+    end
+    if kinds[i] == 2
+      count = plan[137]
+      plan[138 + count] = index
+      plan[137] = count + 1
+      while at < stop && a[at] != 0
+        at = at + 1
+      end
+      if len(a) > stop
+        if data >= len(a) || a[data] != 256
+          return buffer(0, 0)
+        end
+        data = data + 1
+        args[i] = data
+        while data < len(a) && a[data] < 256
+          data = data + 1
+        end
+      end
+    else
+      x = 0
+      while at < stop && a[at] != 0
+        d = a[at] - 48
+        if d > 9 || x > (0xffffffff - d) / 10
+          return buffer(0, 0)
+        end
+        x = x * 10 + d
+        at = at + 1
+      end
+      if kinds[i] == 1 && x > 1
+        return buffer(0, 0)
+      end
+      args[i] = x
+    end
+    index = index + 1
+    at = at + 1
+  end
+  if at != stop || (plan[137] != 0 && data != len(a))
+    return buffer(0, 0)
+  end
+  return plan
+end
+
+kernel def __io_load(a: Array(U32), start: U32): Array(U32)
+  stop = start
+  while stop < len(a) && a[stop] < 256
+    stop = stop + 1
+  end
+  values = buffer(stop - start, 0)
+  for i in 0...len(values)
+    values[i] = a[start + i]
+  end
+  return values
+end
+
+kernel def __io_output(values: Array(U32), width: U32): Array(U32)
+  if width == 4 && len(values) == 0
+    return buffer(1, 256)
+  end
+  if len(values) > 16777216 / width
+    return buffer(0, 0)
+  end
+  out = buffer(len(values) * width, 0)
+  for i in 0...len(values)
+    if width == 1 && values[i] > 255
+      return buffer(0, 0)
+    end
+    for j in 0...width
+      out[i * width + j] = (values[i] >> (8 * j)) & 255
+    end
+  end
+  return out
+end
+
+kernel def __io_show(x: U32): Array(U32)
+  n = 1
+  power = 1
+  while x / power >= 10
+    power = power * 10
+    n = n + 1
+  end
+  out = buffer(n + 1, 10)
+  for i in 0...n
+    out[i] = 48 + (x / power) % 10
+    power = power / 10
+  end
+  return out
+end

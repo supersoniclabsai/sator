@@ -1,0 +1,83 @@
+# Scalar MIR is already linked, narrowed and typed. Adapt its SSA values to
+# kernel locals without losing the single-evaluation semantics of select.
+kernel def nx_opcode(tag: U32): U32
+  if tag >= 15
+    return select(tag == 15, 0x74, select(tag == 16, 0x76, 0x77))
+  end
+  if tag >= 3 && tag <= 5
+    return 0x6a + tag - 3
+  end
+  if tag >= 6 && tag <= 8
+    return 0x71 + tag - 6
+  end
+  if tag == 9 || tag == 10
+    return 0x46 + tag - 9
+  end
+  if tag == 11
+    return 0x49
+  end
+  if tag == 12
+    return 0x4d
+  end
+  if tag == 13
+    return 0x4b
+  end
+  return 0x4f
+end
+
+kernel def nx_scalar(mir: Array(U32), p: Mut(U32), code: Mut(U32)): Unit
+  n = mir[1]
+  argc = 5 + mir[0]
+  body = argc + n
+  f = signature(0)
+  p[2] = 1
+  p[7] = 0
+  p[f + 1] = n
+  p[f + 2] = mir[4]
+  for i in 0...n
+    p[f + 5 + i * 2] = mir[argc + i]
+  end
+  meta = nx_meta(0)
+  p[meta] = 2
+  p[meta + 2] = n + mir[2]
+  p[meta + 3] = 1
+  pc = 2
+  for i in 0...mir[2]
+    at = body + 4 * i
+    tag = mir[at]
+    a = mir[at + 1]
+    b = mir[at + 2]
+    c = mir[at + 3]
+    if tag <= 1
+      code[pc] = 0x41
+      code[pc + 1] = a
+      pc = pc + 2
+    else
+      if tag == 2
+        code[pc] = 0x20
+        code[pc + 1] = b
+        code[pc + 2] = 0x20
+        code[pc + 3] = c
+        code[pc + 4] = 0x20
+        code[pc + 5] = a
+        code[pc + 6] = 0x1b
+        pc = pc + 8
+      else
+        code[pc] = 0x20
+        code[pc + 1] = a
+        code[pc + 2] = select(tag >= 15, 0x41, 0x20)
+        code[pc + 3] = b
+        code[pc + 4] = nx_opcode(tag)
+        pc = pc + 6
+      end
+    end
+    code[pc] = 0x21
+    code[pc + 1] = n + i
+    pc = pc + 2
+  end
+  code[pc] = 0x20
+  code[pc + 1] = mir[3]
+  code[pc + 2] = 0xf
+  p[meta + 1] = pc + 4
+  code[0] = pc + 4
+end

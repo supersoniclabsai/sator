@@ -1,0 +1,172 @@
+# File driver for an OPERA image. The first call receives the argument
+# bytes and returns a 202-word plan. The second receives the same argv and
+# the requested sources. Source bytes are widened after each successful
+# read. The result is checked and packed before O_EXCL creates any file.
+# x23 argc, x24 argv, x25 plan, x26 input cursor, x27 source index, x28 fd.
+# Darwin arm64 BSD calls use x16, carry on error and errno in x0.
+kernel def arm_files(s: Mut(U32), out: Mut(U32)): Unit
+  # Encode argv including each terminating NUL.
+  arm_emit(s, out, 0x5280001a) # mov w26,#0
+  arm_emit(s, out, 0x5280001b) # mov w27,#0
+  arm_emit(s, out, 0x91002269) # add x9,x19,#8
+  arm_emit(s, out, 0x529fffec) # mov w12,#65535
+  arm_emit(s, out, 0x6b17037f) # cmp w27,w23
+  arm_emit(s, out, 0x54000142) # b.hs Lplan
+  arm_emit(s, out, 0xf87b7b0a) # ldr x10,[x24,x27,lsl #3]
+  arm_emit(s, out, 0x6b0c035f) # cmp w26,w12
+  arm_emit(s, out, 0x54001202) # b.hs Lfail
+  arm_emit(s, out, 0x3840154b) # ldrb w11,[x10],#1
+  arm_emit(s, out, 0xb800452b) # str w11,[x9],#4
+  arm_emit(s, out, 0x1100075a) # add w26,w26,#1
+  arm_emit(s, out, 0x35ffff6b) # cbnz w11,Lchar
+  arm_emit(s, out, 0x1100077b) # add w27,w27,#1
+  arm_emit(s, out, 0x17fffff6) # b Larg
+  # Request the plan.
+  arm_emit(s, out, 0xb900067a) # str w26,[x19,#4]
+  arm_emit(s, out, 0x1100075a) # add w26,w26,#1
+  arm_emit(s, out, 0xb900027a) # str w26,[x19]
+  arm_emit(s, out, 0xb80046bf) # str wzr,[x21],#4
+  s[4] = s[0]
+  arm_emit(s, out, 0) # bl compile
+  arm_emit(s, out, 0x8b204279) # add x25,x19,w0,uxtw
+  arm_emit(s, out, 0xb9400329) # ldr w9,[x25]
+  arm_emit(s, out, 0x7103293f) # cmp w9,#202
+  arm_emit(s, out, 0x54001021) # b.ne Lfail
+  arm_emit(s, out, 0xb9422b29) # ldr w9,[x25,#552]
+  arm_emit(s, out, 0x7101013f) # cmp w9,#64
+  arm_emit(s, out, 0x54000fc8) # b.hi Lfail
+  arm_emit(s, out, 0x5280001b) # mov w27,#0
+  arm_emit(s, out, 0x350000c9) # cbnz w9,Lfile
+  arm_emit(s, out, 0x52800149) # mov w9,#10
+  arm_emit(s, out, 0x9100126a) # add x10,x19,#4
+  arm_emit(s, out, 0xb83a7949) # str w9,[x10,x26,lsl #2]
+  arm_emit(s, out, 0x1100075a) # add w26,w26,#1
+  arm_emit(s, out, 0x14000036) # b Lcompile
+  arm_emit(s, out, 0xb9422b29) # ldr w9,[x25,#552]
+  arm_emit(s, out, 0x6b09037f) # cmp w27,w9
+  arm_emit(s, out, 0x54000662) # b.hs Lcompile
+  arm_emit(s, out, 0xb9400729) # ldr w9,[x25,#4]
+  arm_emit(s, out, 0x7100353f) # cmp w9,#13
+  # A non-byte marker starts each binary array, including an empty file.
+  arm_emit(s, out, 0x52802009) # mov w9,#256
+  arm_emit(s, out, 0x54000060) # b.eq Lmark
+  arm_emit(s, out, 0x340000fb) # cbz w27,Lopen
+  arm_emit(s, out, 0x52800149) # mov w9,#10
+  arm_emit(s, out, 0x9100126a) # add x10,x19,#4
+  arm_emit(s, out, 0xb83a7949) # str w9,[x10,x26,lsl #2]
+  arm_emit(s, out, 0x1100075a) # add w26,w26,#1
+  arm_emit(s, out, 0x7142035f) # cmp w26,#128,lsl #12
+  arm_emit(s, out, 0x54000d22) # b.hs Lfail
+  arm_emit(s, out, 0x9108b329) # add x9,x25,#556
+  arm_emit(s, out, 0xb87b792a) # ldr w10,[x9,x27,lsl #2]
+  arm_emit(s, out, 0x6b17015f) # cmp w10,w23
+  arm_emit(s, out, 0x54000ca2) # b.hs Lfail
+  arm_emit(s, out, 0xf86a7b00) # ldr x0,[x24,x10,lsl #3]
+  arm_emit(s, out, 0x52800001) # mov w1,#0
+  arm_emit(s, out, 0x52800002) # mov w2,#0
+  arm_emit(s, out, 0xd28000b0) # mov x16,#5
+  arm_emit(s, out, 0xd4001001) # svc #0x80
+  arm_emit(s, out, 0x54000be2) # b.cs Lfail
+  arm_emit(s, out, 0x2a0003fc) # mov w28,w0
+  arm_emit(s, out, 0x2a1c03e0) # mov w0,w28
+  # Keep input scratch independent of the operand stack and heap.
+  arm_emit(s, out, 0x52a0f001) # mov w1,#0x7800000
+  arm_emit(s, out, 0x8b010261) # add x1,x19,x1
+  # Darwin replaces x1 with the second syscall return value.
+  arm_emit(s, out, 0xaa0103ec) # mov x12,x1
+  arm_emit(s, out, 0x52880002) # mov w2,#16384
+  arm_emit(s, out, 0xd2800070) # mov x16,#3
+  arm_emit(s, out, 0xd4001001) # svc #0x80
+  arm_emit(s, out, 0x54000083) # b.cc Lchunk
+  arm_emit(s, out, 0x7100101f) # cmp w0,#4
+  arm_emit(s, out, 0x54fffee0) # b.eq Lread
+  arm_emit(s, out, 0x14000053) # b Lfail
+  arm_emit(s, out, 0x34000160) # cbz w0,Lclose
+  arm_emit(s, out, 0x0b000349) # add w9,w26,w0
+  arm_emit(s, out, 0x7142013f) # cmp w9,#128,lsl #12
+  arm_emit(s, out, 0x540009e2) # b.hs Lfail
+  arm_emit(s, out, 0x9100126a) # add x10,x19,#4
+  arm_emit(s, out, 0x3840158b) # ldrb w11,[x12],#1
+  arm_emit(s, out, 0xb83a794b) # str w11,[x10,x26,lsl #2]
+  arm_emit(s, out, 0x1100075a) # add w26,w26,#1
+  arm_emit(s, out, 0x71000400) # subs w0,w0,#1
+  arm_emit(s, out, 0x54ffff81) # b.ne Lcopy
+  arm_emit(s, out, 0x17ffffeb) # b Lread
+  arm_emit(s, out, 0x2a1c03e0) # mov w0,w28
+  arm_emit(s, out, 0xd28000d0) # mov x16,#6
+  arm_emit(s, out, 0xd4001001) # svc #0x80
+  arm_emit(s, out, 0x54000882) # b.cs Lfail
+  arm_emit(s, out, 0x1100077b) # add w27,w27,#1
+  arm_emit(s, out, 0x17ffffcc) # b Lfile
+  # Require a second-phase request distinct from the argument list.
+  arm_emit(s, out, 0xb9400669) # ldr w9,[x19,#4]
+  arm_emit(s, out, 0x11000529) # add w9,w9,#1
+  arm_emit(s, out, 0x6b09035f) # cmp w26,w9
+  arm_emit(s, out, 0x540007c9) # b.ls Lfail
+  arm_emit(s, out, 0xb900027a) # str w26,[x19]
+  arm_emit(s, out, 0xb80046bf) # str wzr,[x21],#4
+  s[5] = s[0]
+  arm_emit(s, out, 0) # bl compile
+  arm_emit(s, out, 0x8b20427a) # add x26,x19,w0,uxtw
+  arm_emit(s, out, 0xb840475b) # ldr w27,[x26],#4
+  arm_emit(s, out, 0x3400071b) # cbz w27,Lfail
+  arm_emit(s, out, 0xb9400729) # ldr w9,[x25,#4]
+  arm_emit(s, out, 0x71000d3f) # cmp w9,#3
+  arm_emit(s, out, 0x54000660) # b.eq Lok
+  arm_emit(s, out, 0x7100353f) # cmp w9,#13
+  arm_emit(s, out, 0x540000c1) # b.ne Llength
+  # The empty raw result is encoded by the single word 256.
+  arm_emit(s, out, 0x7100077f) # cmp w27,#1
+  arm_emit(s, out, 0x54000081) # b.ne Llength
+  arm_emit(s, out, 0xb9400349) # ldr w9,[x26]
+  arm_emit(s, out, 0x7104013f) # cmp w9,#256
+  arm_emit(s, out, 0x54000580) # b.eq Lok
+  arm_emit(s, out, 0x52800009) # mov w9,#0
+  arm_emit(s, out, 0xb8697b4a) # ldr w10,[x26,x9,lsl #2]
+  arm_emit(s, out, 0x7103fd5f) # cmp w10,#255
+  arm_emit(s, out, 0x54000548) # b.hi Lfail
+  # Pack validated bytes in place.
+  arm_emit(s, out, 0x38296b4a) # strb w10,[x26,x9]
+  arm_emit(s, out, 0x11000529) # add w9,w9,#1
+  arm_emit(s, out, 0x6b1b013f) # cmp w9,w27
+  arm_emit(s, out, 0x54ffff43) # b.lo Lbytes
+  arm_emit(s, out, 0xb9400f2a) # ldr w10,[x25,#12]
+  arm_emit(s, out, 0x5280003c) # mov w28,#1
+  arm_emit(s, out, 0x340001ca) # cbz w10,Lwrite
+  arm_emit(s, out, 0x6b17015f) # cmp w10,w23
+  arm_emit(s, out, 0x54000422) # b.hs Lfail
+  arm_emit(s, out, 0xf86a7b00) # ldr x0,[x24,x10,lsl #3]
+  # Create a new file exclusively.
+  arm_emit(s, out, 0x52814021) # mov w1,#0xa01
+  arm_emit(s, out, 0xb9401f29) # ldr w9,[x25,#28]
+  arm_emit(s, out, 0x7100013f) # cmp w9,#0
+  arm_emit(s, out, 0x52803482) # mov w2,#420
+  arm_emit(s, out, 0x52803daa) # mov w10,#493
+  arm_emit(s, out, 0x1a8a0042) # csel w2,w2,w10,eq
+  arm_emit(s, out, 0xd28000b0) # mov x16,#5
+  arm_emit(s, out, 0xd4001001) # svc #0x80
+  arm_emit(s, out, 0x540002e2) # b.cs Lfail
+  arm_emit(s, out, 0x2a0003fc) # mov w28,w0
+  arm_emit(s, out, 0x2a1c03e0) # mov w0,w28
+  arm_emit(s, out, 0xaa1a03e1) # mov x1,x26
+  arm_emit(s, out, 0x2a1b03e2) # mov w2,w27
+  arm_emit(s, out, 0xd2800090) # mov x16,#4
+  arm_emit(s, out, 0xd4001001) # svc #0x80
+  arm_emit(s, out, 0x54000083) # b.cc Lnext
+  arm_emit(s, out, 0x7100101f) # cmp w0,#4
+  arm_emit(s, out, 0x54ffff20) # b.eq Lwrite
+  arm_emit(s, out, 0x1400000d) # b Lfail
+  arm_emit(s, out, 0x34000180) # cbz w0,Lfail
+  arm_emit(s, out, 0x8b00035a) # add x26,x26,x0
+  arm_emit(s, out, 0x6b00037b) # subs w27,w27,w0
+  arm_emit(s, out, 0x54fffe88) # b.hi Lwrite
+  arm_emit(s, out, 0xb9400f2a) # ldr w10,[x25,#12]
+  arm_emit(s, out, 0x340000aa) # cbz w10,Lok
+  arm_emit(s, out, 0x2a1c03e0) # mov w0,w28
+  arm_emit(s, out, 0xd28000d0) # mov x16,#6
+  arm_emit(s, out, 0xd4001001) # svc #0x80
+  arm_emit(s, out, 0x54000062) # b.cs Lfail
+  arm_emit(s, out, 0x52800000) # mov w0,#0
+  arm_emit(s, out, 0x14000002) # b Ldone
+  arm_emit(s, out, 0x52800020) # mov w0,#1
+end

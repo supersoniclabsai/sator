@@ -3,6 +3,7 @@ use crate::ir::{Function, Inst, Op, Program, Ty};
 use std::fmt::Write;
 
 mod c;
+mod encoding;
 mod ptx;
 pub(crate) mod wasm;
 

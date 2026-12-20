@@ -7,7 +7,7 @@ mod install;
 mod publish;
 mod testing;
 
-use crate::cli::{opera, Options, Result};
+use crate::cli::{opera, Optimization, Options, Result};
 pub(super) use commands::{dispatch, HELP};
 use inputs::Files;
 use std::path::Path;
@@ -79,6 +79,8 @@ impl Product {
     fn configure(self, o: &mut Options) -> Result<&'static str> {
         let win = opera::target(o) == "windows-x64";
         let (command, ext) = match self {
+            Self::Binary if opera::target(o) == "c" => ("build", ".c"),
+            Self::Binary if opera::target(o) == "swift" => ("build", ".swift"),
             Self::Binary if opera::target(o) == "wasm" => ("build", ".wasm"),
             Self::Binary => (
                 "build",
@@ -99,6 +101,8 @@ impl Product {
             Self::Library => (
                 "lib",
                 match opera::target(o) {
+                    "swift" => ".swift",
+                    "c" => ".c",
                     "windows-x64" => ".dll",
                     "cuda" if cfg!(windows) => ".dll",
                     "macos-arm64" | "macos-x64" => ".dylib",
@@ -159,7 +163,7 @@ struct Plan {
     gpu: Option<u8>,
     products: Vec<Product>,
     verify: bool,
-    no_opt: bool,
+    optimization: Optimization,
     links: Vec<String>,
     contracts: Vec<String>,
     dependencies: Vec<dependencies::Pin>,
@@ -260,10 +264,15 @@ fn project(mut o: Options, install: Option<install::Destination>) -> Result<Stri
         o.target = o.target.or(plan.target);
     }
     o.gpu = plan.gpu;
-    o.no_opt |= plan.no_opt;
+    o.optimization.get_or_insert(plan.optimization);
     if !matches!(o.command.as_str(), "check" | "lean" | "certificate") {
         o.verified |= plan.verify;
     }
+    o.check_level(
+        o.command == "build"
+            && (plan.products.contains(&Product::Certificate)
+                || plan.products.contains(&Product::Proof)),
+    )?;
     let mut session = crate::cli::Session::new(&o.contracts)?;
     session.use_antt = plan.products.contains(&Product::Antt);
     if o.tests.is_some() {
@@ -310,7 +319,8 @@ fn project(mut o: Options, install: Option<install::Destination>) -> Result<Stri
     for product in plan.products {
         let mut job = o.clone();
         let ext = product.configure(&mut job)?;
-        job.output = Some(batch.path(&format!("{name}{ext}"), product == Product::Binary)?);
+        let executable = product == Product::Binary && matches!(ext, "" | ".exe");
+        job.output = Some(batch.path(&format!("{name}{ext}"), executable)?);
         jobs.push(job);
     }
     for job in jobs {

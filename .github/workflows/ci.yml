@@ -34,6 +34,13 @@ jobs:
           cargo +stable fmt --all -- --check
           cargo +stable clippy --locked --all-targets -- -D warnings
       - run: cargo +stable build --locked --bins
+      - if: runner.os == 'Linux'
+        name: Install the Verilog simulator for native device tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends iverilog
+      - name: Rebuild native OPERA and compare all optimization levels
+        run: python tools/check_native.py --opera target/debug/opera
       - name: Run the project's SATOR examples
         run: cargo +stable run --locked -- test
       - run: cargo +stable test --locked --no-fail-fast

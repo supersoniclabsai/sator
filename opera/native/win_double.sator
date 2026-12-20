@@ -1,0 +1,149 @@
+# Windows uses the same fixed 64-byte binary64 instruction slots as Linux.
+# The thunk below handles UTF-16 unsigned decimal arguments, nearest-even
+# arithmetic and a checked WriteFile. RBP saves RSP for all failure exits.
+kernel def x_win_double(s: Mut(U32), out: Mut(U32)): Unit
+  raw(out, 3, 0x4439d5) # cmp ebp, r10d
+  raw(out, 3, 0x4889e5) # mov rbp, rsp
+  raw(out, 4, 0x48895c24) # mov qword ptr [rsp + 0x70], rbx
+  elf_put(out, 0x70)
+  raw(out, 4, 0x0f85ed00) # jne Lfail
+  raw(out, 2, 0x0000)
+  raw(out, 4, 0x4d8da700) # lea r12, [r15 + 0x2000]
+  raw(out, 3, 0x200000)
+  raw(out, 4, 0x49b99999) # movabs r9, 0x1999999999999999
+  raw(out, 4, 0x99999999)
+  raw(out, 2, 0x9919)
+  raw(out, 3, 0x4531c0) # xor r8d, r8d
+  # Larg
+  raw(out, 3, 0x4539d0) # cmp r8d, r10d
+  raw(out, 2, 0x7458) # je Lcall
+  raw(out, 4, 0x4a8b34c7) # mov rsi, qword ptr [rdi + 8*r8]
+  raw(out, 2, 0x31c0) # xor eax, eax
+  raw(out, 3, 0x0fb716) # movzx edx, word ptr [rsi]
+  # Ldigit
+  raw(out, 3, 0x83ea30) # sub edx, 0x30
+  raw(out, 3, 0x83fa09) # cmp edx, 0x9
+  raw(out, 4, 0x0f87bf00) # ja Lfail
+  raw(out, 2, 0x0000)
+  raw(out, 3, 0x4c39c8) # cmp rax, r9
+  raw(out, 4, 0x0f87b600) # ja Lfail
+  raw(out, 2, 0x0000)
+  raw(out, 2, 0x7209) # jb Lacc
+  raw(out, 3, 0x83fa05) # cmp edx, 0x5
+  raw(out, 4, 0x0f87ab00) # ja Lfail
+  raw(out, 2, 0x0000)
+  # Lacc
+  raw(out, 4, 0x486bc00a) # imul rax, rax, 0xa
+  raw(out, 3, 0x4801d0) # add rax, rdx
+  raw(out, 4, 0x4883c602) # add rsi, 0x2
+  raw(out, 3, 0x0fb716) # movzx edx, word ptr [rsi]
+  raw(out, 2, 0x85d2) # test edx, edx
+  raw(out, 2, 0x75ce) # jne Ldigit
+  raw(out, 4, 0x4d0fa3c3) # bt r11, r8
+  raw(out, 2, 0x730b) # jae Lsave
+  raw(out, 2, 0x89c2) # mov edx, eax
+  raw(out, 3, 0x4839d0) # cmp rax, rdx
+  raw(out, 4, 0x0f858800) # jne Lfail
+  raw(out, 2, 0x0000)
+  # Lsave
+  raw(out, 3, 0x498907) # mov qword ptr [r15], rax
+  raw(out, 4, 0x4983c708) # add r15, 0x8
+  raw(out, 3, 0x41ffc0) # inc r8d
+  raw(out, 2, 0xeba3) # jmp Larg
+  # Lcall
+  raw(out, 4, 0xc7442478) # mov dword ptr [rsp + 0x78], 0x1f80
+  raw(out, 4, 0x801f0000)
+  raw(out, 4, 0x0fae5424) # ldmxcsr dword ptr [rsp + 0x78]
+  elf_put(out, 0x78)
+  raw(out, 4, 0x41bd3f00) # mov r13d, 0x3f
+  raw(out, 2, 0x0000)
+  raw(out, 4, 0xbb80841e) # mov ebx, 0x1e8480
+  elf_put(out, 0x00)
+  elf_put(out, 0xe8) # call entry
+  s[4] = out[0]
+  little(out, 0)
+  raw(out, 4, 0x488b5c24) # mov rbx, qword ptr [rsp + 0x70]
+  elf_put(out, 0x70)
+  raw(out, 4, 0x498b47f8) # mov rax, qword ptr [r15 - 0x8]
+  raw(out, 4, 0x498d7424) # lea rsi, [r12 + 0x20]
+  elf_put(out, 0x20)
+  raw(out, 3, 0xc6060a) # mov byte ptr [rsi], 0xa
+  raw(out, 4, 0xbf010000) # mov edi, 0x1
+  elf_put(out, 0x00)
+  raw(out, 4, 0xb90a0000) # mov ecx, 0xa
+  elf_put(out, 0x00)
+  # Lnumber
+  raw(out, 2, 0x31d2) # xor edx, edx
+  raw(out, 3, 0x48f7f1) # div rcx
+  raw(out, 3, 0x80c230) # add dl, 0x30
+  raw(out, 3, 0x48ffce) # dec rsi
+  raw(out, 2, 0x8816) # mov byte ptr [rsi], dl
+  raw(out, 2, 0xffc7) # inc edi
+  raw(out, 3, 0x4885c0) # test rax, rax
+  raw(out, 2, 0x75ec) # jne Lnumber
+  raw(out, 4, 0xb9f5ffff) # mov ecx, 0xfffffff5
+  elf_put(out, 0xff)
+  raw(out, 3, 0xff5318) # call qword ptr [rbx + 0x18]
+  raw(out, 3, 0x4889c1) # mov rcx, rax
+  raw(out, 3, 0x4889f2) # mov rdx, rsi
+  raw(out, 3, 0x4189f8) # mov r8d, edi
+  raw(out, 4, 0x4c8d4c24) # lea r9, [rsp + 0x50]
+  elf_put(out, 0x50)
+  raw(out, 4, 0x48c74424) # mov qword ptr [rsp + 0x20], 0x0
+  raw(out, 4, 0x20000000)
+  elf_put(out, 0x00)
+  raw(out, 3, 0xff5330) # call qword ptr [rbx + 0x30]
+  raw(out, 2, 0x85c0) # test eax, eax
+  raw(out, 2, 0x740a) # je Lfail
+  raw(out, 4, 0x397c2450) # cmp dword ptr [rsp + 0x50], edi
+  raw(out, 2, 0x7504) # jne Lfail
+  raw(out, 2, 0x31c9) # xor ecx, ecx
+  raw(out, 2, 0xeb0d) # jmp Lexit
+  # Lfail
+  s[7] = out[0]
+  raw(out, 3, 0x4889ec) # mov rsp, rbp
+  raw(out, 4, 0x488b5c24) # mov rbx, qword ptr [rsp + 0x70]
+  elf_put(out, 0x70)
+  raw(out, 4, 0xb9020000) # mov ecx, 0x2
+  elf_put(out, 0x00)
+  # Lexit
+  raw(out, 3, 0xff5340) # call qword ptr [rbx + 0x40]
+  raw(out, 2, 0x0f0b) # ud2
+end
+
+kernel def win_fp_image(code: Array(U32), limit: U32, entry: U32, count: U32, mask: Array(U32)): Array(U32)
+  if limit > 16378
+    return buffer(0, 0)
+  end
+  # Resolve the portable branch displacements against their original
+  # base, then rebase the entire position-independent text in one piece.
+  size = 384 + 64 * limit
+  body = buffer(size + 65, 0)
+  body[0] = 384
+  for i in 0...limit
+    stop = 448 + 64 * i
+    if !native_op(body, code[3 * i], code[3 * i + 1], code[3 * i + 2]) || body[0] > stop
+      return buffer(0, 0)
+    end
+    pad(body, stop, 0x90)
+  end
+  out = buffer(size + 4096, 0)
+  out[0] = 512
+  s = buffer(8, 0)
+  x_win_start(s, out)
+  x_mov(out, 10, count)
+  raw(out, 2, 0x49bb)
+  little(out, mask[0])
+  little(out, mask[1])
+  x_win_double(s, out)
+  base = out[0]
+  out[base + 121] = 0xe9
+  x_disp(out, base + 121, s[7])
+  x_disp(out, s[4], base + 384 + 64 * entry)
+  for i in 384...size
+    out[base + i + 1] = body[i + 1]
+  end
+  out[0] = base + size
+  win_image(out, s[6])
+  return finish(out)
+end

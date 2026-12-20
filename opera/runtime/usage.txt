@@ -1,0 +1,23 @@
+Usage
+  opera check FILE...
+  opera run FILE... [--entry NAME] [-- ARG...]
+  opera build FILE... [--target TARGET] -o FILE
+  opera obj FILE... [--target CPU] -o FILE
+  opera x86 FILE... -o FILE
+  opera lib FILE... --target swift|c -o FILE
+  opera bootstrap SOURCE.sator [--target HOST] -o FILE
+  opera ptx|verilog|c FILE... -o FILE
+
+Targets
+  CPU     linux-x64 (default), windows-x64, macos-arm64
+  HOST    CPU, wasm, swift, c
+  TARGET  HOST, ptx, verilog
+
+Options
+  --entry NAME     main by default, compile for bootstrap
+  -O0 -O1 -O2 -O3  default -O1, --no-opt means -O0, last wins
+  --binary64       use the mixed U32 and F64 kernel profile
+  --version        print the version
+
+Use unsigned decimal words for run. Binary64 arguments and results use
+raw IEEE 754 bits. check performs type checking. Use TENET for proofs.

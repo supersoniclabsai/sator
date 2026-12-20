@@ -1,0 +1,482 @@
+# Swift translation of the checked method stream. A fixed local subscript
+# names each activation slot. The stack depth is computed at compile time,
+# including the join of both arms of a lazy select. Calls are direct and
+# structured loops remain loops, with no opcode dispatch in the result.
+kernel def sw_slot(out: Mut(U32), id: U32): Unit
+  text(out, "v[")
+  decimal(out, id)
+  text(out, "]")
+end
+
+kernel def sw_set(out: Mut(U32), id: U32): Unit
+  sw_slot(out, id)
+  text(out, " = ")
+end
+
+kernel def sw_name(out: Mut(U32), id: U32): Unit
+  text(out, "f")
+  decimal(out, id)
+end
+
+kernel def sw_args(out: Mut(U32), n: U32, start: U32, mode: U32): Unit
+  text(out, "(")
+  for i in 0...n
+    if i != 0
+      text(out, ", ")
+    end
+    if mode == 0 || mode == 4
+      text(out, "_ a")
+      decimal(out, i)
+      pair(out, ": UI", select(mode == 4, "nt64", "nt32"))
+    end
+    if mode == 2
+      text(out, "a")
+      decimal(out, i)
+    end
+    if mode == 1
+      sw_slot(out, start + i)
+    end
+    if mode == 3
+      text(out, "args")
+      text(out, "[")
+      decimal(out, i)
+      text(out, "]")
+    end
+  end
+  text(out, ")")
+end
+
+kernel def sw_op(op: U32): U32
+  if op == 0x46
+    return "=="
+  end
+  if op == 0x47
+    return "!="
+  end
+  if op == 0x49
+    return "<"
+  end
+  if op == 0x4b
+    return ">"
+  end
+  if op == 0x4d
+    return "<="
+  end
+  if op == 0x4f
+    return ">="
+  end
+  if op == 0x6a
+    return "&+"
+  end
+  if op == 0x6b
+    return "&-"
+  end
+  if op == 0x6c
+    return "&*"
+  end
+  if op == 0x6e
+    return "/"
+  end
+  if op == 0x70
+    return "%"
+  end
+  if op == 0x71
+    return "&"
+  end
+  if op == 0x72
+    return "|"
+  end
+  if op == 0x73
+    return "^"
+  end
+  return select(op == 0x74, "&<<", "&>>")
+end
+
+kernel def sw_invoke(p: Array(U32), out: Mut(U32), top: U32, arg: U32, c: Bool): U32
+  n = 2
+  value = 1
+  if arg >= 2
+    f = signature(arg - 2)
+    n = p[f + 1]
+    value = select(p[f + 2] == 5, 0, 1)
+  end
+  if value == 1
+    sw_set(out, top - n)
+  end
+  if arg < 2
+    if c
+      text(out, "op_")
+      if arg == 1
+        pair(out, "buff", "er")
+      else
+        pair(out, "inde", "x")
+      end
+    else
+      pair(out, select(arg == 0, "inde", "allo"), select(arg == 0, "x", "c"))
+    end
+  else
+    sw_name(out, arg - 2)
+  end
+  if c
+    text(out, "(h")
+    for i in 0...n
+      text(out, ",")
+      sw_slot(out, top - n + i)
+    end
+    text(out, ")")
+  else
+    sw_args(out, n, top - n, 1)
+  end
+  return top - n + value
+end
+
+kernel def sw_value(out: Mut(U32), top: U32, op: U32, arg: U32, c: Bool): U32
+  if op == 0x41 || op == 0x20
+    sw_set(out, top)
+    if op == 0x41
+      decimal(out, arg)
+    else
+      sw_slot(out, arg)
+    end
+    return top + 1
+  end
+  if op == 0x21
+    sw_set(out, arg)
+    sw_slot(out, top - 1)
+    return top - 1
+  end
+  if op == 0x28 || op == 0x36
+    if op == 0x28
+      sw_set(out, top - 1)
+    end
+    if c
+      pair(out, "h->m", "[")
+    else
+      triple(out, "memo", "ry[I", "nt(")
+    end
+    sw_slot(out, top - select(op == 0x28, 1, 2))
+    text(out, select(c, "]", ")]"))
+    if op == 0x36
+      text(out, " = ")
+      sw_slot(out, top - 1)
+      return top - 2
+    end
+    return top
+  end
+  if c && op >= 0x6a
+    c_binary(out, top - 2, op)
+    return top - 1
+  end
+  if op == 0x77
+    sw_set(out, top - 2)
+    text(out, "(")
+    sw_slot(out, top - 2)
+    pair(out, " &<<", " ")
+    sw_slot(out, top - 1)
+    pair(out, ") | ", "(")
+    sw_slot(out, top - 2)
+    triple(out, " &>>", " (0 ", "&- ")
+    sw_slot(out, top - 1)
+    text(out, "))")
+    return top - 1
+  end
+  if op == 0x45
+    sw_set(out, top - 1)
+    sw_slot(out, top - 1)
+    triple(out, " == ", "0 ? ", "1 : ")
+    text(out, "0")
+    return top
+  end
+  if op == 0x1b
+    sw_set(out, top - 3)
+    sw_slot(out, top - 1)
+    pair(out, " != ", "0 ? ")
+    sw_slot(out, top - 3)
+    text(out, " : ")
+    sw_slot(out, top - 2)
+    return top - 2
+  end
+  sw_set(out, top - 2)
+  sw_slot(out, top - 2)
+  triple(out, " ", sw_op(op), " ")
+  sw_slot(out, top - 1)
+  if op <= 0x4f
+    pair(out, " ? 1", " : 0")
+  end
+  return top - 1
+end
+
+# The C and Swift backends share stack accounting, typed calls and control
+# flow. The C runtime passes the arena explicitly for every internal call.
+kernel def source_method(p: Array(U32), code: Array(U32), out: Mut(U32), stack: Mut(U32), id: U32, c: Bool): Unit
+  meta = nx_meta(id)
+  f = signature(id)
+  n = p[f + 1]
+  ret = p[f + 2]
+  if c
+    c_signature(out, id, n, ret)
+  else
+    text(out, "func")
+    text(out, " ")
+    sw_name(out, id)
+    sw_args(out, n, 0, 0)
+    if ret != 5
+      triple(out, " -> ", "UInt", "32")
+    end
+  end
+  text(out, " {")
+  line(out)
+  top = p[meta + 2]
+  maximum = top
+  declaration = out[0]
+  if c
+    text(out, "W v[")
+  else
+    triple(out, "var ", "v = ", "[UIn")
+    triple(out, "t32]", "(rep", "eati")
+    triple(out, "ng: ", "0, c", "ount")
+    text(out, ": ")
+  end
+  patch = out[0]
+  pair(out, "    ", "    ")
+  if c
+    triple(out, "]={0", "};(v", "oid)")
+    triple(out, "v;(v", "oid)", "h;")
+  else
+    text(out, ")")
+  end
+  line(out)
+  for i in 0...n
+    sw_set(out, i)
+    text(out, "a")
+    decimal(out, i)
+    if c
+      text(out, ";")
+    end
+    line(out)
+  end
+  i = p[meta]
+  last = p[meta + 1]
+  # Skip the implicit fallthrough return and the unreachable sentinel of
+  # typed kernels. Scalar streams end with a real value and return.
+  if ret == 5
+    last = last - 2
+  else
+    if code[last - 4] == 0
+      last = last - 4
+    end
+  end
+  depth = 0
+  while i < last
+    op = code[i]
+    arg = code[i + 1]
+    if op == 2 || op == 3 || op == 4
+      stack[depth] = op
+      depth = depth + 1
+      if op == 3
+        triple(out, "whil", select(c, "e(1)", "e tr"), select(c, "{", "ue {"))
+      end
+      if op == 4
+        top = top - 1
+        text(out, select(c, "if(", "if "))
+        sw_slot(out, top)
+        if c
+          text(out, "){")
+        else
+          pair(out, " != ", "0 {")
+        end
+      end
+      stack[depth + 256] = top
+    end
+    if op == 5
+      top = stack[depth + 256]
+      pair(out, "} el", "se {")
+    end
+    if op == 11
+      depth = depth - 1
+      if stack[depth] != 2
+        text(out, "}")
+      end
+    end
+    if op == 0
+      if c
+        pair(out, "abor", "t()")
+      else
+        triple(out, "fata", "lErr", "or()")
+      end
+    end
+    if op == 0xd
+      top = top - 1
+      text(out, select(c, "if(", "if "))
+      sw_slot(out, top)
+      if c
+        pair(out, ")bre", "ak;")
+      else
+        triple(out, " != ", "0 { ", "brea")
+        text(out, "k }")
+      end
+    end
+    if op == 0xf
+      pair(out, "retu", "rn")
+      if ret != 5
+        top = top - 1
+        text(out, " ")
+        sw_slot(out, top)
+      end
+    end
+    if op == 0x10
+      top = sw_invoke(p, out, top, arg, c)
+    end
+    if op == 0x1a
+      top = top - 1
+    end
+    if op >= 0x1b
+      top = sw_value(out, top, op, arg, c)
+    end
+    if c && (op == 0 || op == 0xf || op == 0x10 || op >= 0x1b)
+      text(out, ";")
+    end
+    if top > maximum
+      maximum = top
+    end
+    line(out)
+    i = i + 2
+  end
+  if c && maximum == 0
+    maximum = 1
+  end
+  if maximum == 0 && declaration + 3 < len(out)
+    out[declaration + 1] = "l"
+    out[declaration + 2] = "e"
+    out[declaration + 3] = "t"
+    pair(out, "_ = ", "v")
+    line(out)
+  end
+  if patch + 8 < len(out)
+    for j in 0...8
+      if j == 0 || maximum > 0
+        out[patch + 8 - j] = 48 + (maximum % 10)
+        maximum = maximum / 10
+      end
+    end
+  end
+  text(out, "}")
+  line(out)
+end
+
+kernel def sw_public(src: Array(U32), out: Mut(U32)): Unit
+  text(out, "st_")
+  for i in 0...src[0]
+    device_put(out, src[1 + i])
+  end
+end
+
+kernel def sw_program(src: Array(U32), p: Array(U32), out: Mut(U32), library: Bool): Bool
+  f = signature(p[7])
+  n = p[f + 1]
+  if p[f + 2] == 4
+    return false
+  end
+  for i in 0...n
+    if p[f + 5 + i * 2] > 1
+      return false
+    end
+  end
+  text(out, "}")
+  line(out)
+  pair(out, "@_cd", "ecl(")
+  device_put(out, 34)
+  sw_public(src, out)
+  device_put(out, 34)
+  text(out, ")")
+  line(out)
+  triple(out, "publ", "ic f", "unc ")
+  sw_public(src, out)
+  sw_args(out, n, 0, 0)
+  if p[f + 2] != 5
+    triple(out, " -> ", "UInt", "32")
+  end
+  text(out, " {")
+  line(out)
+  if p[f + 2] != 5
+    pair(out, "retu", "rn ")
+  end
+  triple(out, "Mach", "ine(", ").")
+  sw_name(out, p[7])
+  text(out, "(")
+  for i in 0...n
+    if i != 0
+      text(out, ", ")
+    end
+    text(out, "a")
+    decimal(out, i)
+    if p[f + 5 + i * 2] == 1
+      triple(out, " == ", "0 ? ", "0 : ")
+      text(out, "1")
+    end
+  end
+  text(out, ")")
+  line(out)
+  text(out, "}")
+  line(out)
+  if !library
+    sw_arguments(out)
+    triple(out, "let ", "args", " = a")
+    pair(out, "rgum", "ents")
+    text(out, "(")
+    decimal(out, n)
+    text(out, ")")
+    line(out)
+    for i in 0...n
+      if p[f + 5 + i * 2] == 1
+        pair(out, "if a", "rgs[")
+        decimal(out, i)
+        triple(out, "] > ", "1 { ", "exit")
+        pair(out, "(2) ", "}")
+        line(out)
+      end
+    end
+    if p[f + 2] != 5
+      pair(out, "prin", "t(")
+    end
+    sw_public(src, out)
+    sw_args(out, n, 0, 3)
+    if p[f + 2] != 5
+      text(out, ")")
+    end
+    line(out)
+  end
+  return true
+end
+
+kernel def sw_source(src: Array(U32), p: Array(U32), code: Array(U32), command: U32): Array(U32)
+  out = buffer(1572864, 0)
+  stack = buffer(513, 0)
+  sw_memory(out)
+  for i in 0...p[2]
+    if p[nx_meta(i) + 3] != 0
+      source_method(p, code, out, stack, i, false)
+    end
+  end
+  if command == 2
+    f = signature(p[7])
+    if p[f + 1] != 1 || p[f + 2] != 4 || p[f + 5] != 2
+      return buffer(0, 0)
+    end
+    triple(out, "func", " ent", "ry()")
+    triple(out, " -> ", "UInt", "32 {")
+    pair(out, " ret", "urn ")
+    sw_name(out, p[7])
+    pair(out, "(0) ", "}")
+    line(out)
+    text(out, "}")
+    line(out)
+    sw_files(out)
+    sw_command(out)
+  else
+    if !sw_program(src, p, out, command == 11)
+      return buffer(0, 0)
+    end
+  end
+  return finish(out)
+end

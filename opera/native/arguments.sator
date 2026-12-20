@@ -1,0 +1,300 @@
+# First request: argv byte count, followed by each argument and a NUL.
+# Indices in a plan refer to argv starting with the command at index zero.
+# Plan[0..6]: command, first input, output, level, target, F64, executable.
+# [7..135] entry length and bytes. [136] start of run arguments, [137] count,
+# [138..201] input file indices. There is no file I/O in the parser.
+kernel def nx_part(a: Array(U32), start: U32, endpos: U32): U32
+  value = 0
+  i = start
+  while i < endpos && i - start < 4
+    value = (value << 8) | a[i]
+    i = i + 1
+  end
+  return value
+end
+
+kernel def nx_command(a: U32, b: U32, c: U32): U32
+  if a == "buil" && b == "d" && c == 0
+    return 1
+  end
+  if a == "boot" && b == "stra" && c == "p"
+    return 2
+  end
+  if a == "chec" && b == "k" && c == 0
+    return 3
+  end
+  if a == "c" && b == 0
+    return 12
+  end
+  if a == "lib" && b == 0
+    return 11
+  end
+  if a == "obj" && b == 0
+    return 4
+  end
+  if a == "run" && b == 0
+    return 5
+  end
+  if a == "x86" && b == 0
+    return 6
+  end
+  if a == "--he" && b == "lp" && c == 0
+    return 7
+  end
+  if a == "--ve" && b == "rsio" && c == "n"
+    return 8
+  end
+  if a == "ptx" && b == 0
+    return 9
+  end
+  if a == "veri" && b == "log" && c == 0
+    return 10
+  end
+  return 0
+end
+
+kernel def nx_target_id(a: U32, b: U32, c: U32): U32
+  if a == "linu" && b == "x-x6" && c == "4"
+    return 1
+  end
+  if a == "wind" && b == "ows-" && c == "x64"
+    return 2
+  end
+  if a == "wasm" && b == 0
+    return 3
+  end
+  if a == "ptx" && b == 0
+    return 4
+  end
+  if a == "veri" && b == "log" && c == 0
+    return 5
+  end
+  if a == "maco" && b == "s-ar" && c == "m64"
+    return 6
+  end
+  if a == "swif" && b == "t" && c == 0
+    return 7
+  end
+  if a == "c" && b == 0
+    return 8
+  end
+  return 0
+end
+
+kernel def nx_valid_plan(plan: Array(U32)): Bool
+  command = plan[0]
+  target = plan[4]
+  if command >= 7 && command <= 8
+    return plan[137] == 0 && plan[2] == 0
+  end
+  if plan[137] == 0 || command == 0 || target == 0
+    return false
+  end
+  if command == 3 || command == 5
+    return plan[2] == 0
+  end
+  if command == 11 && target != 7 && target != 8
+    return false
+  end
+  if command == 4 && target != 1 && target != 2 && target != 6
+    return false
+  end
+  if command == 2 && (plan[5] != 0 || (target != 1 && target != 2 && target != 3 && target != 6 && target != 7 && target != 8))
+    return false
+  end
+  return plan[2] != 0
+end
+
+kernel def nx_parse(a: Array(U32), plan: Mut(U32)): Bool
+  if len(a) == 0 || a[0] == 0 || a[0] >= 65536 || a[0] >= len(a) || a[a[0]] != 0
+    return false
+  end
+  plan[3] = 1
+  plan[4] = 1
+  start = 1
+  index = 0
+  pending = 0
+  while start <= a[0]
+    stop = start
+    while stop <= a[0] && a[stop] != 0
+      if a[stop] > 255
+        return false
+      end
+      stop = stop + 1
+    end
+    n = stop - start
+    if n == 0
+      return false
+    end
+    x = nx_part(a, start, stop)
+    y = nx_part(a, start + 4, stop)
+    z = nx_part(a, start + 8, stop)
+    if index == 0
+      if n > 12
+        return false
+      end
+      plan[0] = nx_command(x, y, z)
+      if plan[0] == 0
+        return false
+      end
+    else
+      if pending != 0
+        if pending == 2
+          plan[2] = index
+        end
+        if pending == 4
+          if n > 12 || (plan[0] > 4 && plan[0] != 11) || plan[0] == 3
+            return false
+          end
+          plan[4] = nx_target_id(x, y, z)
+          if plan[4] == 0
+            return false
+          end
+        end
+        if pending == 7
+          if n > 128
+            return false
+          end
+          plan[7] = n
+          for j in 0...n
+            plan[8 + j] = a[start + j]
+          end
+        end
+        pending = 0
+      else
+        if a[start] != 45
+          count = plan[137]
+          if count >= 64
+            return false
+          end
+          plan[138 + count] = index
+          plan[137] = count + 1
+        else
+          if n > 12
+            return false
+          end
+          good = false
+          if x == "-o" && plan[2] == 0
+            pending = 2
+            good = true
+          end
+          if x == "--ta" && y == "rget" && z == 0
+            pending = 4
+            good = true
+          end
+          if x == "--en" && y == "try" && z == 0
+            pending = 7
+            good = true
+          end
+          if x == "--bi" && y == "nary" && z == "64"
+            plan[5] = 1
+            good = true
+          end
+          if x == "--no" && y == "-opt" && z == 0
+            plan[3] = 0
+            good = true
+          end
+          if n == 3 && x >= "-O0" && x <= "-O3"
+            plan[3] = x - "-O0"
+            good = true
+          end
+          if x == "--" && plan[0] == 5
+            plan[136] = stop + 1
+            stop = a[0]
+            good = true
+          end
+          if !good
+            return false
+          end
+        end
+      end
+    end
+    start = stop + 1
+    index = index + 1
+  end
+  if pending != 0 || !nx_valid_plan(plan)
+    return false
+  end
+  plan[1] = plan[138]
+  if plan[0] == 9 || plan[0] == 10
+    plan[4] = plan[0] - 5
+    plan[0] = 1
+  end
+  if plan[0] == 12
+    plan[4] = 8
+    plan[0] = 1
+  end
+  if plan[7] == 0
+    plan[7] = 4
+    plan[8] = "m"
+    plan[9] = "a"
+    plan[10] = "i"
+    plan[11] = "n"
+    if plan[0] == 2
+      plan[7] = 7
+      plan[8] = "c"
+      plan[9] = "o"
+      plan[10] = "m"
+      plan[11] = "p"
+      plan[12] = "i"
+      plan[13] = "l"
+      plan[14] = "e"
+    end
+  end
+  if plan[0] <= 2 && (plan[4] <= 2 || plan[4] == 6)
+    plan[6] = 1
+  end
+  return true
+end
+
+kernel def nx_source(a: Array(U32), plan: Array(U32)): Array(U32)
+  n = len(a) - a[0] - 1
+  src = buffer(1 + plan[7] + n, 0)
+  src[0] = plan[7]
+  for i in 0...plan[7]
+    src[1 + i] = plan[8 + i]
+  end
+  for i in 0...n
+    src[1 + plan[7] + i] = a[1 + a[0] + i]
+  end
+  return src
+end
+
+kernel def nx_kind(src: Array(U32)): U32
+  at = 1 + src[0]
+  kind = 0
+  while at < len(src)
+    x = src[at]
+    if x == 35
+      while at < len(src) && src[at] != 10
+        at = at + 1
+      end
+    else
+      if x == 34
+        at = at + 1
+        while at < len(src) && src[at] != 34
+          at = at + 1
+        end
+      else
+        if letter(x)
+          start = at
+          while at < len(src) && (letter(src[at]) || digit(src[at]))
+            at = at + 1
+          end
+          if kind == 0
+            if at - start != 6 || nx_part(src, start, at) != "kern" || nx_part(src, start + 4, at) != "el"
+              return 1
+            end
+            kind = 2
+          end
+          if at - start == 3 && nx_part(src, start, at) == "F64"
+            return 3
+          end
+          at = at - 1
+        end
+      end
+      at = at + 1
+    end
+  end
+  return kind
+end

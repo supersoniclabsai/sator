@@ -1,0 +1,204 @@
+# Apple's ad hoc CodeDirectory. Word offsets, except for lengths in the
+# SuperBlob and CodeDirectory themselves. The file image is little endian.
+kernel def apple_be(x: U32): U32
+  return (x << 24) | ((x & 65280) << 8) | ((x >> 8) & 65280) | (x >> 24)
+end
+
+kernel def apple_ror(x: U32, n: U32): U32
+  return (x >> n) | (x << (32 - n))
+end
+
+# FIPS 180-4 SHA-256 constants and per-page initial values.
+kernel def apple_constants(m: Mut(U32)): Unit
+  m[0] = 0x428a2f98
+  m[1] = 0x71374491
+  m[2] = 0xb5c0fbcf
+  m[3] = 0xe9b5dba5
+  m[4] = 0x3956c25b
+  m[5] = 0x59f111f1
+  m[6] = 0x923f82a4
+  m[7] = 0xab1c5ed5
+  m[8] = 0xd807aa98
+  m[9] = 0x12835b01
+  m[10] = 0x243185be
+  m[11] = 0x550c7dc3
+  m[12] = 0x72be5d74
+  m[13] = 0x80deb1fe
+  m[14] = 0x9bdc06a7
+  m[15] = 0xc19bf174
+  m[16] = 0xe49b69c1
+  m[17] = 0xefbe4786
+  m[18] = 0xfc19dc6
+  m[19] = 0x240ca1cc
+  m[20] = 0x2de92c6f
+  m[21] = 0x4a7484aa
+  m[22] = 0x5cb0a9dc
+  m[23] = 0x76f988da
+  m[24] = 0x983e5152
+  m[25] = 0xa831c66d
+  m[26] = 0xb00327c8
+  m[27] = 0xbf597fc7
+  m[28] = 0xc6e00bf3
+  m[29] = 0xd5a79147
+  m[30] = 0x6ca6351
+  m[31] = 0x14292967
+  m[32] = 0x27b70a85
+  m[33] = 0x2e1b2138
+  m[34] = 0x4d2c6dfc
+  m[35] = 0x53380d13
+  m[36] = 0x650a7354
+  m[37] = 0x766a0abb
+  m[38] = 0x81c2c92e
+  m[39] = 0x92722c85
+  m[40] = 0xa2bfe8a1
+  m[41] = 0xa81a664b
+  m[42] = 0xc24b8b70
+  m[43] = 0xc76c51a3
+  m[44] = 0xd192e819
+  m[45] = 0xd6990624
+  m[46] = 0xf40e3585
+  m[47] = 0x106aa070
+  m[48] = 0x19a4c116
+  m[49] = 0x1e376c08
+  m[50] = 0x2748774c
+  m[51] = 0x34b0bcb5
+  m[52] = 0x391c0cb3
+  m[53] = 0x4ed8aa4a
+  m[54] = 0x5b9cca4f
+  m[55] = 0x682e6ff3
+  m[56] = 0x748f82ee
+  m[57] = 0x78a5636f
+  m[58] = 0x84c87814
+  m[59] = 0x8cc70208
+  m[60] = 0x90befffa
+  m[61] = 0xa4506ceb
+  m[62] = 0xbef9a3f7
+  m[63] = 0xc67178f2
+end
+
+kernel def apple_init(m: Mut(U32)): Unit
+  m[64] = 0x6a09e667
+  m[65] = 0xbb67ae85
+  m[66] = 0x3c6ef372
+  m[67] = 0xa54ff53a
+  m[68] = 0x510e527f
+  m[69] = 0x9b05688c
+  m[70] = 0x1f83d9ab
+  m[71] = 0x5be0cd19
+end
+
+kernel def apple_rounds(m: Mut(U32)): Unit
+  i = 16
+  while i < 64
+    x = m[i + 65]
+    y = m[i + 78]
+    smallx = apple_ror(x, 7) ^ apple_ror(x, 18) ^ (x >> 3)
+    smally = apple_ror(y, 17) ^ apple_ror(y, 19) ^ (y >> 10)
+    m[i + 80] = m[i + 64] + smallx + m[i + 73] + smally
+    i = i + 1
+  end
+  a = m[64]
+  b = m[65]
+  c = m[66]
+  d = m[67]
+  e = m[68]
+  f = m[69]
+  g = m[70]
+  h = m[71]
+  i = 0
+  while i < 64
+    s1 = apple_ror(e, 6) ^ apple_ror(e, 11) ^ apple_ror(e, 25)
+    ch = g ^ (e & (f ^ g))
+    t1 = h + s1 + ch + m[i] + m[i + 80]
+    s0 = apple_ror(a, 2) ^ apple_ror(a, 13) ^ apple_ror(a, 22)
+    maj = (a & b) | (c & (a | b))
+    t2 = s0 + maj
+    h = g
+    g = f
+    f = e
+    e = d + t1
+    d = c
+    c = b
+    b = a
+    a = t1 + t2
+    i = i + 1
+  end
+  m[64] = m[64] + a
+  m[65] = m[65] + b
+  m[66] = m[66] + c
+  m[67] = m[67] + d
+  m[68] = m[68] + e
+  m[69] = m[69] + f
+  m[70] = m[70] + g
+  m[71] = m[71] + h
+end
+
+kernel def apple_page(out: Mut(U32), m: Mut(U32), start: U32, words: U32, slot: U32): Unit
+  apple_init(m)
+  count = (words + 18) & 0xfffffff0
+  j = 0
+  while j < count
+    x = 0
+    if j < words
+      x = apple_be(out[start + j])
+    end
+    if j == words
+      x = 0x80000000
+    end
+    if j + 1 == count
+      x = words << 5
+    end
+    m[80 + (j & 15)] = x
+    if (j & 15) == 15
+      apple_rounds(m)
+    end
+    j = j + 1
+  end
+  j = 0
+  while j < 8
+    out[slot + j] = apple_be(m[64 + j])
+    j = j + 1
+  end
+end
+
+# CS_ADHOC and CS_LINKER_SIGNED. LC_CODE_SIGNATURE covers 16-byte padding.
+kernel def apple_signature_size(limit: U32): U32
+  return 128 + (((limit + 4095) >> 12) << 5)
+end
+
+kernel def apple_sign(out: Mut(U32), m: Mut(U32), limit: U32, textsize: U32): Unit
+  base = limit >> 2
+  slots = (limit + 4095) >> 12
+  cdsize = 96 + (slots << 5)
+  out[base] = apple_be(0xfade0cc0)
+  out[base + 1] = apple_be(cdsize + 20)
+  out[base + 2] = apple_be(1)
+  out[base + 3] = 0
+  out[base + 4] = apple_be(20)
+  cd = base + 5
+  out[cd] = apple_be(0xfade0c02)
+  out[cd + 1] = apple_be(cdsize)
+  out[cd + 2] = apple_be(0x20400)
+  out[cd + 3] = apple_be(0x20002)
+  out[cd + 4] = apple_be(96)
+  out[cd + 5] = apple_be(88)
+  out[cd + 6] = 0
+  out[cd + 7] = apple_be(slots)
+  out[cd + 8] = apple_be(limit)
+  out[cd + 9] = apple_be(0x2002000c)
+  out[cd + 19] = apple_be(textsize)
+  out[cd + 21] = apple_be(1)
+  out[cd + 22] = apple_be("oper")
+  out[cd + 23] = "a"
+  apple_constants(m)
+  page = 0
+  while page < slots
+    start = page << 10
+    size = base - start
+    if size > 1024
+      size = 1024
+    end
+    apple_page(out, m, start, size, cd + 24 + (page << 3))
+    page = page + 1
+  end
+end

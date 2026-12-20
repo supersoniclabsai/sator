@@ -1,0 +1,131 @@
+# Facts per SSA value are type, required bits, possible bits and opcode.
+# A concrete value x satisfies required & x == required and x | possible
+# == possible. The two masks also give unsigned lower and upper bounds.
+kernel def nx_cover(x: U32): U32
+  x = x | (x >> 1)
+  x = x | (x >> 2)
+  x = x | (x >> 4)
+  x = x | (x >> 8)
+  return x | (x >> 16)
+end
+
+kernel def nx_shift_value(tag: U32, x: U32, k: U32): U32
+  if tag == 15
+    return x << k
+  end
+  if tag == 16
+    return x >> k
+  end
+  return (x << k) | (x >> ((32 - k) & 31))
+end
+
+kernel def nx_facts(f: Mut(U32), id: U32, tag: U32, a: U32, b: U32, c: U32): Unit
+  dst = id * 4
+  f[dst + 3] = tag
+  if tag < 2
+    f[dst] = tag
+    f[dst + 1] = a
+    f[dst + 2] = a
+    return
+  end
+  al = f[4 * a + 1]
+  ah = f[4 * a + 2]
+  if tag >= 15
+    f[dst] = 0
+    f[dst + 1] = nx_shift_value(tag, al, b)
+    f[dst + 2] = nx_shift_value(tag, ah, b)
+    return
+  end
+  bl = f[4 * b + 1]
+  bh = f[4 * b + 2]
+  ty = f[4 * b]
+  low = 0
+  high = 0xffffffff
+  if tag == 2
+    low = bl & f[4 * c + 1]
+    high = bh | f[4 * c + 2]
+  else
+    if tag >= 9
+      ty = 1
+      high = 1
+    end
+    if (al == ah && bl == bh) || (a == b && tag >= 9)
+      low = nx_binary(nx_opcode(tag), al, bl)
+      high = low
+    else
+      if tag == 3 && ah + bh >= ah
+        high = nx_cover(ah + bh)
+      end
+      if tag == 4 && al >= bh
+        high = nx_cover(ah - bl)
+      end
+      if tag == 5 && (ah == 0 || bh <= 0xffffffff / ah)
+        high = nx_cover(ah * bh)
+      end
+      if tag == 6
+        low = al & bl
+        high = ah & bh
+      end
+      if tag == 7
+        low = al | bl
+        high = ah | bh
+      end
+      if tag == 8
+        low = (al & (bh ^ 0xffffffff)) | (bl & (ah ^ 0xffffffff))
+        high = (ah & (bl ^ 0xffffffff)) | (bh & (al ^ 0xffffffff))
+      end
+      if tag == 9 || tag == 10
+        if (al & bh) != al || (bl & ah) != bl
+          low = tag - 9
+          high = low
+        end
+      end
+      if tag >= 11
+        first = nx_binary(nx_opcode(tag), al, bh)
+        last = nx_binary(nx_opcode(tag), ah, bl)
+        if first == last
+          low = first
+          high = low
+        end
+      end
+    end
+  end
+  f[dst] = ty
+  f[dst + 1] = low
+  f[dst + 2] = high
+end
+
+# Hash collisions are resolved by comparison of all four fields.
+kernel def nx_at(m: Array(U32), id: U32): U32
+  return 5 + m[0] + m[1] + 4 * (id - m[1])
+end
+
+kernel def nx_intern(m: Mut(U32), f: Mut(U32), table: Mut(U32), tag: U32, a: U32, b: U32, c: U32): U32
+  id = m[1] + m[2]
+  nx_facts(f, id, tag, a, b, c)
+  if f[id * 4 + 1] == f[id * 4 + 2]
+    tag = f[id * 4]
+    a = f[id * 4 + 1]
+    b = 0
+    c = 0
+    f[id * 4 + 3] = tag
+  end
+  h = (tag * 0x9e3779b1) ^ (a * 0x85ebca77) ^ (b * 0xc2b2ae3d) ^ c
+  slot = (h ^ (h >> 16)) & (len(table) - 1)
+  while table[slot] != 0
+    prev = table[slot] - 1
+    at = nx_at(m, prev)
+    if m[at] == tag && m[at + 1] == a && m[at + 2] == b && m[at + 3] == c
+      return prev
+    end
+    slot = (slot + 1) & (len(table) - 1)
+  end
+  table[slot] = id + 1
+  at = nx_at(m, id)
+  m[at] = tag
+  m[at + 1] = a
+  m[at + 2] = b
+  m[at + 3] = c
+  m[2] = m[2] + 1
+  return id
+end

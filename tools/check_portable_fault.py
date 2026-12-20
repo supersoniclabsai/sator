@@ -26,6 +26,8 @@ def main(tmp, opera):
         for path in (ROOT / folder).glob(suffix):
             shutil.copyfile(path, tmp / folder / path.name)
 
+    shutil.copyfile(ROOT / "opera/modules", tmp / "opera/modules")
+
     def run(*args):
         subprocess.run(args, check=True, cwd=tmp, timeout=180)
 

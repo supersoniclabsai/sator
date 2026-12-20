@@ -34,7 +34,21 @@ A [standalone subset of OPERA](opera/README.md) can compile its own SATOR source
 
 Create a package with `sator new demo`, run its unit tests with `sator test demo` and install its command with `sator install --path demo`. [AREPO](#tests-and-packages) handles these commands through either `sator` or `arepo`.
 
-On macOS, OPERA compiles ordinary scalar executables through Clang. For a verified executable choose `--target linux-x64` or `--target windows-x64`. The macOS toolchain falls outside the native proof.
+On Apple Silicon, the [self-hosted compiler](opera/README.md#self-hosted-native-compiler) writes ARM64 Mach-O programs and objects directly. It can also generate Swift source. The Cargo host keeps the system toolchain for Intel Macs and for programs outside the autonomous dialect. For a verified scalar executable choose `--target linux-x64` or `--target windows-x64`. The native proof does not cover macOS.
+
+### Rebuild OPERA on Apple Silicon
+
+These commands use the Cargo seed, Python 3, Swift and JavaScriptCore for the first generation. The build script compares the next two generations with the first, checks their signatures and reconstructs the Wasm module with an empty `PATH`. Choose a new output directory.
+
+```sh
+opera bootstrap -o seed.wasm
+bash tools/build_apple.sh seed.wasm target/opera-local
+target/opera-local/opera run examples/soma.sator
+target/opera-local/opera build examples/soma.sator --target macos-arm64 -o soma-arm64
+./soma-arm64
+```
+
+Both runs print `42`. The [native guide](opera/README.md#self-hosted-native-compiler) also covers Linux, Windows, Swift, C, Wasm, PTX and Verilog.
 
 ## Tests and packages
 
@@ -112,6 +126,8 @@ See [package resolution and test semantics](research/packages.md) for limits and
 
 ## CPU benchmarks
 
+The [native object comparison](benchmarks/native/README.md) measures eight scalar functions at four OPERA optimization levels against separately compiled LLVM code. It includes the raw Apple Silicon timings and the machine code sizes.
+
 How long does the same loop take with one worker and with four? Each [kernel](benchmarks/kernels.sator) visits 2,097,152 rows and performs 128 steps per row. Bars show median elapsed time in milliseconds. The moving dots show the 12 individual runs. Each workload uses the same scale for both worker counts. Shorter bars are faster.
 
 <p align="center">
@@ -167,8 +183,12 @@ To cross-compile a pure scalar function, choose the target directly. The compile
 ```sh
 sator build examples/soma.sator --target linux-x64 -o soma-linux
 sator build examples/soma.sator --target windows-x64 -o soma.exe
+sator build examples/soma.sator --target macos-arm64 -o soma-mac
+sator build examples/soma.sator --target swift -o soma.swift
 sator build examples/soma.sator --target wasm -o soma.wasm
 ```
+
+The default is `-O1`. Use `-O0` or `--no-opt` to disable optimization, or `-O2` and `-O3` for additional optimization. The last level on the command line wins. The translation certificate accepts the original two levels, `-O0` and `-O1`.
 
 Use `def` for pure scalar functions and [dependent signatures](#dependent-types), `net def` for recursion and closures, `kernel def` for array programs and parallel loops, and `checked def` for [memory updates with contracts](#checked-memory-updates). Each example below is a separate module. Run `sator help tools` to explore the compiler stages.
 

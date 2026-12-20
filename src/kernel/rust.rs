@@ -478,40 +478,39 @@ impl Emitter<'_> {
 impl Module {
     /// Emit a standalone Rust translation unit for the native host.
     pub fn rust(&self, entry: &str) -> Result<String> {
-        self.with_driver(entry, driver)
+        self.translation(entry, true)
     }
 
     pub(crate) fn word_output(&self, entry: &str) -> Result<bool> {
         Ok(word_array(&self.functions[self.entry(entry)?].ret))
     }
 
-    /// ABI used only by the bundled compiler stage. Input is linked MIR
-    /// as little-endian words. Only a byte-valued array may leave the stage.
-    pub(crate) fn compiler_stage(&self) -> Result<String> {
-        self.with_driver("compile", |out, f, id| {
-            let array = Ty::Array(Box::new(Ty::U32));
+    /// Build-time ABI of the bundled SATOR sources. These exports receive
+    /// words directly. The translated program is private to its Rust module.
+    #[allow(dead_code)] // used by the Cargo build script
+    pub(crate) fn compiler_library(&self) -> Result<String> {
+        let mut out = self.translation("compile", false)?;
+        let array = Ty::Array(Box::new(Ty::U32));
+        for name in ["kernel_wasm", "scalar_wasm", "compile"] {
+            let id = self.entry(name)?;
+            let f = &self.functions[id];
             if f.params.len() != 1
                 || f.params[0].1 != array
                 || f.ret != array
                 || f.signature.active()
             {
-                return Err("expected compile(Array(U32)): Array(U32)".into());
+                return Err(format!("expected {name}(Array(U32)): Array(U32)"));
             }
             writeln!(
                 out,
-                "fn compile_stage(data: &[u32]) -> Vec<u32> {{ f{id}(data) }}"
+                "pub(super) fn {name}(data: &[u32]) -> Vec<u32> {{ f{id}(data) }}"
             )
             .unwrap();
-            out.push_str(include_str!("stage.rs"));
-            Ok(())
-        })
+        }
+        Ok(out)
     }
 
-    fn with_driver(
-        &self,
-        entry: &str,
-        write_driver: fn(&mut String, &Function, usize) -> Result<()>,
-    ) -> Result<String> {
+    fn translation(&self, entry: &str, executable: bool) -> Result<String> {
         let id = self.entry(entry)?;
         let modes: Vec<_> = (0..self.functions.len()).map(|_| OnceCell::new()).collect();
         let readers: Vec<_> = self.functions.iter().map(tiles::reader).collect();
@@ -523,7 +522,10 @@ impl Module {
             lane: None,
             packed: false,
         };
-        let mut out=String::from("#![forbid(unsafe_code)]\n#![allow(unused_mut, unused_variables, unused_assignments, dead_code, unused_parens, non_snake_case, unused_comparisons, unconditional_recursion)]\n");
+        let mut out = String::new();
+        if executable {
+            out.push_str("#![forbid(unsafe_code)]\n#![allow(unused_mut, unused_variables, unused_assignments, dead_code, unused_parens, non_snake_case, unused_comparisons, unconditional_recursion)]\n");
+        }
         out.push_str(include_str!("rotas.rs"));
         if self.has_u64 {
             out.push_str(include_str!("rotas64.rs"));
@@ -555,7 +557,7 @@ impl Module {
             out.push_str("}\n");
         }
         emitter.emit_packed(&mut out)?;
-        write_driver(&mut out, &self.functions[id], id)?;
+        driver(&mut out, &self.functions[id], id)?;
         Ok(emitter.order_workers(out, bodies))
     }
 }

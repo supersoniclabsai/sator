@@ -1,0 +1,62 @@
+# A piecewise integer contrast curve for an eight-bit sample.
+def curve(sample: U8): U8
+  x = U32(sample)
+  lo = (x * x + 64) >> 7
+  inv = 255 - x
+  hi = 255 - ((inv * inv + 64) >> 7)
+  if x < 128
+    U8(lo)
+  else
+    U8(hi)
+  end
+end
+
+# Unpack RGB332, expand each channel to 8 bits by replication, then
+# compute the integer luma approximation with weights summing to 256.
+def luma(pixel: U8): U32
+  v = U32(pixel)
+  r = v >> 5
+  g = (v >> 2) & 7
+  b = v & 3
+  red = (r << 5) | (r << 2) | (r >> 1)
+  green = (g << 5) | (g << 2) | (g >> 1)
+  (red * 77 + green * 150 + b * 85 * 29 + 128) >> 8
+end
+
+# Interleave two 16-bit coordinates into one 32-bit Morton index.
+def spread(q: U16): U32
+  v = U32(q)
+  a = (v | (v << 8)) & 16711935
+  b = (a | (a << 4)) & 252645135
+  c = (b | (b << 2)) & 858993459
+  (c | (c << 1)) & 1431655765
+end
+
+def morton(x: U16, y: U16): U32
+  spread(x) | (spread(y) << 1)
+end
+
+def saturate(a: U32, b: U32): U32
+  sum = a + b
+  if sum < a
+    4294967295
+  else
+    sum
+  end
+end
+
+def address(row: U32, column: U32, base: U32): U32
+  base + row * 320 + column * 4
+end
+
+# Minimum squared distance on a 12-bit grid.
+def distance(x: U12, y: U12, bound: U32): U32
+  a = U32(x) - 2026
+  b = U32(y) - 337
+  d = a * a + b * b
+  if d < bound
+    d
+  else
+    bound
+  end
+end

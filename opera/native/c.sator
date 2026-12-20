@@ -1,0 +1,192 @@
+# Emit portable C11. Arithmetic uses unsigned 32-bit values throughout.
+# Variable shifts mask their count explicitly. A zero divisor traps before
+# the division, in the same branch as the original operation.
+kernel def c_binary(out: Mut(U32), slot: U32, op: U32): Unit
+  if op == 0x6e || op == 0x70
+    text(out, "if(!")
+    sw_slot(out, slot + 1)
+    triple(out, ")abo", "rt()", ";")
+    line(out)
+  end
+  sw_set(out, slot)
+  if op == 0x77
+    triple(out, "op_r", "otat", "e(")
+    sw_slot(out, slot)
+    text(out, ",")
+    sw_slot(out, slot + 1)
+    text(out, ")")
+    return
+  end
+  sw_slot(out, slot)
+  if op >= 0x74
+    text(out, select(op == 0x74, "<<(", ">>("))
+    sw_slot(out, slot + 1)
+    text(out, "&31)")
+    return
+  end
+  text(out, sw_op(op) & 255)
+  sw_slot(out, slot + 1)
+end
+
+kernel def c_signature(out: Mut(U32), id: U32, n: U32, ret: U32): Unit
+  triple(out, "stat", "ic ", select(ret == 5, "void", "W"))
+  text(out, " ")
+  sw_name(out, id)
+  triple(out, "(Are", "na *", "h")
+  for i in 0...n
+    text(out, ",W a")
+    decimal(out, i)
+  end
+  text(out, ")")
+end
+
+kernel def c_used(p: Array(U32), out: Mut(U32)): Unit
+  triple(out, "(voi", "d)op", "_ind")
+  text(out, "ex;")
+  triple(out, "(voi", "d)op", "_buf")
+  text(out, "fer;")
+  triple(out, "(voi", "d)op", "_rot")
+  text(out, "ate;")
+  line(out)
+  for i in 0...p[2]
+    if p[nx_meta(i) + 3] != 0
+      pair(out, "(voi", "d)")
+      sw_name(out, i)
+      terminate(out)
+    end
+  end
+end
+
+kernel def c_program(src: Array(U32), p: Array(U32), out: Mut(U32), library: Bool): Bool
+  f = signature(p[7])
+  n = p[f + 1]
+  value = p[f + 2] != 5
+  if p[f + 2] == 4
+    return false
+  end
+  pair(out, select(value, "W", "void"), " ")
+  sw_public(src, out)
+  text(out, "(")
+  if n == 0
+    text(out, "void")
+  end
+  for i in 0...n
+    if p[f + 5 + 2 * i] > 1
+      return false
+    end
+    if i != 0
+      text(out, ",")
+    end
+    text(out, "W a")
+    decimal(out, i)
+  end
+  text(out, "){")
+  line(out)
+  c_used(p, out)
+  triple(out, "Aren", "a m=", "{0};")
+  line(out)
+  if value
+    text(out, "W r=")
+  end
+  sw_name(out, p[7])
+  text(out, "(&m")
+  for i in 0...n
+    text(out, ",a")
+    decimal(out, i)
+    if p[f + 5 + i * 2] == 1
+      text(out, "!=0")
+    end
+  end
+  text(out, ");")
+  line(out)
+  triple(out, "free", "(m.m", ");")
+  line(out)
+  if value
+    triple(out, "retu", "rn r", ";")
+    line(out)
+  end
+  text(out, "}")
+  line(out)
+  if library
+    return true
+  end
+  c_arguments(out)
+  triple(out, "int ", "main", "(int")
+  triple(out, " arg", "c,ch", "ar *")
+  pair(out, "*arg", "v){")
+  line(out)
+  triple(out, "(voi", "d)ar", "gv;")
+  triple(out, "(voi", "d)op", "_arg")
+  pair(out, "umen", "t;")
+  triple(out, "(voi", "d)op", "_res")
+  text(out, "ult;")
+  line(out)
+  triple(out, "if(a", "rgc!", "=")
+  decimal(out, n + 1)
+  triple(out, ")ret", "urn ", "2;")
+  line(out)
+  if value
+    triple(out, "retu", "rn o", "p_re")
+    pair(out, "sult", "(")
+  end
+  sw_public(src, out)
+  text(out, "(")
+  for i in 0...n
+    if i != 0
+      text(out, ",")
+    end
+    triple(out, "op_a", "rgum", "ent(")
+    pair(out, "argv", "[")
+    decimal(out, i + 1)
+    text(out, "],")
+    decimal(out, select(p[f + 5 + i * 2] == 1, 1, 0xffffffff))
+    text(out, "u)")
+  end
+  if value
+    text(out, "));")
+  else
+    triple(out, ");re", "turn", " 0;")
+  end
+  line(out)
+  text(out, "}")
+  line(out)
+  return true
+end
+
+kernel def c_source(src: Array(U32), p: Array(U32), code: Array(U32), command: U32): Array(U32)
+  out = buffer(1572864, 0)
+  stack = buffer(513, 0)
+  c_memory(out)
+  for i in 0...p[2]
+    if p[nx_meta(i) + 3] != 0
+      f = signature(i)
+      c_signature(out, i, p[f + 1], p[f + 2])
+      terminate(out)
+    end
+  end
+  for i in 0...p[2]
+    if p[nx_meta(i) + 3] != 0
+      source_method(p, code, out, stack, i, true)
+    end
+  end
+  if command == 2
+    f = signature(p[7])
+    if p[f + 1] != 1 || p[f + 2] != 4 || p[f + 5] != 2
+      return buffer(0, 0)
+    end
+    triple(out, "stat", "ic W", " op_")
+    triple(out, "entr", "y(Ar", "ena ")
+    triple(out, "*h,W", " x){", 10)
+    c_used(p, out)
+    pair(out, "retu", "rn ")
+    sw_name(out, p[7])
+    pair(out, "(h,x", ");}")
+    line(out)
+    c_files(out)
+  else
+    if !c_program(src, p, out, command == 11)
+      return buffer(0, 0)
+    end
+  end
+  return finish(out)
+end

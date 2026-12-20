@@ -53,7 +53,7 @@ pub(super) fn write(o: &Options) -> Result<String> {
     };
     let (sources, specs) = (borrow(&sources), borrow(&specs));
     if o.binary64 {
-        if o.no_opt {
+        if o.no_opt() {
             return Err("--no-opt does not apply to a binary64 kernel tree".into());
         }
         let m = crate::kernel::parse(&sources)?;
@@ -79,7 +79,7 @@ pub(super) fn write(o: &Options) -> Result<String> {
     } else {
         hir::parse_contract(&implementation, &specs)?
     };
-    let opt = !o.no_opt;
+    let opt = !o.no_opt();
     let f = mir::lower(&p, p.function(&o.entry)?, opt)?;
     bundle(dir, &sources, &specs, &p, &f, opt, None)?;
     Ok(format!(

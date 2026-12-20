@@ -1,0 +1,76 @@
+# The same argument parser is used for Linux and Windows numeric programs.
+# R10D carries the arity, R11 a 64-bit Bool mask and R9D the return type.
+kernel def x_parameters(p: Array(U32), out: Mut(U32)): Bool
+  f = signature(p[7])
+  lo = 0
+  hi = 0
+  if p[f + 2] == 4 || p[f + 1] > 64
+    return false
+  end
+  for i in 0...p[f + 1]
+    ty = p[f + 5 + i * 2]
+    if ty > 1
+      return false
+    end
+    if i < 32
+      lo = lo | (ty << i)
+    else
+      hi = hi | (ty << (i - 32))
+    end
+  end
+  x_mov(out, 10, p[f + 1])
+  raw(out, 2, 0x49bb)
+  little(out, lo)
+  little(out, hi)
+  x_mov(out, 9, p[f + 2])
+  return true
+end
+
+kernel def x_image(p: Array(U32), code: Array(U32), level: U32, compiler: Bool, windows: Bool): Array(U32)
+  out = buffer(1572864, 0)
+  s = buffer(8, 0)
+  s[1] = level
+  if windows
+    out[0] = 512
+    x_win_start(s, out)
+  else
+    out[0] = 176
+    x_linux_start(s, out)
+  end
+  if compiler
+    f = signature(p[7])
+    if p[f + 1] != 1 || p[f + 2] != 4 || p[f + 5] != 2
+      return buffer(0, 0)
+    end
+    if windows
+      x_win_files(s, out)
+    else
+      x_linux_files(s, out)
+    end
+  else
+    if !x_parameters(p, out)
+      return buffer(0, 0)
+    end
+    if windows
+      x_win_program(s, out)
+    else
+      x_linux_program(s, out)
+    end
+  end
+  target = x_methods(p, code, s, out)
+  if target == 0 || out[0] + 2048 >= len(out)
+    return buffer(0, 0)
+  end
+  x_disp(out, s[4], target)
+  if s[5] != 0
+    x_disp(out, s[5], target)
+  end
+  if windows
+    win_image(out, s[6])
+  else
+    size = out[0]
+    elf_header(out, size)
+    out[0] = size
+  end
+  return finish(out)
+end

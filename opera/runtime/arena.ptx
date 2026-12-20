@@ -1,0 +1,5 @@
+    .local .align 4 .b8 pool[16384];
+    mov.u64 %size, pool;
+    cvta.local.u64 %size, %size;
+    mov.u32 %w, 1;
+    st.u32 [%size], %w;

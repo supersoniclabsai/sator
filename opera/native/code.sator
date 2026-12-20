@@ -1,0 +1,172 @@
+# The front end in compiler.sator checks each method and emits a structured
+# instruction stream. Decode that stream once. All branch targets in the
+# two-word records below are absolute record offsets, never source offsets.
+# p[16 + ...] holds the original signatures. Four extra words per method
+# record the first instruction, past-the-end offset, local count and reachability.
+kernel def nx_meta(id: U32): U32
+  return signature(1024) + 4 * id
+end
+
+kernel def nx_decode(b: Array(U32), code: Mut(U32), stack: Mut(U32), pos: U32): U32
+  i = 1
+  depth = 0
+  if b[0] >= len(b)
+    return 0
+  end
+  while i <= b[0]
+    if pos + 3 >= len(code)
+      return 0
+    end
+    op = b[i]
+    i = i + 1
+    arg = 0
+    if op == 0x41 || op == 0x10 || op == 0x20 || op == 0x21 || op == 0xc || op == 0xd
+      shift = 0
+      byte = 128
+      while byte >= 128
+        if i > b[0] || shift >= 35
+          return 0
+        end
+        byte = b[i]
+        i = i + 1
+        arg = arg | ((byte & 127) << shift)
+        shift = shift + 7
+      end
+      if op == 0x41 && shift < 32 && (byte & 64) != 0
+        arg = arg | (0xffffffff << shift)
+      end
+    end
+    if op == 0x28 || op == 0x36
+      if i + 1 > b[0] || b[i] != 2 || b[i + 1] != 0
+        return 0
+      end
+      i = i + 2
+    end
+    if op >= 2 && op <= 4
+      if depth >= len(stack) || i > b[0]
+        return 0
+      end
+      stack[depth] = pos
+      depth = depth + 1
+      i = i + 1
+    end
+    if op == 5 || op == 11
+      if depth == 0
+        return 0
+      end
+      at = stack[depth - 1]
+      code[at + 1] = pos + 2
+      if op == 5
+        stack[depth - 1] = pos
+      else
+        depth = depth - 1
+      end
+    end
+    if op == 0xc || op == 0xd
+      if arg >= depth
+        return 0
+      end
+      at = stack[depth - 1 - arg]
+      if op == 0xc
+        if code[at] != 3
+          return 0
+        end
+        arg = at + 2
+      else
+        if code[at] != 2
+          return 0
+        end
+        # The loop exit is resolved once its surrounding block closes.
+        arg = at
+      end
+    end
+    code[pos] = op
+    code[pos + 1] = arg
+    pos = pos + 2
+  end
+  if depth != 0 || pos + 1 >= len(code)
+    return 0
+  end
+  code[pos] = 0xf
+  code[pos + 1] = 0
+  return pos + 2
+end
+
+kernel def nx_read(input: Array(U32), p: Mut(U32), code: Mut(U32), checking: Bool): Bool
+  if len(input) < 3 || input[0] == 0 || input[0] > 128 || input[0] + 1 >= len(input) || len(input) >= 524288
+    return false
+  end
+  t = buffer(len(input) * 2 + 8, 0)
+  p[15] = 1
+  if !scan(input, t, 0) || !declarations(t, p) || p[2] == 0
+    return false
+  end
+  id = find_fn(p, 1)
+  if id >= p[2] && !checking
+    return false
+  end
+  p[7] = id
+  b = buffer(1048576, 0)
+  stack = buffer(256, 0)
+  pos = 2
+  for i in 0...p[2]
+    f = signature(i)
+    b[0] = 0
+    if !method(t, p, b, f) || b[0] >= len(b)
+      return false
+    end
+    if !checking
+      meta = nx_meta(i)
+      p[meta] = pos
+      p[meta + 2] = p[4]
+      pos = nx_decode(b, code, stack, pos)
+      if pos == 0
+        return false
+      end
+      p[meta + 1] = pos
+    end
+  end
+  code[0] = pos
+  return true
+end
+
+# Only the typed stream can request a branch. Calls 0 and 1 are the
+# checked index and buffer allocator, with application methods from 2.
+kernel def nx_target(code: Array(U32), at: U32): U32
+  target = code[at + 1]
+  if code[at] == 0xd
+    return code[target + 1]
+  end
+  return target
+end
+
+kernel def nx_reach(p: Mut(U32), code: Array(U32), level: U32): Unit
+  if level < 2
+    for i in 0...p[2]
+      p[nx_meta(i) + 3] = 1
+    end
+    return
+  end
+  queue = buffer(p[2], 0)
+  queue[0] = p[7]
+  p[nx_meta(p[7]) + 3] = 1
+  head = 0
+  count = 1
+  while head < count
+    meta = nx_meta(queue[head])
+    head = head + 1
+    at = p[meta]
+    while at < p[meta + 1]
+      if code[at] == 0x10 && code[at + 1] >= 2
+        callee = code[at + 1] - 2
+        mark = nx_meta(callee) + 3
+        if p[mark] == 0
+          p[mark] = 1
+          queue[count] = callee
+          count = count + 1
+        end
+      end
+      at = at + 2
+    end
+  end
+end

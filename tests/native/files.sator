@@ -1,0 +1,22 @@
+kernel def join(x: Array(U32), k: U32, y: Array(U32), reverse: Bool): Array(U32)
+  result = buffer(len(x) + len(y), k)
+  for i in 0...len(x)
+    result[i] = result[i] + x[select(reverse, len(x) - 1 - i, i)]
+  end
+  for i in 0...len(y)
+    result[len(x) + i] = result[len(x) + i] + y[i]
+  end
+  return result
+end
+
+kernel def length(a: Array(U32)): U32
+  return len(a)
+end
+
+kernel def empty(a: Array(U32)): Bool
+  return len(a) == 0
+end
+
+kernel def repeated(n: U32, initial: U32): Array(U32)
+  return buffer(n, initial)
+end

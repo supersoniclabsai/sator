@@ -1,0 +1,207 @@
+# Interpreter for the run command. Native builds use the instruction
+# selectors. No machine code or Wasm supplied by an input is executed.
+kernel def nx_values(input: Array(U32), start: U32, p: Array(U32), stack: Mut(U32)): Bool
+  at = start
+  if at == 0
+    at = input[0] + 1
+  end
+  f = signature(p[7])
+  for i in 0...p[f + 1]
+    if p[f + 5 + 2 * i] > 1 || at > input[0] || input[at] == 0
+      return false
+    end
+    x = 0
+    while at <= input[0] && input[at] != 0
+      d = input[at] - 48
+      if d > 9 || x > (0xffffffff - d) / 10
+        return false
+      end
+      x = x * 10 + d
+      at = at + 1
+    end
+    if p[f + 5 + 2 * i] == 1 && x > 1
+      return false
+    end
+    stack[i] = x
+    at = at + 1
+  end
+  return at == input[0] + 1
+end
+
+kernel def nx_binary(op: U32, a: U32, b: U32): U32
+  if op == 0x46
+    return select(a == b, 1, 0)
+  end
+  if op == 0x47
+    return select(a != b, 1, 0)
+  end
+  if op == 0x49
+    return select(a < b, 1, 0)
+  end
+  if op == 0x4b
+    return select(a > b, 1, 0)
+  end
+  if op == 0x4d
+    return select(a <= b, 1, 0)
+  end
+  if op == 0x4f
+    return select(a >= b, 1, 0)
+  end
+  if op == 0x6a
+    return a + b
+  end
+  if op == 0x6b
+    return a - b
+  end
+  if op == 0x6c
+    return a * b
+  end
+  if op == 0x6e
+    return a / b
+  end
+  if op == 0x70
+    return a % b
+  end
+  if op == 0x71
+    return a & b
+  end
+  if op == 0x72
+    return a | b
+  end
+  if op == 0x73
+    return a ^ b
+  end
+  if op == 0x74
+    return a << (b & 31)
+  end
+  if op == 0x77
+    return (a << (b & 31)) | (a >> ((0 - b) & 31))
+  end
+  return a >> (b & 31)
+end
+
+# Each activation places the local slots after the caller's operands.
+# Its arguments already occupy the first slots. Only the caller's method,
+# return position and frame base need to be saved separately.
+kernel def nx_run(input: Array(U32), start: U32, p: Array(U32), code: Array(U32)): Array(U32)
+  stack = buffer(262144, 0)
+  if !nx_values(input, start, p, stack) || p[signature(p[7]) + 2] == 4
+    return buffer(0, 0)
+  end
+  calls = buffer(49152, 0)
+  heap = buffer(1048576, 0)
+  allocated = 0
+  depth = 0
+  id = p[7]
+  base = 0
+  pc = p[nx_meta(id)]
+  top = p[nx_meta(id) + 2]
+  steps = 0
+  while steps < 100000000 && top < len(stack)
+    steps = steps + 1
+    op = code[pc]
+    arg = code[pc + 1]
+    pc = pc + 2
+    if op == 0
+      return buffer(0, 0)
+    end
+    if op == 0x20 || op == 0x41
+      stack[top] = select(op == 0x20, stack[base + arg], arg)
+      top = top + 1
+    end
+    if op == 0x21 || op == 0x1a
+      top = top - 1
+      if op == 0x21
+        stack[base + arg] = stack[top]
+      end
+    end
+    if op == 4 || op == 0xd
+      top = top - 1
+      if (stack[top] == 0) == (op == 4)
+        pc = nx_target(code, pc - 2)
+      end
+    end
+    if op == 5 || op == 0xc
+      pc = arg
+    end
+    if op == 0x10
+      if arg < 2
+        a = stack[top - 2]
+        b = stack[top - 1]
+        top = top - 1
+        if arg == 0
+          if b >= heap[a]
+            return buffer(0, 0)
+          end
+          stack[top - 1] = a + 1 + b
+        else
+          if a >= len(heap) - allocated
+            return buffer(0, 0)
+          end
+          heap[allocated] = a
+          stack[top - 1] = allocated
+          if b != 0
+            for i in 0...a
+              heap[allocated + i + 1] = b
+            end
+          end
+          allocated = allocated + 1 + a
+        end
+      else
+        if depth >= len(calls)
+          return buffer(0, 0)
+        end
+        calls[depth] = base
+        calls[depth + 1] = id
+        calls[depth + 2] = pc
+        depth = depth + 3
+        id = arg - 2
+        base = top - p[signature(id) + 1]
+        pc = p[nx_meta(id)]
+        top = base + p[nx_meta(id) + 2]
+      end
+    end
+    if op == 0xf
+      value = p[signature(id) + 2] != 5
+      if depth == 0
+        if !value
+          return buffer(1, 10)
+        end
+        out = buffer(16, 0)
+        decimal(out, stack[top - 1])
+        line(out)
+        return finish(out)
+      end
+      if value
+        stack[base] = stack[top - 1]
+      end
+      top = base + select(value, 1, 0)
+      depth = depth - 3
+      base = calls[depth]
+      id = calls[depth + 1]
+      pc = calls[depth + 2]
+    end
+    if op == 0x28
+      stack[top - 1] = heap[stack[top - 1]]
+    end
+    if op == 0x36
+      heap[stack[top - 2]] = stack[top - 1]
+      top = top - 2
+    end
+    if op == 0x1b
+      stack[top - 3] = select(stack[top - 1] != 0, stack[top - 3], stack[top - 2])
+      top = top - 2
+    end
+    if op == 0x45
+      stack[top - 1] = select(stack[top - 1] == 0, 1, 0)
+    end
+    if op >= 0x46
+      if (op == 0x6e || op == 0x70) && stack[top - 1] == 0
+        return buffer(0, 0)
+      end
+      stack[top - 2] = nx_binary(op, stack[top - 2], stack[top - 1])
+      top = top - 1
+    end
+  end
+  return buffer(0, 0)
+end

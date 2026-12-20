@@ -1,0 +1,154 @@
+# LC_MAIN uses the Darwin calling convention. Save all callee-saved registers
+# used by the runtime. s[4] and s[5] are calls to the generated entry, s[6]
+# the PC-relative address of the arena in the zero-filled data segment.
+kernel def arm_start(s: Mut(U32), out: Mut(U32)): Unit
+  arm_emit(s, out, 0xa9bf7bfd) # stp x29,x30,[sp,#-16]!
+  arm_emit(s, out, 0x910003fd) # mov x29,sp
+  arm_emit(s, out, 0xa9bf53f3) # stp x19,x20,[sp,#-16]!
+  arm_emit(s, out, 0xa9bf5bf5) # stp x21,x22,[sp,#-16]!
+  arm_emit(s, out, 0xa9bf63f7) # stp x23,x24,[sp,#-16]!
+  arm_emit(s, out, 0xa9bf6bf9) # stp x25,x26,[sp,#-16]!
+  arm_emit(s, out, 0xa9bf73fb) # stp x27,x28,[sp,#-16]!
+  s[6] = s[0]
+  arm_emit(s, out, 0) # adrp x19, __DATA
+  arm_emit(s, out, 0x52a00414) # mov w20,#0x200000
+  arm_emit(s, out, 0x52a0c015) # mov w21,#0x6000000
+  arm_emit(s, out, 0x8b150275) # add x21,x19,x21
+  arm_emit(s, out, 0x51000417) # sub w23,w0,#1
+  arm_emit(s, out, 0x91002038) # add x24,x1,#8
+end
+
+kernel def arm_finish(s: Mut(U32), out: Mut(U32)): Unit
+  arm_emit(s, out, 0xa8c173fb) # ldp x27,x28,[sp],#16
+  arm_emit(s, out, 0xa8c16bf9) # ldp x25,x26,[sp],#16
+  arm_emit(s, out, 0xa8c163f7) # ldp x23,x24,[sp],#16
+  arm_emit(s, out, 0xa8c15bf5) # ldp x21,x22,[sp],#16
+  arm_emit(s, out, 0xa8c153f3) # ldp x19,x20,[sp],#16
+  arm_emit(s, out, 0xa8c17bfd) # ldp x29,x30,[sp],#16
+  arm_emit(s, out, 0xd65f03c0) # ret
+end
+
+# Unsigned decimal CLI, matching the portable ELF writer. Reject a bad
+# argument or a failed write with status 2. Unit produces no bytes.
+kernel def arm_arguments(p: Array(U32), s: Mut(U32), out: Mut(U32)): Bool
+  f = signature(p[7])
+  lo = 0
+  hi = 0
+  for i in 0...p[f + 1]
+    kind = p[f + 5 + 2 * i]
+    if kind > 1
+      return false
+    end
+    if i < 32
+      lo = lo | (kind << i)
+    else
+      hi = hi | (kind << (i - 32))
+    end
+  end
+  if p[f + 2] == 4
+    return false
+  end
+  arm_number(s, out, 26, p[f + 1])
+  arm_number(s, out, 27, lo)
+  if hi != 0
+    arm_emit(s, out, 0xf2c0001b | ((hi & 65535) << 5))
+    arm_emit(s, out, 0xf2e0001b | ((hi >> 16) << 5))
+  end
+  arm_number(s, out, 28, p[f + 2])
+  arm_emit(s, out, 0x6b1a02ff) # cmp w23,w26
+  arm_emit(s, out, 0x540005c1) # b.ne Lfail
+  arm_emit(s, out, 0x52800019) # mov w25,#0
+  arm_emit(s, out, 0x5280014a) # mov w10,#10
+  arm_emit(s, out, 0x6b1a033f) # cmp w25,w26
+  arm_emit(s, out, 0x54000260) # b.eq Lcall
+  arm_emit(s, out, 0xf8797b0b) # ldr x11,[x24,x25,lsl #3]
+  arm_emit(s, out, 0xd2800009) # mov x9,#0
+  arm_emit(s, out, 0x38401561) # ldrb w1,[x11],#1
+  arm_emit(s, out, 0x5100c021) # sub w1,w1,#48
+  arm_emit(s, out, 0x7100243f) # cmp w1,#9
+  arm_emit(s, out, 0x54000488) # b.hi Lfail
+  arm_emit(s, out, 0x9b0a0529) # madd x9,x9,x10,x1
+  arm_emit(s, out, 0xd360fd22) # lsr x2,x9,#32
+  arm_emit(s, out, 0xb5000422) # cbnz x2,Lfail
+  arm_emit(s, out, 0x38401561) # ldrb w1,[x11],#1
+  arm_emit(s, out, 0x35ffff21) # cbnz w1,Ldigit
+  arm_emit(s, out, 0x9ad9276c) # lsr x12,x27,x25
+  arm_emit(s, out, 0x3600006c) # tbz x12,#0,Lpush
+  arm_emit(s, out, 0x7100053f) # cmp w9,#1
+  arm_emit(s, out, 0x54000368) # b.hi Lfail
+  arm_emit(s, out, 0xb80046a9) # str w9,[x21],#4
+  arm_emit(s, out, 0x11000739) # add w25,w25,#1
+  arm_emit(s, out, 0x17ffffed) # b Larg
+  s[4] = s[0]
+  arm_emit(s, out, 0) # bl entry
+  arm_emit(s, out, 0x7100179f) # cmp w28,#5
+  arm_emit(s, out, 0x54000260) # b.eq Lok
+  arm_emit(s, out, 0x5280014a) # mov w10,#10
+  arm_emit(s, out, 0x910042a1) # add x1,x21,#16
+  arm_emit(s, out, 0x381ffc2a) # strb w10,[x1,#-1]!
+  arm_emit(s, out, 0x52800022) # mov w2,#1
+  arm_emit(s, out, 0x1aca0809) # udiv w9,w0,w10
+  arm_emit(s, out, 0x1b0a812b) # msub w11,w9,w10,w0
+  arm_emit(s, out, 0x1100c16b) # add w11,w11,#48
+  arm_emit(s, out, 0x381ffc2b) # strb w11,[x1,#-1]!
+  arm_emit(s, out, 0x2a0903e0) # mov w0,w9
+  arm_emit(s, out, 0x11000442) # add w2,w2,#1
+  arm_emit(s, out, 0x35ffff40) # cbnz w0,Ldecimal
+  arm_emit(s, out, 0x2a0203e9) # mov w9,w2
+  arm_emit(s, out, 0x52800020) # mov w0,#1
+  arm_emit(s, out, 0xd2800090) # mov x16,#4
+  arm_emit(s, out, 0xd4001001) # svc #0x80
+  arm_emit(s, out, 0x540000a2) # b.cs Lfail
+  arm_emit(s, out, 0x6b09001f) # cmp w0,w9
+  arm_emit(s, out, 0x54000061) # b.ne Lfail
+  arm_emit(s, out, 0x52800000) # mov w0,#0
+  arm_emit(s, out, 0x14000002) # b Ldone
+  arm_emit(s, out, 0x52800040) # mov w0,#2
+  return true
+end
+
+kernel def arm_image(p: Array(U32), code: Array(U32), level: U32, compiler: Bool): Array(U32)
+  out = buffer(524288, 0)
+  s = buffer(256, 0)
+  s[0] = 256
+  s[1] = level
+  arm_start(s, out)
+  if compiler
+    f = signature(p[7])
+    if p[f + 1] != 1 || p[f + 2] != 4 || p[f + 5] != 2
+      return buffer(0, 0)
+    end
+    arm_files(s, out)
+  else
+    if !arm_arguments(p, s, out)
+      return buffer(0, 0)
+    end
+  end
+  arm_finish(s, out)
+  target = arm_methods(p, code, s, out)
+  return arm_package(s, out, target)
+end
+
+kernel def arm_package(s: Mut(U32), out: Mut(U32), target: U32): Array(U32)
+  used = s[0]
+  size = apple_text_size(used)
+  if target == 0 || size + 32 + apple_signature_size(size + 32) > len(out) * 4
+    return buffer(0, 0)
+  end
+  out[s[4]] = arm_branch(0x94000000, s[4], target)
+  if s[5] != 0
+    out[s[5]] = arm_branch(0x94000000, s[5], target)
+  end
+  pages = (size >> 12) - (s[6] >> 10)
+  out[s[6]] = 0x90000013 | ((pages & 3) << 29) | ((pages >> 2) << 5)
+  n = apple_executable(out, s, used, 256)
+  return apple_bytes(out, n)
+end
+
+kernel def apple_bytes(out: Array(U32), n: U32): Array(U32)
+  file = buffer(n, 0)
+  for i in 0...n
+    file[i] = (out[i >> 2] >> (8 * (i & 3))) & 255
+  end
+  return file
+end

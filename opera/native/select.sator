@@ -1,0 +1,170 @@
+# Select leaf instructions before linear scan. The transformed records are
+# private to the object writers. Only registers that the new instruction
+# still consumes participate in liveness. The original MIR remains intact.
+# 18 uses one operand and an immediate, 19 two and a shift, 20 is MADD,
+# 21 saturates on carry, 22 conditionally increments, 23 inserts a bit
+# field and masks the visible part.
+kernel def nx_carry(m: Array(U32), out: Mut(U32), pos: U32): Unit
+  condition = m[pos + 1]
+  yes = m[pos + 2]
+  no = m[pos + 3]
+  if condition < m[1] || yes < m[1] || no < m[1]
+    return
+  end
+  cmp = nx_at(m, condition)
+  maximum = nx_at(m, yes)
+  sum = nx_at(m, no)
+  if m[maximum] != 0 || m[maximum + 1] != 0xffffffff || m[sum] != 3
+    return
+  end
+  a = m[sum + 1]
+  b = m[sum + 2]
+  if (m[cmp] == 11 && m[cmp + 1] == no && (m[cmp + 2] == a || m[cmp + 2] == b)) || (m[cmp] == 13 && m[cmp + 2] == no && (m[cmp + 1] == a || m[cmp + 1] == b))
+    out[pos] = 21
+    out[pos + 1] = a
+    out[pos + 2] = b
+    out[pos + 3] = 0
+  end
+end
+
+# The 32-bit logical immediate is a rotated run of ones, repeated with
+# period 2, 4, 8, 16 or 32. Reject zero, all ones and disjoint runs.
+kernel def arm_mask(x: U32): U32
+  if x == 0 || x == 0xffffffff
+    return 0
+  end
+  width = 32
+  while width > 2 && nx_shift_value(17, x, width >> 1) == x
+    width = width >> 1
+  end
+  start = 0
+  while start < width && (((x >> start) & 1) == 0 || ((x >> ((start - 1) & 31)) & 1) != 0)
+    start = start + 1
+  end
+  pattern = nx_shift_value(17, x, (32 - start) & 31) & (0xffffffff >> (32 - width))
+  if pattern == 0 || (pattern & (pattern + 1)) != 0
+    return 0
+  end
+  ones = 0
+  while pattern != 0
+    pattern = pattern >> 1
+    ones = ones + 1
+  end
+  imms = ((0 - 2 * width) & 63) | (ones - 1)
+  return 0x12000000 | (((width - start) & (width - 1)) << 16) | (imms << 10)
+end
+
+kernel def arm_leaf_imm(tag: U32, n: U32): U32
+  if tag == 3 || tag == 4
+    if n < 4096 || (n < 0x1000000 && (n & 4095) == 0)
+      return select(tag == 3, 0x11000000, 0x51000000) | select(n < 4096, n << 10, 0x400000 | (n >> 2))
+    end
+  end
+  if tag >= 6 && tag <= 8
+    base = arm_mask(n)
+    if base != 0
+      return base | ((tag - 6) << 29)
+    end
+  end
+  return 0
+end
+
+kernel def arm_fused(m: Array(U32), out: Mut(U32), pos: U32, a: U32, b: U32): Bool
+  if b < m[1]
+    if m[pos] == 3 && m[5 + m[0] + b] == 1
+      out[pos] = 22
+      out[pos + 1] = a
+      out[pos + 2] = b
+      return true
+    end
+    return false
+  end
+  at = nx_at(m, b)
+  tag = m[pos]
+  if tag == 3 && m[at] == 5
+    out[pos] = 20
+    out[pos + 1] = m[at + 1]
+    out[pos + 2] = m[at + 2]
+    out[pos + 3] = a
+    return true
+  end
+  if tag != 5 && tag >= 3 && tag <= 8 && (m[at] == 15 || m[at] == 16)
+    out[pos] = 19
+    out[pos + 1] = a
+    out[pos + 2] = m[at + 1]
+    out[pos + 3] = arm_math(nx_opcode(tag)) | (m[at + 2] << 10) | select(m[at] == 16, 0x400000, 0)
+    return true
+  end
+  return false
+end
+
+# (v | (v << k)) & mask, with v = x & keep. BFI copies the low
+# k bits of x unchanged and shifts x into the rest. Prove that no bit
+# that is dropped or exposed by the substitution can reach the result.
+kernel def arm_insert(m: Array(U32), out: Mut(U32), pos: U32, id: U32, mask: U32): Unit
+  if id < m[1]
+    return
+  end
+  join = nx_at(m, id)
+  if m[join] != 7 || m[join + 1] < m[1] || m[join + 2] < m[1]
+    return
+  end
+  val = nx_at(m, m[join + 1])
+  sh = nx_at(m, m[join + 2])
+  if m[val] != 6 || m[sh] != 15 || m[sh + 1] != m[join + 1] || m[val + 2] < m[1]
+    return
+  end
+  literal = nx_at(m, m[val + 2])
+  k = m[sh + 2]
+  if m[literal] != 0 || k == 0 || k > 31
+    return
+  end
+  keep = m[literal + 1]
+  if (mask & (keep ^ ((1 << k) - 1))) == 0 && ((mask >> k) & keep) == (mask >> k)
+    out[pos] = 23
+    out[pos + 1] = m[val + 1]
+    out[pos + 2] = 0x33000000 | ((32 - k) << 16) | ((31 - k) << 10)
+  end
+end
+
+kernel def nx_selected(m: Array(U32), level: U32, arm: Bool): Array(U32)
+  out = buffer(len(m), 0)
+  for i in 0...len(m)
+    out[i] = m[i]
+  end
+  if level < 2
+    return out
+  end
+  for i in m[1]...m[1] + m[2]
+    at = nx_at(m, i)
+    tag = m[at]
+    a = m[at + 1]
+    b = m[at + 2]
+    if tag >= 3 && tag <= 14 && b >= m[1]
+      other = nx_at(m, b)
+      if m[other] < 2
+        value = m[other + 1]
+        inst = select(arm, arm_leaf_imm(tag, value), tag)
+        if inst != 0
+          out[at] = 18
+          out[at + 2] = value
+          out[at + 3] = inst
+          if arm && tag == 6 && level == 3
+            arm_insert(m, out, at, a, value)
+          end
+        end
+      end
+    end
+    if level == 3 && out[at] == tag
+      if tag == 2
+        nx_carry(m, out, at)
+      end
+      if arm && tag >= 3 && tag <= 8
+        if !arm_fused(m, out, at, a, b) && nx_commutes(tag)
+          arm_fused(m, out, at, b, a)
+        end
+      end
+    end
+  end
+  return out
+end

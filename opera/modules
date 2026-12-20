@@ -1,0 +1,31 @@
+# Ordered modules and function renames common to the Python and Cargo hosts.
+core compiler compile=kernel_wasm
+core wasm compile=scalar_wasm
+core scalar
+core float
+device linux put=elf_put digit=elf_digit finish=elf_finish startup=elf_startup condition=elf_condition instruction=elf_instruction compile=scalar_elf
+device text put=device_put
+device verilog put=device_put width=rtl_width compile=scalar_rtl
+device ptx put=device_put header=ptx_header opcode=ptx_opcode predicate=ptx_predicate compile=scalar_ptx
+device rtl64 put=device_put compile=fp_rtl
+device ptx64 put=device_put signature=ptx_signature compile=fp_ptx
+device elf64 put=device_put
+# Text included directly in the autonomous compiler.
+template sw_arguments swift/Arguments.swift
+template sw_command swift/Command.swift
+template sw_files swift/Files.swift
+template sw_memory swift/Memory.swift
+template nx_fpu64 fpu64.v
+template nx_rtl64 rtl64.v
+template sw_binary64 swift/Binary64.swift
+template c_arguments c/arguments.c
+template c_memory c/memory.c
+template c_files c/files.c
+template nx_io_runtime runtime/arrays.sator
+template c_binary64 c/binary64.c
+template c_input64 c/input64.c
+template nx_usage runtime/usage.txt
+template nx_ptx_memory runtime/memory.ptx
+template nx_ptx_arena runtime/arena.ptx
+template nx_rtl_ports runtime/ports.v
+template nx_rtl_kernel runtime/kernel.v

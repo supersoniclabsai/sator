@@ -1,0 +1,269 @@
+# Integer binary64 for run, which must also work in the small U32 kernel
+# dialect. A pair is low word then high word. For arithmetic the hidden
+# bit is at position 55, leaving guard, round and sticky bits below it.
+# Add 5119 to unbiased exponents so all intermediate exponents fit U32.
+kernel def sf_put(v: Mut(U32), at: U32, lo: U32, hi: U32): Unit
+  v[at] = lo
+  v[at + 1] = hi
+end
+
+kernel def sf_less(a: U32, ah: U32, b: U32, bh: U32): Bool
+  return ah < bh || (ah == bh && a < b)
+end
+
+kernel def sf_nan(lo: U32, hi: U32): Bool
+  return sf_less(0, 0x7ff00000, lo, hi & 0x7fffffff)
+end
+
+kernel def sf_compare(op: U32, a: U32, ah: U32, b: U32, bh: U32): U32
+  if sf_nan(a, ah) || sf_nan(b, bh)
+    return select(op == 0x62, 1, 0)
+  end
+  same = (a == b && ah == bh) || ((a | b) == 0 && ((ah | bh) << 1) == 0)
+  if op <= 0x62
+    return select(same == (op == 0x61), 1, 0)
+  end
+  if same
+    return select(op >= 0x65, 1, 0)
+  end
+  smaller = sf_less(a, ah, b, bh)
+  if ((ah ^ bh) >> 31) != 0
+    smaller = (ah >> 31) == 1
+  else
+    if ah >= 0x80000000
+      smaller = !smaller
+    end
+  end
+  return select(smaller == ((op & 1) == 1), 1, 0)
+end
+
+kernel def sf_round(v: Mut(U32), at: U32, sign: U32, e: U32, lo: U32, hi: U32): Unit
+  if (lo | hi) == 0
+    sf_put(v, at, 0, 0)
+    return
+  end
+  if hi >= 0x1000000
+    lo = (lo >> 1) | (lo & 1) | (hi << 31)
+    hi = hi >> 1
+    e = e + 1
+  end
+  if e < 4044
+    sf_put(v, at, 0, sign)
+    return
+  end
+  while e < 4097
+    lo = (lo >> 1) | (lo & 1) | (hi << 31)
+    hi = hi >> 1
+    e = e + 1
+  end
+  while e > 4097 && hi < 0x800000
+    hi = (hi << 1) | (lo >> 31)
+    lo = lo << 1
+    e = e - 1
+  end
+  if (lo & 4) != 0 && (lo & 11) != 0
+    lo = lo + 8
+    hi = hi + select(lo < 8, 1, 0)
+  end
+  lo = (lo >> 3) | (hi << 29)
+  hi = hi >> 3
+  if hi >= 0x200000
+    e = e + 1
+  end
+  if e >= 6143
+    sf_put(v, at, 0, sign | 0x7ff00000)
+    return
+  end
+  biased = select(hi < 0x100000, 0, e - 4096)
+  sf_put(v, at, lo, sign | (biased << 20) | (hi & 0xfffff))
+end
+
+kernel def sf_sum(v: Mut(U32), at: U32, a: U32, ah: U32, b: U32, bh: U32): Unit
+  if sf_less(a, ah & 0x7fffffff, b, bh & 0x7fffffff)
+    t = a
+    a = b
+    b = t
+    t = ah
+    ah = bh
+    bh = t
+  end
+  sign = ah & 0x80000000
+  subtract = ((ah ^ bh) >> 31) != 0
+  ah = ah & 0x7fffffff
+  bh = bh & 0x7fffffff
+  if sf_nan(a, ah) || (bh == 0x7ff00000 && subtract)
+    sf_put(v, at, 0, 0x7ff80000)
+    return
+  end
+  if ah == 0x7ff00000 || (bh | b) == 0
+    if (ah | a) == 0 && subtract
+      sign = 0
+    end
+    sf_put(v, at, a, ah | sign)
+    return
+  end
+  e = ah >> 20
+  f = bh >> 20
+  ah = (((ah & 0xfffff) | select(e == 0, 0, 0x100000)) << 3) | (a >> 29)
+  bh = (((bh & 0xfffff) | select(f == 0, 0, 0x100000)) << 3) | (b >> 29)
+  a = a << 3
+  b = b << 3
+  e = select(e == 0, 1, e)
+  f = select(f == 0, 1, f)
+  if e - f >= 56
+    bh = 0
+    b = 1
+  else
+    while f < e
+      b = (b >> 1) | (b & 1) | (bh << 31)
+      bh = bh >> 1
+      f = f + 1
+    end
+  end
+  if subtract
+    ah = ah - bh - select(a < b, 1, 0)
+    a = a - b
+  else
+    a = a + b
+    ah = ah + bh + select(a < b, 1, 0)
+  end
+  sf_round(v, at, sign, e + 4096, a, ah)
+end
+
+# Accumulate the exact product, shifting out low bits into sticky. All
+# addends have three low zeros, so the jammed bit cannot create a carry.
+kernel def sf_mul(v: Mut(U32), at: U32, sign: U32, e: U32, a: U32, ah: U32, b: U32, bh: U32): Unit
+  q = 0
+  h = 0
+  for i in 0...53
+    q = (q >> 1) | (q & 1) | (h << 31)
+    h = h >> 1
+    if (b & 8) != 0
+      q = q + a
+      h = h + ah + select(q < a, 1, 0)
+    end
+    b = (b >> 1) | (bh << 31)
+    bh = bh >> 1
+  end
+  sf_round(v, at, sign, e, q, h)
+end
+
+# Binary long division and digit-by-digit square root. Each iteration
+# produces one quotient bit, and the final remainder contributes sticky.
+kernel def sf_quotient(v: Mut(U32), at: U32, sign: U32, e: U32, a: U32, ah: U32, b: U32, bh: U32, root: Bool): Unit
+  q = 0
+  h = 0
+  x = 0
+  y = 0
+  if root
+    shift = 7 + ((e ^ 1) & 1)
+    y = (ah << shift) | (a >> (32 - shift))
+    x = a << shift
+    a = 0
+    ah = 0
+    e = (e + 5119) >> 1
+  else
+    if sf_less(a, ah, b, bh)
+      e = e - 1
+      ah = (ah << 1) | (a >> 31)
+      a = a << 1
+    end
+  end
+  for i in 0...56
+    if root
+      bh = (h << 2) | (q >> 30)
+      b = (q << 2) | 1
+      ah = (ah << 2) | (a >> 30)
+      a = (a << 2) | (y >> 30)
+      y = (y << 2) | (x >> 30)
+      x = x << 2
+    end
+    h = (h << 1) | (q >> 31)
+    q = q << 1
+    if !sf_less(a, ah, b, bh)
+      q = q | 1
+      ah = ah - bh - select(a < b, 1, 0)
+      a = a - b
+    end
+    if !root
+      ah = (ah << 1) | (a >> 31)
+      a = a << 1
+    end
+  end
+  sf_round(v, at, sign, e, q | select((a | ah) == 0, 0, 1), h)
+end
+
+kernel def sf_product(v: Mut(U32), at: U32, op: U32, a: U32, ah: U32, b: U32, bh: U32): Unit
+  root = op == 0x9f
+  div = op == 0xa3
+  if root
+    if (a | (ah << 1)) == 0 || (ah == 0x7ff00000 && a == 0)
+      sf_put(v, at, a, ah)
+      return
+    end
+    if ah >= 0x80000000
+      sf_put(v, at, 0, 0x7ff80000)
+      return
+    end
+    b = 0
+    bh = 0x3ff00000
+  end
+  sign = (ah ^ bh) & 0x80000000
+  ah = ah & 0x7fffffff
+  bh = bh & 0x7fffffff
+  zx = (a | ah) == 0
+  zy = (b | bh) == 0
+  ix = ah == 0x7ff00000
+  iy = bh == 0x7ff00000
+  if sf_nan(a, ah) || sf_nan(b, bh) || (div && ((ix && iy) || (zx && zy))) || (!div && ((ix && zy) || (iy && zx)))
+    sf_put(v, at, 0, 0x7ff80000)
+    return
+  end
+  if ix || select(div, zy, iy)
+    sf_put(v, at, 0, sign | 0x7ff00000)
+    return
+  end
+  if zx || select(div, iy, zy)
+    sf_put(v, at, 0, sign)
+    return
+  end
+  e = ah >> 20
+  f = bh >> 20
+  ah = (((ah & 0xfffff) | select(e == 0, 0, 0x100000)) << 3) | (a >> 29)
+  bh = (((bh & 0xfffff) | select(f == 0, 0, 0x100000)) << 3) | (b >> 29)
+  a = a << 3
+  b = b << 3
+  e = 4096 + select(e == 0, 1, e)
+  f = 4096 + select(f == 0, 1, f)
+  while ah < 0x800000
+    ah = (ah << 1) | (a >> 31)
+    a = a << 1
+    e = e - 1
+  end
+  while bh < 0x800000
+    bh = (bh << 1) | (b >> 31)
+    b = b << 1
+    f = f - 1
+  end
+  if op == 0xa2
+    sf_mul(v, at, sign, e + f - 5119, a, ah, b, bh)
+  else
+    sf_quotient(v, at, sign, e + 5119 - f, a, ah, b, bh, root)
+  end
+end
+
+kernel def sf_word(lo: U32, hi: U32): U32
+  e = hi >> 20
+  if e < 1023 || e >= 2048 || sf_nan(lo, hi)
+    return 0
+  end
+  if e >= 1055
+    return 0xffffffff
+  end
+  hi = (hi & 0xfffff) | 0x100000
+  shift = 1075 - e
+  if shift >= 32
+    return hi >> (shift - 32)
+  end
+  return (hi << (32 - shift)) | (lo >> shift)
+end

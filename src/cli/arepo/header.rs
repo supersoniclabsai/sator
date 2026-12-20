@@ -68,6 +68,8 @@ fn directive(plan: &mut Plan, key: &str, value: &str) -> Result<()> {
                     | "windows-x64"
                     | "macos-x64"
                     | "macos-arm64"
+                    | "swift"
+                    | "c"
                     | "wasm"
                     | "cuda"
             ) {
@@ -87,11 +89,7 @@ fn directive(plan: &mut Plan, key: &str, value: &str) -> Result<()> {
         "link" => plan.links.push(quoted(value)?.to_owned()),
         "contract" => plan.contracts.push(quoted(value)?.to_owned()),
         "verify" if value.is_empty() => plan.verify = true,
-        "optimize" => {
-            plan.no_opt = !value
-                .parse::<bool>()
-                .map_err(|_| "expected true or false")?
-        }
+        "optimize" => plan.optimization = super::Optimization::parse(value)?,
         "steps" => plan.steps = Some(count(value)?),
         "nodes" => plan.nodes = Some(count(value)?),
         "workers" => plan.workers = Some(count(value)?),

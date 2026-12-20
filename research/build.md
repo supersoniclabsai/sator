@@ -10,6 +10,14 @@ Choose stable output names below a build directory alongside the root. Restrict 
 
 [Build.lean](../proof/Build.lean) checks stable plan composition, default product selection, all-or-failure validation and publication in a pure model. Directory races, target file systems and the implementations of external tools require separate review.
 
+## Optimization and native products
+
+The default level is `-O1`. A build block accepts `optimize false`, `optimize true` or a decimal level from `0` through `3`. The two Boolean forms select levels zero and one. An explicit CLI level takes precedence over the manifest and the last CLI flag wins. `--no-opt` is equivalent to `-O0`. The metadata command reports `optimization_level` and retains the Boolean `optimize` field.
+
+The standalone [OPERA driver](../opera/native/driver.sator) applies these levels during scalar optimization, instruction selection and kernel reachability analysis. The effect depends on the target. Verification, proof products and contracts retain the checked translations and reject higher levels. A level alone never requests a proof.
+
+Use `target :macos_arm64` for an ARM64 Mach-O executable or object. With `target :swift` or `target :c`, the binary product is source with a `.swift` or `.c` extension and its own command-line entry. The library product emits the same language with a C ABI entry and no command-line driver. These source products require a matching language compiler before use. Choose one product per destination. The Cargo host continues to own manifest resolution, installation, contracts and external linking. A self-hosted executable takes source paths and an explicit output path.
+
 ## Kernel products
 
 Kernel Rust output is host source. Reject an explicit CUDA or Wasm target for this product before writing a file or printing source. This includes a target inherited from a manifest. In a host build, `emit :wasm, :rust` requests a Wasm module and host Rust separately. Each product receives its own options, so the order of those requests does not change either target.

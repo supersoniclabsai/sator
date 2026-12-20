@@ -1,0 +1,40 @@
+kernel def fill(a: Mut(U32), bias: U32): Unit
+  for i in 0...len(a)
+    j = 0
+    while j < i
+      a[i] = a[i] + bias + j
+      j = j + 1
+    end
+  end
+end
+
+kernel def main(n: U32, bias: U32): U32
+  a = buffer(n, 7)
+  fill(a, bias)
+  x = 0
+  for i in 0...n
+    x = x + a[i]
+  end
+  return x
+end
+
+kernel def lazy(n: U32): U32
+  a = buffer(n, 31)
+  if (n == 0 || a[0] == 31) && !(n != 0 && (19 / n) > 19)
+    return select(n == 0, 17, a[n - 1] + 32 % n)
+  end
+  return 1 / 0
+end
+
+kernel def index(n: U32): U32
+  a = buffer(2, 42)
+  return a[n]
+end
+
+kernel def divide(n: U32): U32
+  return 84 / n
+end
+
+kernel def powers(x: U32, y: U32): U32
+  return ((x / 8) ^ (x % 16) ^ (y * 64)) + (x >> 17) + (x << 8)
+end

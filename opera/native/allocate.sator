@@ -1,0 +1,88 @@
+# Shift counts and rotation counts are immediate fields, not SSA IDs.
+kernel def nx_arity(tag: U32): U32
+  if tag < 2
+    return 0
+  end
+  return select(tag == 2 || tag == 20, 3, select((tag >= 15 && tag <= 18) || tag == 23, 1, 2))
+end
+
+# A leaf has no calls. Map its inputs to the argument registers of the ABI
+# and reuse the register of an operand at its last use. Virtual registers
+# 0..30 are caller saved, 31 means unused, and 32+i is stack slot i.
+# The last word is the number of spill slots. Reverse liveness also drops
+# unused pure scalar computations. No loads, calls or traps exist in this IR.
+kernel def nx_locations(mir: Array(U32), level: U32, params: U32, regs: U32): Array(U32)
+  n = mir[1]
+  base = 5 + mir[0] + n
+  total = n + mir[2]
+  loc = buffer(total + 1, 31)
+  if level == 0
+    for i in 0...total
+      loc[i] = 32 + i
+    end
+    loc[total] = total
+    return loc
+  end
+  last = buffer(total, 0)
+  last[mir[3]] = total
+  i = total
+  while i > n
+    i = i - 1
+    pos = base + (i - n) * 4
+    if last[i] != 0 && mir[pos] >= 2
+      for j in 1...1 + nx_arity(mir[pos])
+        v = mir[pos + j]
+        if last[v] == 0
+          last[v] = i
+        end
+      end
+    end
+  end
+  busy = buffer(32 + total, 0)
+  high = 32
+  for j in 0...total
+    if last[j] != 0
+      r = j
+      if j >= params || j >= n
+        r = 0
+        while r < regs && busy[r] > j
+          r = r + 1
+        end
+        if r == regs
+          r = 32
+          while r < high && busy[r] > j
+            r = r + 1
+          end
+          if r == high
+            high = high + 1
+          end
+        end
+      end
+      loc[j] = r
+      busy[r] = last[j]
+    end
+  end
+  loc[total] = high - 32
+  return loc
+end
+
+# Each native object exposes a C symbol and a type-sensitive SATOR alias.
+# Only Mach-O prefixes external symbols with an additional underscore.
+kernel def nx_symbol(out: Mut(U32), mir: Array(U32), typed: Bool, apple: Bool): Unit
+  if apple
+    text(out, "_")
+  end
+  if typed
+    text(out, "stl_")
+    text(out, select(mir[4] == 1, "b", "u"))
+    for i in 0...mir[1]
+      text(out, select(mir[5 + mir[0] + i] == 1, "b", "u"))
+    end
+    text(out, "_")
+  else
+    text(out, "st_")
+  end
+  for i in 0...mir[0]
+    device_put(out, mir[5 + i])
+  end
+end

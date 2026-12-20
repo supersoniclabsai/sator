@@ -1,0 +1,57 @@
+# AArch64 instruction words. The encoder uses word indices for branch relocations
+# and scaled element offsets for unsigned load and store instructions.
+kernel def arm_rrr(base: U32, rd: U32, rn: U32, rm: U32): U32
+  return base | (rm << 16) | (rn << 5) | rd
+end
+
+kernel def arm_mov_low(rd: U32, x: U32): U32
+  return 0x52800000 | ((x & 65535) << 5) | rd
+end
+
+kernel def arm_mov_high(rd: U32, x: U32): U32
+  return 0x72a00000 | ((x >> 16) << 5) | rd
+end
+
+kernel def arm_low_bits(rd: U32, rn: U32, width: U32): U32
+  return 0x53000000 | ((width - 1) << 10) | (rn << 5) | rd
+end
+
+kernel def arm_load32(rd: U32, rn: U32, index: U32): U32
+  return 0xb9400000 | (index << 10) | (rn << 5) | rd
+end
+
+kernel def arm_store32(rd: U32, rn: U32, index: U32): U32
+  return 0xb9000000 | (index << 10) | (rn << 5) | rd
+end
+
+kernel def arm_cmp(rn: U32, rm: U32): U32
+  return 0x6b00001f | (rm << 16) | (rn << 5)
+end
+
+kernel def arm_cset(rd: U32, condition: U32): U32
+  return 0x1a9f07e0 | ((condition ^ 1) << 12) | rd
+end
+
+kernel def arm_select(rd: U32, rn: U32, rm: U32, condition: U32): U32
+  return arm_rrr(0x1a800000 | (condition << 12), rd, rn, rm)
+end
+
+kernel def arm_remainder(rd: U32, dividend: U32, divisor: U32, quotient: U32): U32
+  return arm_rrr(0x1b008000 | (dividend << 10), rd, quotient, divisor)
+end
+
+kernel def arm_reachable(at: U32, target: U32): Bool
+  return target - at + 0x2000000 < 0x4000000
+end
+
+kernel def arm_branch(base: U32, at: U32, target: U32): U32
+  return base | ((target - at) & 0x3ffffff)
+end
+
+kernel def arm_near(at: U32, target: U32): Bool
+  return target - at + 0x40000 < 0x80000
+end
+
+kernel def arm_conditional(base: U32, at: U32, target: U32): U32
+  return base | (((target - at) & 0x7ffff) << 5)
+end

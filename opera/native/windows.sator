@@ -1,0 +1,110 @@
+# PE32+ console image, two sections. Image base 0x140000000, 4 KiB pages,
+# 512-byte file alignment. All text uses RIP-relative references to the IAT.
+kernel def win_import(out: Mut(U32), i: U32): Unit
+  if i == 0
+    triple(out, "Virt", "ualA", "lloc")
+  end
+  if i == 1
+    triple(out, "GetC", "omma", "ndLi")
+    text(out, "neW")
+  end
+  if i == 2
+    triple(out, "Wide", "Char", "ToMu")
+    pair(out, "ltiB", "yte")
+  end
+  if i == 3
+    triple(out, "GetS", "tdHa", "ndle")
+  end
+  if i == 4
+    triple(out, "Crea", "teFi", "leW")
+  end
+  if i == 5
+    pair(out, "Read", "File")
+  end
+  if i == 6
+    triple(out, "Writ", "eFil", "e")
+  end
+  if i == 7
+    triple(out, "Clos", "eHan", "dle")
+  end
+  if i == 8
+    triple(out, "Exit", "Proc", "ess")
+  end
+  if i == 10
+    triple(out, "Comm", "andL", "ineT")
+    pair(out, "oArg", "vW")
+  end
+end
+
+kernel def win_table(out: Mut(U32), base: U32, rva: U32): Unit
+  # Import descriptors, name tables and corresponding address tables.
+  for i in 0...2
+    at = base + i * 20
+    x_patch(out, at, rva + 64 + 80 * i)
+    x_patch(out, at + 12, rva + 288 + 16 * i)
+    x_patch(out, at + 16, rva + 192 + 80 * i)
+  end
+  out[0] = base + 288
+  triple(out, "kern", "el32", ".dll")
+  out[0] = base + 304
+  triple(out, "shel", "l32.", "dll")
+  at = base + 320
+  for i in 0...11
+    if i != 9
+      x_patch(out, base + 64 + 8 * i, rva + at - base)
+      x_patch(out, base + 192 + 8 * i, rva + at - base)
+      out[0] = at + 2
+      win_import(out, i)
+      at = (out[0] + 2) & 0xfffffffe
+    end
+  end
+  # Empty base relocation block with two IMAGE_REL_BASED_ABSOLUTE slots.
+  x_patch(out, base + 512, 4096)
+  x_patch(out, base + 516, 12)
+end
+
+kernel def win_image(out: Mut(U32), iat: U32): Unit
+  size = out[0] - 512
+  pad = (size + 511) & 0xfffffe00
+  page = (size + 4095) & 0xfffff000
+  data = 4096 + page
+  x_disp(out, iat, 512 + page + 192)
+  x_patch16(out, 0, 0x5a4d)
+  x_patch(out, 60, 128)
+  x_patch(out, 128, 0x4550)
+  x_patch(out, 132, 0x28664)
+  x_patch(out, 148, 0x2200f0)
+  x_patch(out, 152, 0x1020b)
+  x_patch(out, 156, pad)
+  x_patch(out, 160, 1024)
+  x_patch(out, 168, 4096)
+  x_patch(out, 172, 4096)
+  x_patch(out, 176, 0x40000000)
+  x_patch(out, 180, 1)
+  x_patch(out, 184, 4096)
+  x_patch(out, 188, 512)
+  x_patch(out, 192, 6)
+  x_patch(out, 200, 6)
+  x_patch(out, 208, data + 4096)
+  x_patch(out, 212, 512)
+  x_patch(out, 220, 0x1600003)
+  x_patch(out, 224, 0x800000)
+  x_patch(out, 232, 4096)
+  x_patch(out, 240, 0x100000)
+  x_patch(out, 248, 4096)
+  x_patch(out, 260, 16)
+  x_patch(out, 272, data)
+  x_patch(out, 276, 60)
+  x_patch(out, 304, data + 512)
+  x_patch(out, 308, 12)
+  x_patch(out, 360, data + 192)
+  x_patch(out, 364, 96)
+  x_coff_section(out, 392, ".tex", "t", 512, pad, 0x60000020)
+  x_patch(out, 400, size)
+  x_patch(out, 404, 4096)
+  x_coff_section(out, 432, ".ida", "ta", 512 + pad, 1024, 0xc0000040)
+  x_patch(out, 440, 1024)
+  x_patch(out, 444, data)
+  win_table(out, 512 + pad, data)
+  out[0] = 512 + pad + 1024
+end
