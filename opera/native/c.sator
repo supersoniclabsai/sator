@@ -115,37 +115,31 @@ kernel def c_program(src: Array(U32), p: Array(U32), out: Mut(U32), library: Boo
   triple(out, " arg", "c,ch", "ar *")
   pair(out, "*arg", "v){")
   line(out)
-  triple(out, "(voi", "d)ar", "gv;")
-  triple(out, "(voi", "d)op", "_arg")
-  pair(out, "umen", "t;")
+  triple(out, "W ar", "gs[6", "4];")
+  line(out)
+  triple(out, "op_a", "rgum", "ents")
+  triple(out, "(arg", "c,ar", "gv,a")
+  text(out, "rgs,")
+  decimal(out, n)
+  text(out, ",")
+  decimal(out, nx_mask(p, 0))
+  text(out, "u,")
+  decimal(out, nx_mask(p, 32))
+  text(out, "u);")
+  line(out)
   triple(out, "(voi", "d)op", "_res")
   text(out, "ult;")
-  line(out)
-  triple(out, "if(a", "rgc!", "=")
-  decimal(out, n + 1)
-  triple(out, ")ret", "urn ", "2;")
   line(out)
   if value
     triple(out, "retu", "rn o", "p_re")
     pair(out, "sult", "(")
   end
   sw_public(src, out)
-  text(out, "(")
-  for i in 0...n
-    if i != 0
-      text(out, ",")
-    end
-    triple(out, "op_a", "rgum", "ent(")
-    pair(out, "argv", "[")
-    decimal(out, i + 1)
-    text(out, "],")
-    decimal(out, select(p[f + 5 + i * 2] == 1, 1, 0xffffffff))
-    text(out, "u)")
-  end
+  sw_args(out, n, 0, 3)
   if value
-    text(out, "));")
+    text(out, ");")
   else
-    triple(out, ");re", "turn", " 0;")
+    triple(out, ";ret", "urn ", "0;")
   end
   line(out)
   text(out, "}")
@@ -157,6 +151,9 @@ kernel def c_source(src: Array(U32), p: Array(U32), code: Array(U32), command: U
   out = buffer(1572864, 0)
   stack = buffer(513, 0)
   c_memory(out)
+  if !source_heap(out, stack, true) || (command == 1 && !source_words(out, stack, true))
+    return buffer(0, 0)
+  end
   for i in 0...p[2]
     if p[nx_meta(i) + 3] != 0
       f = signature(i)
@@ -166,7 +163,7 @@ kernel def c_source(src: Array(U32), p: Array(U32), code: Array(U32), command: U
   end
   for i in 0...p[2]
     if p[nx_meta(i) + 3] != 0
-      source_method(p, code, out, stack, i, true)
+      source_method(p, code, out, stack, i, true, i)
     end
   end
   if command == 2

@@ -27,67 +27,141 @@ kernel def x_immediate(out: Mut(U32), op: U32, n: U32): Bool
     return true
   end
   if op == 0x6c
-    raw(out, 2, 0x69c0)
-    little(out, n)
+    if n + 128 < 256
+      raw(out, 2, 0x6bc0)
+      elf_put(out, n)
+    else
+      raw(out, 2, 0x69c0)
+      little(out, n)
+    end
     return true
   end
-  if op >= 0x46 && op <= 0x4f
-    elf_put(out, 0x3d)
-    little(out, n)
-    x_set(out, x_cc(op))
-    return true
-  end
-  if op == 0x6a || op == 0x6b
-    elf_put(out, select(op == 0x6a, 0x05, 0x2d))
-    little(out, n)
-    return true
-  end
-  if op >= 0x71 && op <= 0x73
-    elf_put(out, select(op == 0x71, 0x25, select(op == 0x72, 0x0d, 0x35)))
-    little(out, n)
+  if op == 0x6a || op == 0x6b || (op >= 0x71 && op <= 0x73)
+    # The immediate follows the sign-extended form exactly when possible.
+    wide = select(op == 0x6a, 5, select(op == 0x6b, 0x2d, select(op == 0x71, 0x25, select(op == 0x72, 0x0d, 0x35))))
+    if n + 128 < 256
+      raw(out, 2, 0x83c0 | (wide - 5))
+      elf_put(out, n)
+    else
+      elf_put(out, wide)
+      little(out, n)
+    end
     return true
   end
   return false
 end
 
-kernel def x_combine(code: Array(U32), s: Mut(U32), out: Mut(U32), refs: Mut(U32), pc: U32, last: U32): U32
-  op = code[pc]
-  arg = code[pc + 1]
-  next = code[pc + 2]
-  if s[2] != 0 && op == 0x41 && x_immediate(out, next, arg)
-    return 4
-  end
-  if s[1] != 3
+kernel def x_test(code: Array(U32), s: Mut(U32), out: Mut(U32), refs: Mut(U32), pc: U32, last: U32, op: U32): U32
+  pred = nx_predicate(code, pc, last)
+  if pred == 0
+    x_set(out, x_cc(op))
+    x_produce(s, out)
     return 0
   end
-  if op >= 0x46 && op <= 0x4f
-    branch = pc + 2
-    if next == 0x45 && branch + 2 < last && code[branch + 2] == 0xd
-      branch = branch + 2
-    end
-    if next == 4 || branch == pc + 4
-      x_take(s, out)
-      x_pop(out, 1)
-      raw(out, 3, 0x39c10f)
-      elf_put(out, x_cc(op) ^ 17)
-      x_reference(out, refs, pc, nx_target(code, branch))
-      return branch - pc + 2
+  at = pred & 0xfffffffe
+  x_spill(s, out, false)
+  elf_put(out, 15)
+  elf_put(out, x_cc(op) ^ 17 ^ (pred & 1))
+  x_reference(out, refs, at, nx_target(code, at))
+  return at + 2 - pc
+end
+
+# An array subscript remains unsigned, even if the folded displacement
+# would fit in a signed byte. Check the length before reading any data.
+kernel def x_index_imm(out: Mut(U32), n: U32, load: Bool): Unit
+  if n < 128
+    raw(out, 4, 0x41833c07)
+    elf_put(out, n)
+  else
+    raw(out, 4, 0x41813c07)
+    little(out, n)
+  end
+  raw(out, 4, 0x77020f0b)
+  offset = (n + 1) * 4
+  if load
+    raw(out, 4, select(offset < 128, 0x418b4407, 0x418b8407))
+  else
+    if offset < 128
+      raw(out, 2, 0x83c0)
+    else
+      elf_put(out, 5)
     end
   end
-  if s[2] != 0 && op == 0x20
-    if next == 0x6a || next == 0x6b
-      x_local(s, out, select(next == 0x6a, 3, 0x2b), arg)
-      return 4
+  if offset < 128
+    elf_put(out, offset)
+  else
+    little(out, offset)
+  end
+end
+
+kernel def x_combine(code: Array(U32), s: Mut(U32), out: Mut(U32), refs: Mut(U32), pc: U32, last: U32): U32
+  op = code[pc]
+  if s[1] >= 2 && op == 0x20
+    step = nx_step(code, pc, last)
+    if step != 0
+      x_access(s, out, 0xff, code[pc + 1], step - 1)
+      return 8
     end
-    if next >= 0x71 && next <= 0x73
-      x_local(s, out, x_alu(next - 0x71 + 6), arg)
-      return 4
-    end
-    if next >= 0x46 && next <= 0x4f
+  end
+  if s[1] == 3 && op == 0x21 && s[2] != 0 && code[pc + 2] == 0x20 && code[pc + 1] == code[pc + 3]
+    x_local(s, out, 0x89, code[pc + 1])
+    return 4
+  end
+  if op >= 0x46 && op <= 0x4f
+    x_take(s, out, 0)
+    x_take(s, out, 1)
+    raw(out, 2, 0x39c1)
+    return 2 + x_test(code, s, out, refs, pc + 2, last, op)
+  end
+  if s[2] == 0 || (op != 0x20 && op != 0x41)
+    return 0
+  end
+  arg = code[pc + 1]
+  next = code[pc + 2]
+  if next >= 0x46 && next <= 0x4f
+    if op == 0x20
       x_local(s, out, 0x3b, arg)
-      x_set(out, x_cc(next))
+    else
+      if arg == 0
+        raw(out, 2, 0x85c0)
+      else
+        if arg + 128 < 256
+          raw(out, 2, 0x83f8)
+          elf_put(out, arg)
+        else
+          elf_put(out, 0x3d)
+          little(out, arg)
+        end
+      end
+    end
+    s[2] = s[2] - 1
+    return 4 + x_test(code, s, out, refs, pc + 4, last, next)
+  end
+  if op == 0x41
+    if next == 0x10 && code[pc + 3] == 0 && arg < 0x2000000
+      load = pc + 4 < last && code[pc + 4] == 0x28
+      x_index_imm(out, arg, load)
+      return select(load, 6, 4)
+    end
+    if next >= 0x6a && next <= 0x77 && x_immediate(out, next, arg)
       return 4
     end
+    return 0
+  end
+  if next == 0x6a || next == 0x6b
+    x_local(s, out, select(next == 0x6a, 3, 0x2b), arg)
+    return 4
+  end
+  if next >= 0x71 && next <= 0x73
+    x_local(s, out, x_alu(next - 0x71 + 6), arg)
+    return 4
+  end
+  if s[1] == 3 && next == 0x10 && code[pc + 3] == 0
+    x_access(s, out, 0x8b, arg, 1)
+    raw(out, 4, 0x413b0c07)
+    raw(out, 4, 0x72020f0b)
+    raw(out, 4, 0x8d448804)
+    return 4
   end
   return 0
 end

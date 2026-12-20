@@ -127,12 +127,59 @@ kernel def arm_insert(m: Array(U32), out: Mut(U32), pos: U32, id: U32, mask: U32
   end
 end
 
+# A comparison feeding a select need not become a Boolean register. Tag
+# 24 selects between the compared words. For a literal comparison, put
+# the comparison tag and immediate in the opcode and keep all three uses.
+kernel def nx_choice(m: Array(U32), out: Mut(U32), pos: U32): Unit
+  cond = m[pos + 1]
+  if cond < m[1]
+    return
+  end
+  cmp = nx_at(m, cond)
+  tag = m[cmp]
+  if tag < 9 || tag > 14
+    return
+  end
+  a = m[cmp + 1]
+  b = m[cmp + 2]
+  yes = m[pos + 2]
+  no = m[pos + 3]
+  if (a == yes && b == no) || (a == no && b == yes)
+    out[pos] = 24
+    out[pos + 1] = a
+    out[pos + 2] = b
+    out[pos + 3] = tag | select(a == yes, 0, 256)
+    return
+  end
+  if b >= m[1]
+    lit = nx_at(m, b)
+    if m[lit] < 2 && m[lit + 1] < 4096
+      out[pos] = (tag << 16) | m[lit + 1]
+      out[pos + 1] = a
+    end
+  end
+end
+
+kernel def x_scaled(m: Array(U32), out: Mut(U32), at: U32, a: U32, b: U32): Bool
+  if b >= m[1]
+    shift = nx_at(m, b)
+    if m[shift] == 15 && m[shift + 2] <= 3
+      out[at] = 19
+      out[at + 1] = a
+      out[at + 2] = m[shift + 1]
+      out[at + 3] = m[shift + 2]
+      return true
+    end
+  end
+  return false
+end
+
 kernel def nx_selected(m: Array(U32), level: U32, arm: Bool): Array(U32)
   out = buffer(len(m), 0)
   for i in 0...len(m)
     out[i] = m[i]
   end
-  if level < 2
+  if level == 0
     return out
   end
   for i in m[1]...m[1] + m[2]
@@ -155,9 +202,17 @@ kernel def nx_selected(m: Array(U32), level: U32, arm: Bool): Array(U32)
         end
       end
     end
-    if level == 3 && out[at] == tag
-      if tag == 2
+    if tag == 2 && level >= 2
+      if level == 3
         nx_carry(m, out, at)
+      end
+      if out[at] == 2
+        nx_choice(m, out, at)
+      end
+    end
+    if level == 3 && out[at] == tag
+      if !arm && tag == 3 && !x_scaled(m, out, at, a, b)
+        x_scaled(m, out, at, b, a)
       end
       if arm && tag >= 3 && tag <= 8
         if !arm_fused(m, out, at, a, b) && nx_commutes(tag)

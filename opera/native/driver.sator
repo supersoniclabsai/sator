@@ -88,10 +88,8 @@ kernel def nx_build(src: Array(U32), plan: Array(U32), input: Array(U32)): Array
   if kind == 2 && target == 3 && !checking
     return compile_large(src)
   end
-  p = buffer(nx_meta(1024), 0)
-  code = buffer(1048576, 0)
   if kind == 1
-    direct = plan[3] >= 2 && target != 4 && target != 5
+    direct = plan[3] != 0 && target != 4 && target != 5
     mir = scalar_source(src, true, true, checking, direct)
     if len(mir) == 0 || checking
       return mir
@@ -117,8 +115,15 @@ kernel def nx_build(src: Array(U32), plan: Array(U32), input: Array(U32)): Array
     if target == 5
       return scalar_rtl(mir)
     end
+    # Scalar object and device writers above need no kernel tables.
+    p = buffer(nx_meta(1), 0)
+    code = buffer(6 + 10 * mir[2], 0)
     nx_scalar(mir, p, code)
+    p[8] = plan[3]
+    return nx_emit(src, plan, input, p, code, command)
   else
+    p = buffer(nx_meta(1024), 0)
+    code = buffer(1048576, 0)
     if !nx_read(src, p, code, checking)
       return buffer(0, 0)
     end
@@ -136,11 +141,18 @@ kernel def nx_build(src: Array(U32), plan: Array(U32), input: Array(U32)): Array
       if !nx_read(wrapped, p, code, false)
         return buffer(0, 0)
       end
-      compiler = true
       command = 2
     end
-    nx_reach(p, code, plan[3])
+    p[8] = plan[3]
+    cpu = command != 5 && (target == 1 || target == 2 || target == 6)
+    nx_reach(p, code, plan[3], cpu)
+    return nx_emit(src, plan, input, p, code, command)
   end
+end
+
+kernel def nx_emit(src: Array(U32), plan: Array(U32), input: Array(U32), p: Array(U32), code: Array(U32), command: U32): Array(U32)
+  target = plan[4]
+  compiler = command == 2
   if command == 5
     return nx_run(input, plan[136], p, code)
   end

@@ -1,0 +1,26 @@
+# Whole native programs. Both workloads have a loop-carried dependency.
+# The output is part of the test and must be compared before timing.
+kernel def rolling(n: U32, seed: U32): U32
+  x = seed
+  for i in 0...n
+    x = x + (i << 2)
+    x = (x ^ (x >> 9)) * 1664525 + 1013904223
+    if (x & 7) == 0
+      x = x ^ (x << 13)
+    end
+  end
+  return x
+end
+
+kernel def sweep(n: U32, passes: U32): U32
+  a = buffer(n, 7)
+  state = 1
+  for k in 0...passes
+    for i in 0...n
+      value = a[i] + state
+      a[i] = value ^ i
+      state = (value >> 1) + k
+    end
+  end
+  return state
+end

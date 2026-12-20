@@ -1,0 +1,113 @@
+# Deliberately use private runtime spellings in application code.
+kernel def rt_alloc(x: U32): U32
+  return x + 1
+end
+
+kernel def rt_args(x: U32, y: U32): U32
+  return x + y
+end
+
+kernel def rt_show(a: Mut(U32), x: U32): Unit
+  a[0] = a[0] * 33 + x
+end
+
+# The repeated calls include raw instruction-like literals and two
+# distinct vectors. No literal is a relocation or a branch destination.
+kernel def records(x: U32, yes: Bool): U32
+  a = buffer(1, x)
+  b = buffer(1, 0)
+  if yes
+    rt_show(a, 0x14000000)
+    rt_show(a, 0x94000000)
+    rt_show(a, 0x16000000)
+    rt_show(a, 0x54000010)
+    rt_show(a, 0xffffffff)
+    rt_show(a, 0)
+    rt_show(a, 71)
+    rt_show(a, 3)
+    rt_show(b, 10)
+  end
+  return rt_args(rt_alloc(a[0]), b[0])
+end
+
+kernel def length(n: U32): U32
+  a = buffer(n, 0)
+  return len(a)
+end
+
+kernel def empty(n: U32): Unit
+  a = buffer(n, 7)
+  for i in 0...n
+    a[i] = 0
+  end
+end
+
+# Match both rotation directions by the typed expression. The similar
+# looking third function must keep the non-complementary shift.
+kernel def turn(x: U32, n: U32): U32
+  return (x >> n) | (x << (32 - n))
+end
+
+kernel def back(x: U32, n: U32): U32
+  return (x << n) | (x >> (32 - n))
+end
+
+kernel def almost(x: U32, n: U32): U32
+  return (x >> n) | (x << (31 - n))
+end
+
+kernel def rotations(x: U32, n: U32): U32
+  a = turn(x, 0) + back(x, 32) + turn(x, 33) + back(x, 0xffffffff)
+  return a + turn(x, n) + back(x, 3) + almost(x, 7)
+end
+
+# A nested call spills the first two arguments. A caller also keeps its
+# own operand and all four of its locals live across the recursive call.
+kernel def parts(a: U32, b: U32, c: U32, d: U32): U32
+  return a + (b << 3) + (c << 9) + (d << 15)
+end
+
+kernel def stacked(x: U32, y: U32, n: U32): U32
+  z = x ^ y
+  if n == 0
+    return z + parts(x, y, rt_alloc(x), z)
+  end
+  return n + stacked(y, x + 1, n - 1) + parts(z, x, y, n)
+end
+
+kernel def row(a: Mut(U32), salt: U32, k: U32, b: U32): Unit
+  a[0] = a[0] * k + (salt ^ b)
+end
+
+# Both fixed inputs belong in the saved registers. The literal loop
+# borrows those same registers on x86-64.
+kernel def table(x: U32, n: U32): U32
+  a = buffer(1, x)
+  salt = x + 4
+  j = n
+  while j != 0
+    row(a, salt, 3, 1)
+    row(a, salt, 5, 2)
+    row(a, salt, 7, 3)
+    row(a, salt, 9, 4)
+    row(a, salt, 11, 5)
+    row(a, salt, 13, 6)
+    row(a, salt, 15, 7)
+    row(a, salt, 17, 8)
+    row(a, salt, 19, 9)
+    row(a, salt, 21, 10)
+    j = j - 1
+  end
+  return a[0]
+end
+
+# Preserve suspended operands through a join, a call and a stack spill.
+kernel def join(x: U32, y: U32, yes: Bool): U32
+  z = buffer(33, x)
+  z[32] = y
+  return x + (1 + (2 + (3 + (4 + (5 + (6 + (7 + (8 + select(yes && y != 0 && x / y > 0, rt_alloc(z[32]), z[0])))))))))
+end
+
+kernel def high(a0: Bool, a1: U32, a2: U32, a3: U32, a4: U32, a5: U32, a6: U32, a7: U32, a8: U32, a9: U32, a10: U32, a11: U32, a12: U32, a13: U32, a14: U32, a15: U32, a16: U32, a17: U32, a18: U32, a19: U32, a20: U32, a21: U32, a22: U32, a23: U32, a24: U32, a25: U32, a26: U32, a27: U32, a28: U32, a29: U32, a30: U32, a31: Bool, a32: Bool, a33: U32, a34: U32, a35: U32, a36: U32, a37: U32, a38: U32, a39: U32, a40: U32, a41: U32, a42: U32, a43: U32, a44: U32, a45: U32, a46: U32, a47: U32, a48: U32, a49: U32, a50: U32, a51: U32, a52: U32, a53: U32, a54: U32, a55: U32, a56: U32, a57: U32, a58: U32, a59: U32, a60: U32, a61: U32, a62: U32, a63: Bool): U32
+  return a62 + select(a0, 1, 0) + select(a31, 2, 0) + select(a32, 4, 0) + select(a63, 8, 0)
+end

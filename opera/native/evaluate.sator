@@ -5,27 +5,21 @@ kernel def nx_values(input: Array(U32), start: U32, p: Array(U32), stack: Mut(U3
   if at == 0
     at = input[0] + 1
   end
-  f = signature(p[7])
-  for i in 0...p[f + 1]
-    if p[f + 5 + 2 * i] > 1 || at > input[0] || input[at] == 0
-      return false
-    end
-    x = 0
-    while at <= input[0] && input[at] != 0
-      d = input[at] - 48
-      if d > 9 || x > (0xffffffff - d) / 10
-        return false
-      end
-      x = x * 10 + d
-      at = at + 1
-    end
-    if p[f + 5 + 2 * i] == 1 && x > 1
-      return false
-    end
-    stack[i] = x
-    at = at + 1
+  if at > input[0] + 1 || !nx_numeric(p)
+    return false
   end
-  return at == input[0] + 1
+  argv = buffer(input[0] + 1 - at, 0)
+  for i in 0...len(argv)
+    argv[i] = input[at + i]
+  end
+  n = p[signature(p[7]) + 1]
+  if !rt_args(argv, n, nx_mask(p, 0), nx_mask(p, 32))
+    return false
+  end
+  for i in 0...n
+    stack[i] = argv[i]
+  end
+  return true
 end
 
 kernel def nx_binary(op: U32, a: U32, b: U32): U32
@@ -89,8 +83,7 @@ kernel def nx_run(input: Array(U32), start: U32, p: Array(U32), code: Array(U32)
     return buffer(0, 0)
   end
   calls = buffer(49152, 0)
-  heap = buffer(1048576, 0)
-  allocated = 0
+  heap = buffer(1048577, 0)
   depth = 0
   id = p[7]
   base = 0
@@ -135,17 +128,11 @@ kernel def nx_run(input: Array(U32), start: U32, p: Array(U32), code: Array(U32)
           end
           stack[top - 1] = a + 1 + b
         else
-          if a >= len(heap) - allocated
+          ptr = rt_alloc(a, b, heap)
+          if ptr == 0
             return buffer(0, 0)
           end
-          heap[allocated] = a
-          stack[top - 1] = allocated
-          if b != 0
-            for i in 0...a
-              heap[allocated + i + 1] = b
-            end
-          end
-          allocated = allocated + 1 + a
+          stack[top - 1] = ptr - 1
         end
       else
         if depth >= len(calls)
@@ -167,10 +154,13 @@ kernel def nx_run(input: Array(U32), start: U32, p: Array(U32), code: Array(U32)
         if !value
           return buffer(1, 10)
         end
-        out = buffer(16, 0)
-        decimal(out, stack[top - 1])
-        line(out)
-        return finish(out)
+        out = buffer(11, 0)
+        count = rt_show(stack[top - 1], out)
+        result = buffer(count, 0)
+        for i in 0...count
+          result[i] = out[i]
+        end
+        return result
       end
       if value
         stack[base] = stack[top - 1]

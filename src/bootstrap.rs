@@ -37,9 +37,16 @@ fn template(name: &str, path: &Path) -> String {
         let call = ["text", "pair", "triple"][(chunk.len() - 1) / 4];
         write!(result, "  {call}(out").unwrap();
         for word in chunk.chunks(4) {
-            result.push_str(", 0x");
-            for byte in word {
-                write!(result, "{byte:02x}").unwrap();
+            if word
+                .iter()
+                .all(|&c| (32..=126).contains(&c) && c != b'"' && c != b'\\')
+            {
+                write!(result, ", \"{}\"", std::str::from_utf8(word).unwrap()).unwrap();
+            } else {
+                result.push_str(", 0x");
+                for byte in word {
+                    write!(result, "{byte:02x}").unwrap();
+                }
             }
         }
         result.push_str(")\n");
@@ -59,9 +66,12 @@ fn assemble() -> String {
             continue;
         };
         let name = fields.next().unwrap();
-        if profile == "template" {
+        if matches!(profile, "template" | "runtime") {
             let path = Path::new("opera").join(fields.next().unwrap());
             assert!(fields.next().is_none());
+            if profile == "runtime" {
+                templates.push(fs::read_to_string(&path).unwrap());
+            }
             templates.push(template(name, &path));
             continue;
         }

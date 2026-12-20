@@ -140,6 +140,78 @@ def files(tmp, exe, target, level, compiler=None):
             raise AssertionError("array returned by a scalar entry")
 
 
+def runtime_checks(work, exe, target, level):
+    source = TESTS / "runtime.sator"
+    mask = (1 << 32) - 1
+
+    def build(entry):
+        output = work / ("runtime-" + entry + ".exe")
+        run(exe, "build", source, "--entry", entry, "--target", target, level,
+            "-o", output, isolated=True)
+        return output
+
+    def check(entry, binary, args, value):
+        words = list(map(str, args))
+        positive(run(exe, "run", source, "--entry", entry, "--", *words, isolated=True), value)
+        positive(run(binary, *words, isolated=True), value)
+
+    records = build("records")
+    for x in [0, 17, mask]:
+        check("records", records, [x, 0], (x + 1) & mask)
+        expected = x
+        for item in (0x14000000, 0x94000000, 0x16000000, 0x54000010, mask, 0, 71, 3):
+            expected = (expected * 33 + item) & mask
+        check("records", records, [x, 1], (expected + 11) & mask)
+    joined = build("join")
+    for x, y, flag in [(5, 0, 1), (7, 3, 1), (2, 10, 1), (17, 2, 0), (mask, mask, 1)]:
+        arm = y + 1 if flag and y and x >= y else x
+        check("join", joined, [x, y, flag], (x + 36 + arm) & mask)
+    rotations = build("rotations")
+    for x, n in [(0, 0), (0x8123471f, 32), (1, 33), (0xdeadbeef, 7), (mask, mask)]:
+        def right(k):
+            return (x >> (k & 31)) | (x << (-k & 31))
+
+        expected = 2 * x + 2 * right(1) + right(n) + right(-3) + ((x >> 7) | (x << 24))
+        check("rotations", rotations, [x, n], expected & mask)
+    stacked = build("stacked")
+    for x, y, n in [(2, 3, 0), (mask, 0, 1), (127, 34, 7), (mask - 1, mask, 24)]:
+        a, b, expected = x, y, 0
+        for i in range(n, 0, -1):
+            expected += i + (a ^ b) + (a << 3) + (b << 9) + (i << 15)
+            a, b = b, (a + 1) & mask
+        expected += (a ^ b) + a + (b << 3) + ((a + 1) << 9) + ((a ^ b) << 15)
+        check("stacked", stacked, [x, y, n], expected & mask)
+    table = build("table")
+    for x, n in [(0, 0), (1, 1), (mask, 17)]:
+        expected = x
+        for _ in range(n):
+            for i in range(1, 11):
+                expected = (expected * (2 * i + 1) + ((x + 4) ^ i)) & mask
+        check("table", table, [x, n], expected)
+    high = build("high")
+    args = ["1"] * 64
+    args[62] = "000000000042"
+    check("high", high, args, 57)
+    for index in (0, 31, 32, 63):
+        invalid = args.copy()
+        invalid[index] = "2"
+        run(high, *invalid, isolated=True, fail=True)
+    for text in ("", "-1", "+0", "42x", "4294967296", "１０"):
+        run(records, text, "1", isolated=True, fail=True)
+    run(records, "1", isolated=True, fail=True)
+    run(records, "1", "1", "1", isolated=True, fail=True)
+    if run(build("empty"), "12", isolated=True):
+        raise AssertionError("Unit result wrote bytes")
+    length = build("length")
+    # 94 MiB of payload, including the length word. Header metadata
+    # must consume none of that capacity and huge requests cannot wrap.
+    capacity = 94 * 1024 * 1024 // 4
+    positive(run(length, str(capacity - 1), isolated=True), capacity - 1)
+    for n in (capacity, mask):
+        run(length, str(n), isolated=True, cwd=work, trap=True)
+        run(exe, "run", source, "--entry", "length", "--", str(n), isolated=True, fail=True)
+
+
 def seed_host(tmp, source, seed, apple):
     module = tmp / "opera.wasm"
     if apple:
@@ -222,6 +294,14 @@ def assembly_checks(tmp, exe, seed, source, target, apple):
     texts = opera_inputs("c/*.c", "swift/*.swift", "runtime/*", "*.v")[::-1]
     common, drivers = opera_inputs("*.sator")[::-1], opera_inputs("native/*.sator")[::-1]
     packed = tmp / "packed-native"
+    runtimes = opera_inputs("runtime/*.sator")
+    kit = tmp / "SATOR sources"
+    kit.mkdir()
+    for path in [*parts, *common, *drivers, *runtimes]:
+        copy = kit / path
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / path, copy)
+    targets = kit / "targets.sator"
     for name, launcher in [("native", [native]), ("wasm", host)]:
         templates = tmp / f"packed-{name}"
         joined = tmp / f"joined-{name}.sator"
@@ -229,8 +309,24 @@ def assembly_checks(tmp, exe, seed, source, target, apple):
         run(*launcher, "join", manifest, *common, *drivers, templates, "-o", joined,
             isolated=name == "native" or apple)
         identical(source, joined)
+        output = targets if name == "native" else tmp / "wasm-targets.sator"
+        run(*launcher, "emit", manifest, *texts, "-o", output, isolated=name == "native" or apple)
         if name == "wasm":
             identical(packed, templates)
+            identical(targets, output)
+    # Only OPERA and .sator files are available in the new checkout.
+    if any(f.suffix != ".sator" for f in kit.rglob("*") if f.is_file()):
+        raise AssertionError("foreign input in the SATOR source distribution")
+    op = kit / "opera.exe"
+    shutil.copy2(exe, op)
+    tool = kit / "assemble.exe"
+    run(op, "bootstrap", *parts, "--target", target, "-o", tool, cwd=kit, isolated=True)
+    pure = kit / "joined.sator"
+    run(tool, "self", targets, *common, *drivers, *runtimes, "-o", pure, cwd=kit, isolated=True)
+    identical(source, pure)
+    run(op, "bootstrap", pure, "--target", target, "-o", kit / "rebuilt.exe", cwd=kit, isolated=True)
+    identical(exe, kit / "rebuilt.exe")
+    print("SATOR-only checkout reproduced OPERA and its runtime", flush=True)
     for mode in ("core", "full"):
         dest = tmp / (mode + ".sator")
         run(native, mode, manifest, *common, "-o", dest, isolated=True)
@@ -244,6 +340,8 @@ def assembly_checks(tmp, exe, seed, source, target, apple):
             raise AssertionError(f"unexpected output for {args}")
 
     reject("pack", manifest, *(p for p in texts if p != "opera/c/files.c"))
+    reject("self", targets, *common, *drivers, *runtimes[1:])
+    reject("self", packed, *common, *drivers, *runtimes)
     reject("pack", manifest, *texts, texts[0])
     reject("join", manifest, *common, packed)
     reject("full", manifest, *(p for p in common if p != "opera/wasm.sator"))
@@ -381,6 +479,7 @@ def main():
             identical(module, work/"rebuilt")
             examples(work, three, target, level)
             files(work, three, target, level)
+            runtime_checks(work, three, target, level)
             stages.append(three)
             print(target, level, one.stat().st_size, hashlib.sha256(one.read_bytes()).hexdigest(), flush=True)
         for i, compiler in enumerate(stages):

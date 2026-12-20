@@ -1,34 +1,94 @@
-# The same argument parser is used for Linux and Windows numeric programs.
-# R10D carries the arity, R11 a 64-bit Bool mask and R9D the return type.
-kernel def x_parameters(p: Array(U32), out: Mut(U32)): Bool
-  f = signature(p[7])
-  lo = 0
-  hi = 0
-  if p[f + 2] == 4 || p[f + 1] > 64
+# The native host widens NUL-terminated byte strings or UTF-16 units,
+# then rt_args checks all digits, arity and Bool slots in SATOR. Keep the
+# argument vector at offset zero, outside the heap and operand stack.
+kernel def x_program(p: Array(U32), s: Mut(U32), out: Mut(U32), windows: Bool): Bool
+  if !nx_numeric(p)
     return false
   end
-  for i in 0...p[f + 1]
-    ty = p[f + 5 + i * 2]
-    if ty > 1
-      return false
-    end
-    if i < 32
-      lo = lo | (ty << i)
-    else
-      hi = hi | (ty << (i - 32))
-    end
+  f = signature(p[7])
+  n = p[f + 1]
+  value = p[f + 2] != 5
+  raw(out, 3, 0x83fd00 | n) # cmp ebp,arity
+  raw(out, 2, 0x0f85)
+  count = out[0]
+  little(out, 0)
+  large = 0
+  bad = 0
+  if n != 0
+    raw(out, 4, 0x31d231c9)
+    raw(out, 4, select(windows, 0x488b34cf, 0x488b34cb))
+    raw(out, 2, 0x81fa)
+    little(out, 524287)
+    raw(out, 2, 0x0f83)
+    large = out[0]
+    little(out, 0)
+    raw(out, 3, select(windows, 0x0fb706, 0x0fb606))
+    raw(out, 4, select(windows, 0x4883c602, 0x4883c601))
+    raw(out, 4, 0x41894497)
+    elf_put(out, 4) # mov [r15+rdx*4+4],eax
+    raw(out, 4, 0xffc285c0)
+    raw(out, 2, 0x75e2)
+    raw(out, 4, 0xffc139e9)
+    raw(out, 2, 0x72d8)
+    raw(out, 3, 0x418917) # mov [r15],edx
+    raw(out, 4, 0x41c74500)
+    little(out, 0)
+    raw(out, 4, 0x41c74504)
+    little(out, n)
+    raw(out, 4, 0x41c74508)
+    little(out, nx_mask(p, 0))
+    raw(out, 4, 0x41c7450c)
+    little(out, nx_mask(p, 32))
+    raw(out, 4, 0x4983c510)
+    elf_put(out, 0xe8)
+    s[10] = out[0]
+    little(out, 0)
+    raw(out, 4, 0x85c00f84)
+    bad = out[0]
+    little(out, 0)
+    raw(out, 4, 0x498d7704)
+    raw(out, 3, 0x4c89ef)
+    x_mov(out, 1, n)
+    raw(out, 2, 0xf3a5) # rep movsd
+    raw(out, 3, 0x4989fd)
   end
-  x_mov(out, 10, p[f + 1])
-  raw(out, 2, 0x49bb)
-  little(out, lo)
-  little(out, hi)
-  x_mov(out, 9, p[f + 2])
+  elf_put(out, 0xe8)
+  s[4] = out[0]
+  little(out, 0)
+  if value
+    raw(out, 3, 0x41c707)
+    little(out, 11)
+    raw(out, 4, 0x41894500)
+    raw(out, 4, 0x41c74504)
+    little(out, 0)
+    raw(out, 4, 0x4983c508)
+    elf_put(out, 0xe8)
+    s[11] = out[0]
+    little(out, 0)
+    raw(out, 4, 0x89c189c2)
+    raw(out, 4, 0x498d7704)
+    raw(out, 3, 0x4889f7)
+    raw(out, 4, 0xadaae2fc) # lodsd / stosb / loop, pack the result bytes
+    raw(out, 4, 0x498d7704)
+    raw(out, 2, 0x89d7)
+  end
+  fail = 0
+  if windows
+    fail = x_win_exit(out, value)
+  else
+    fail = x_linux_exit(out, value)
+  end
+  x_disp(out, count, fail)
+  if n != 0
+    x_disp(out, bad, fail)
+    x_disp(out, large, fail)
+  end
   return true
 end
 
 kernel def x_image(p: Array(U32), code: Array(U32), level: U32, compiler: Bool, windows: Bool): Array(U32)
   out = buffer(1572864, 0)
-  s = buffer(8, 0)
+  s = buffer(80, 0)
   s[1] = level
   if windows
     out[0] = 512
@@ -36,6 +96,12 @@ kernel def x_image(p: Array(U32), code: Array(U32), level: U32, compiler: Bool, 
   else
     out[0] = 176
     x_linux_start(s, out)
+  end
+  needs = nx_needs_heap(p, code)
+  if needs
+    raw(out, 4, 0x43c70437) # mov dword ptr [r15+r14],0x1780001
+    little(out, 0x1780001)
+    raw(out, 4, 0x4983c508) # add r13,8 to leave room for heap metadata
   end
   if compiler
     f = signature(p[7])
@@ -48,16 +114,26 @@ kernel def x_image(p: Array(U32), code: Array(U32), level: U32, compiler: Bool, 
       x_linux_files(s, out)
     end
   else
-    if !x_parameters(p, out)
+    if !x_program(p, s, out, windows)
       return buffer(0, 0)
     end
-    if windows
-      x_win_program(s, out)
-    else
-      x_linux_program(s, out)
+  end
+  if !nx_link_words(s, out, false)
+    return buffer(0, 0)
+  end
+  heap = 0
+  if needs
+    r = buffer(nx_meta(1024), 0)
+    body = buffer(4096, 0)
+    if !nx_heap(r, body)
+      return buffer(0, 0)
+    end
+    heap = x_bodies(r, body, s, out, 0)
+    if heap == 0
+      return buffer(0, 0)
     end
   end
-  target = x_methods(p, code, s, out)
+  target = x_bodies(p, code, s, out, heap)
   if target == 0 || out[0] + 2048 >= len(out)
     return buffer(0, 0)
   end

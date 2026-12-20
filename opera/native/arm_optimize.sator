@@ -12,16 +12,17 @@ kernel def arm_shift(rd: U32, rn: U32, op: U32, k: U32): U32
   return 0x53007c00 | (k << 16) | (rn << 5) | rd
 end
 
-kernel def arm_immediate(s: Mut(U32), out: Mut(U32), n: U32, op: U32): Bool
-  inst = 0
-  comparison = op >= 0x46 && op <= 0x4f
-  if n < 4096
-    if op == 0x6a || op == 0x6b
-      inst = select(op == 0x6a, 0x11000000, 0x51000000) | (n << 10)
-    end
-    if comparison
-      inst = 0x7100001f | (n << 10)
-    end
+# Encode a literal operation on the top register. Return zero for the
+# regular path. Only nonzero divisors can become shifts or masks.
+kernel def arm_immediate(rd: U32, n: U32, op: U32): U32
+  if op == 0x6a || op == 0x6b
+    return arm_leaf_imm(op - 0x6a + 3, n)
+  end
+  if op >= 0x71 && op <= 0x73
+    return arm_leaf_imm(op - 0x71 + 6, n)
+  end
+  if op >= 0x46 && op <= 0x4f && n < 4096
+    return 0x7100001f | (n << 10)
   end
   k = n & 31
   if (op == 0x6c || op == 0x6e || op == 0x70) && n != 0 && (n & (n - 1)) == 0
@@ -30,65 +31,147 @@ kernel def arm_immediate(s: Mut(U32), out: Mut(U32), n: U32, op: U32): Bool
       k = k + 1
     end
     if op == 0x70
-      inst = select(k == 0, 0x52800000, arm_low_bits(0, 0, k))
-    else
-      op = select(op == 0x6c, 0x74, 0x76)
+      if k == 0
+        return 0x52800000 | rd
+      end
+      return arm_low_bits(rd, rd, k)
     end
+    op = select(op == 0x6c, 0x74, 0x76)
   end
   if op == 0x74 || op == 0x76 || op == 0x77
-    inst = arm_shift(0, 0, op, k)
+    return arm_shift(rd, rd, op, k)
   end
-  if inst == 0
-    return false
-  end
-  arm_take(s, out)
-  arm_emit(s, out, inst)
-  if comparison
-    arm_emit(s, out, arm_cset(0, arm_condition(op)))
-  end
-  arm_produce(s, out)
-  return true
+  return 0
 end
 
-# The left operand is in W0. Preserve it in W1 and load the right
-# operand directly, avoiding the store and pre-decrement load pair.
-kernel def arm_pair(s: Mut(U32), out: Mut(U32), op: U32, arg: U32, next: U32): Bool
-  if op == 0x41 && arm_immediate(s, out, arg, next)
-    return true
-  end
-  if s[1] != 3 || s[2] == 0 || (op != 0x20 && op != 0x41)
-    return false
-  end
-  if (next < 0x46 || next > 0x4f) && (next < 0x6a || next > 0x76)
-    return false
-  end
-  arm_emit(s, out, 0x2a0003e1)
-  if op == 0x20
-    arm_local(s, out, arg, false)
-  else
-    arm_number(s, out, 0, arg)
-  end
-  arm_binary(s, out, next)
-  return true
-end
-
-# Branch on flags instead of materializing the comparison as a Boolean.
-kernel def arm_predicate(code: Array(U32), s: Mut(U32), out: Mut(U32), at: U32): U32
-  op = code[at]
-  if op < 0x46 || op > 0x4f
+# Keep flags live across the spill, which uses only stores. B.cond bit
+# four marks an unresolved target. At most 16 instructions are needed
+# per source record, so larger spans keep the long branch sequence.
+kernel def arm_test(code: Array(U32), s: Mut(U32), out: Mut(U32), pc: U32, stop: U32, op: U32, rd: U32): U32
+  pred = nx_predicate(code, pc, stop)
+  cc = arm_condition(op)
+  if pred == 0
+    arm_emit(s, out, arm_cset(rd, cc))
+    arm_produce(s, out)
     return 0
   end
-  branch = at + 2
-  if code[branch] != 4
-    if code[branch] != 0x45 || code[branch + 2] != 0xd
-      return 0
-    end
-    branch = branch + 2
+  arm_flush(s, out)
+  at = pred & 0xfffffffe
+  target = nx_target(code, at)
+  cc = cc ^ ((pred & 1) ^ 1)
+  if target - at < 32768
+    arm_emit(s, out, 0x54000010 | (target << 4) | cc)
+  else
+    arm_emit(s, out, 0x54000040 | (cc ^ 1))
+    arm_emit(s, out, 0x14000000 | target)
   end
-  arm_take(s, out)
-  arm_emit(s, out, 0xb85fcea1)
-  arm_emit(s, out, arm_cmp(1, 0))
-  arm_emit(s, out, 0x54000040 | arm_condition(op))
-  arm_emit(s, out, 0x14000000 | nx_target(code, branch))
-  return branch - at + 2
+  return at + 2 - pc
+end
+
+kernel def arm_combine(code: Array(U32), s: Mut(U32), out: Mut(U32), pc: U32, stop: U32): U32
+  op = code[pc]
+  if op == 0x41 && code[pc + 2] == 0x21
+    slot = arm_local_reg(s, code[pc + 3])
+    if slot != 31
+      arm_number(s, out, slot, code[pc + 1])
+      return 4
+    end
+    if code[pc + 1] == 0
+      arm_local(s, out, code[pc + 3], true, 31)
+      return 4
+    end
+  end
+  if s[1] >= 2 && op == 0x20 && pc + 4 < stop && s[2] < 7
+    left = arm_local_reg(s, code[pc + 1])
+    if left != 31
+      if code[pc + 2] == 0x41
+        step = nx_step(code, pc, stop)
+        if step != 0
+          arm_emit(s, out, 0x11000400 | ((step - 1) << 30) | (left << 5) | left)
+          return 8
+        end
+      end
+      if code[pc + 2] == 0x20
+        right = arm_local_reg(s, code[pc + 3])
+        if right != 31
+          combine = code[pc + 4]
+          dest = s[2]
+          if combine >= 0x46 && combine <= 0x4f
+            arm_emit(s, out, arm_cmp(left, right))
+            return 6 + arm_test(code, s, out, pc + 6, stop, combine, dest)
+          end
+          inst = arm_math(combine)
+          if inst != 0
+            if s[1] == 3 && combine == 0x6c && dest != 0 && pc + 6 < stop && code[pc + 6] == 0x6a
+              dest = dest - 1
+              arm_emit(s, out, arm_rrr(0x1b000000 | (dest << 10), dest, left, right))
+              return 8
+            end
+            arm_emit(s, out, arm_rrr(inst, dest, left, right))
+            arm_produce(s, out)
+            return 6
+          end
+        end
+      end
+    end
+  end
+  if s[1] == 3
+    if op == 0x21 && s[2] != 0 && code[pc + 2] == 0x20 && code[pc + 1] == code[pc + 3]
+      reg = s[2] - 1
+      arm_local(s, out, code[pc + 1], true, reg)
+      return 4
+    end
+    if op == 0x6c && s[2] >= 3 && code[pc + 2] == 0x6a
+      acc = s[2] - 3
+      arm_emit(s, out, arm_rrr(0x1b000000 | (acc << 10), acc, acc + 1, acc + 2))
+      s[2] = acc + 1
+      return 4
+    end
+  end
+  if op >= 0x46 && op <= 0x4f
+    b = arm_take(s, out, 8)
+    a = arm_take(s, out, 9)
+    arm_emit(s, out, arm_cmp(a, b))
+    rd = s[2]
+    return 2 + arm_test(code, s, out, pc + 2, stop, op, rd)
+  end
+  if op != 0x41 || s[2] == 0
+    return 0
+  end
+  rd = s[2] - 1
+  n = code[pc + 1]
+  next = code[pc + 2]
+  if s[1] == 3 && rd != 0 && pc + 4 < stop && (next == 0x74 || next == 0x76)
+    outer = code[pc + 4]
+    if outer == 0x6a || outer == 0x6b || (outer >= 0x71 && outer <= 0x73)
+      fused = arm_math(outer) | ((n & 31) << 10) | select(next == 0x76, 0x400000, 0)
+      arm_emit(s, out, arm_rrr(fused, rd - 1, rd - 1, rd))
+      s[2] = rd
+      return 6
+    end
+  end
+  if next == 0x10 && code[pc + 3] == 0 && n < 1023
+    arm_emit(s, out, 0xb8604a67 | (rd << 16))
+    arm_emit(s, out, 0x710000ff | (n << 10)) # cmp w7,#index
+    arm_guard(s, out, 9, 8) # length <= index
+    arm_emit(s, out, 0x11000000 | ((n + 1) << 12) | (rd << 5) | rd)
+    return 4
+  end
+  if next < 0x46 || next > 0x77
+    return 0
+  end
+  inst = arm_immediate(rd, n, next)
+  if inst == 0
+    return 0
+  end
+  if next >= 0x46 && next <= 0x4f
+    arm_emit(s, out, inst | (rd << 5))
+    s[2] = rd
+    return 4 + arm_test(code, s, out, pc + 4, stop, next, rd)
+  end
+  if next == 0x6a || next == 0x6b || (next >= 0x71 && next <= 0x73)
+    inst = inst | (rd << 5) | rd
+  end
+  arm_emit(s, out, inst)
+  return 4
 end
