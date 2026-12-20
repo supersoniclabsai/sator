@@ -12,6 +12,8 @@ Choose stable output names below a build directory alongside the root. Restrict 
 
 ## Optimization and native products
 
+To rebuild the compiler from its own modules, use the [native recipe](../opera/README.md#from-a-native-opera-executable-and-the-repository-sources). A SATOR program reads `opera/modules` and emits the compiler source from the runtime templates and the SATOR modules. This manifest describes the compiler itself. User project settings remain in `sator.sator`.
+
 The default level is `-O1`. A build block accepts `optimize false`, `optimize true` or a decimal level from `0` through `3`. The two Boolean forms select levels zero and one. An explicit CLI level takes precedence over the manifest and the last CLI flag wins. `--no-opt` is equivalent to `-O0`. The metadata command reports `optimization_level` and retains the Boolean `optimize` field.
 
 The standalone [OPERA driver](../opera/native/driver.sator) applies these levels during scalar optimization, instruction selection and kernel reachability analysis. The effect depends on the target. Verification, proof products and contracts retain the checked translations and reject higher levels. A level alone never requests a proof.
