@@ -18,6 +18,7 @@ These documents describe design decisions and the evidence required to support t
 | [Physical laws](physics.md) | [Physical proof model](../proof/Physics.lean) · [Capacitor](../examples/capacitor.sator) |
 | [Native kernels](kernels.md) | [Type checking](kernel-hir.md) · [CPU work distribution](threading.md) · [Storage reuse](kernel-reuse.md) · [Tiling](kernel-tiles.md) |
 | [Binary kernel output](kernel-output.md) | [Word encoding and chunk order](../proof/KernelOutput.lean) · [Native writer](../src/kernel/words.rs) · [CLI and executable tests](../tests/kernel_output.rs) |
+| [Kernel byte streams](kernel-bytes.md) | [Input bounds and exclusive output](../proof/KernelBytes.lean) · [Source and layout files](../examples/tensor_engine/README.md) |
 | [Wide values](kernel-wide.md) | [Binary64](binary64.md) · [64-bit words](../proof/KernelWide.lean) |
 | [Signed and natural numbers](numeric-types.md) | [Signed words](../proof/SignedWords.lean) · [Natural arithmetic](natural-runtime.md) · [Induction](../proof/NaturalInduction.lean) · [WebAssembly](signed-wasm.md) · [GPU](signed-gpu.md) |
 | [GPU word widths](gpu-word-width.md) | [Arithmetic and memory layouts](../benchmarks/word_width/README.md) · [SATOR workers](../benchmarks/word_width/workers.md) · [Carry and packing proofs](../proof/GpuWordWidth.lean) |
@@ -25,6 +26,9 @@ These documents describe design decisions and the evidence required to support t
 | [CUDA workers](kernel-cuda.md) | [Worker PTX](worker-ptx.md) · [Native host](worker-host.md) · [Private memory](private-ptx.md) · [Independent updates](private-updates.md) |
 | [CUDA storage](compact-buffers.md) | [Packed worker buffers](../proof/CompactBuffers.lean) · [Direct host downloads](host-download.md) · [Host loop bounds](host-ranges.md) |
 | [Tensors](tensors.md) | [Binary32 results](tensor-bytes.md) · [Dense PTX](tensor-ptx.md) · [Host library](tensor-driver.md) |
+| [Tensor engine](tensor-engine.md) | [Pipeline model](../proof/TensorEngine.lean) · [State transitions](tensor-transition.md) · [Digit selection](../proof/TensorDecision.lean) · [Replay](../examples/tensor_engine/review.lean) |
+| [Source to cell RTL](layout-source.md) | [Logic synthesis](layout-logic.md) · [Row composition](layout-row.md) · [SATOR application](../examples/tensor_engine/chip.sator) |
+| [Layout geometry](layout-geometry.md) | [Placement and timing](layout-timing.md) · [Faults and repair](layout-repair.md) · [Graph and image data](layout-dataset.md) · [Archive format](layout-archive.md) |
 | [Tensor programs](tensor-native.md) | [CPU tiles](tensor-tiles.md) · [CPU measurements](tensor-native.md#cpu-measurements) · [CUDA executables](tensor-program.md) · [WebAssembly](tensor-wasm.md) · [Agreement under strict arithmetic](../proof/TensorPortable.lean) |
 | [Applications](services.md) | [HTTP boundary](backend.md) · [Standalone services](service-build.md) · [Connection queues and cancellation](service-admission.md) · [C and Rust interoperability](interop.md) |
 

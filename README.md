@@ -260,6 +260,18 @@ TENET first verifies the scalar certificate, including the exact Verilog bytes. 
 
 Run `python3 tools/check_ice40.py target/debug/tenet` after `cargo build --locked` to check all 512 inputs against an independent sum in WebAssembly, RTL simulation and iCE40 cell simulation. The test uses Node, Icarus Verilog, Yosys and the pinned Lean version.
 
+### A tensor row from SATOR source to GDSII
+
+The [tensor engine example](examples/tensor_engine/README.md) builds a 64-pair binary dot product, compares 25 placements, checks the routed geometry and repairs three injected faults. The application runs entirely in SATOR. From the repository root, choose a new output file and run
+
+```sh
+sator run examples/tensor_engine/chip.sator opera/compiler.sator opera/scalar.sator -- --bytes -o row.zip examples/tensor_engine/cells.sator
+```
+
+Open the ZIP to inspect the RTL, GDSII, timing table, graphs and images. The timing model is educational. A companion experiment maps a ten-row engine to an iCE40HX8K and checks its pipeline schedules with Lean.
+
+[![Animated preview of the tensor engine and its layout](examples/tensor_engine/results/overview.gif)](examples/tensor_engine/README.md)
+
 ### Independent source verification
 
 Give TENET the original files and a separate evidence directory. Lean reads
