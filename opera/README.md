@@ -9,6 +9,44 @@ from the [module manifest](modules), the [native modules](native/) and the
 runtime text needed by generated programs. Start in the repository root
 and use new output paths throughout.
 
+### From a native OPERA executable and the repository sources
+
+On Apple Silicon or Linux x86-64, start with a trusted self-hosted
+executable from a matching revision. The [rebuild script](../tools/rebuild_native.sh)
+uses Bash, file and checksum utilities, and `codesign` on macOS. Each
+compiler and source assembly process runs with an empty `PATH`. You can
+leave the Rust toolchain, Python, Node, Swift, Lean, the seed and the
+previously assembled compiler source out of this build.
+
+```sh
+bash tools/rebuild_native.sh ./previous/opera target/rebuilt -O1
+PATH= target/rebuilt/opera run examples/soma.sator
+```
+
+The [assembler](../tools/assemble.sator) is itself a SATOR program. It
+reads the manifest, applies function renames in order and sorts native
+modules by filename. It packs runtime text in a separate pass to stay
+within the 64-file limit. Both passes use the same file protocol as OPERA.
+To inspect these first steps on Apple Silicon, run the following commands
+with a fresh set of paths. On Linux, substitute `linux-x64` for the target.
+
+```sh
+PATH= ./previous/opera bootstrap opera/text.sator tools/assemble.sator --target macos-arm64 -o assemble
+PATH= ./assemble pack opera/modules opera/c/*.c opera/swift/*.swift opera/runtime/* opera/fpu64.v opera/rtl64.v -o templates
+PATH= ./assemble join opera/modules opera/*.sator opera/native/*.sator templates -o joined.sator
+cmp joined.sator target/rebuilt/opera.sator
+PATH= ./assemble core opera/modules opera/*.sator -o compact.sator
+PATH= ./assemble full opera/modules opera/*.sator -o portable.sator
+```
+
+The script compares three native generations, recreates the assembler
+and the source from the first generation, and builds both the small
+and full Wasm compilers. It compares the cross-compiled artifacts and
+checks that the final executable runs the example and prints `42`.
+For an independent starting point use the Lean seed below. Equality of
+the artifacts checks reproducibility. TENET separately reviews the
+translations within its supported profiles.
+
 ### From a Cargo build
 
 ```sh
@@ -32,12 +70,14 @@ including when it runs on the Mac. Select the host target explicitly.
 Use a trusted `seed.wasm` matching [compiler.sator](compiler.sator).
 Generate one with `target/debug/opera bootstrap -o seed.wasm` or follow
 the Lean procedure [below](#standalone-compiler) and use its `compiler.wasm`.
-The small compiler can build its own `compile_large` entry. That entry
-can compile the assembled program, including the file driver.
+The small compiler builds the assembler and its own `compile_large`
+entry. The latter compiles the assembled program, including the file driver.
+The resulting native compiler must reproduce the assembler Wasm, the
+seed and the full compiler Wasm exactly.
 
 On Apple Silicon the [build script](../tools/build_apple.sh) uses Swift's
-JavaScriptCore framework as a Wasm host. It needs Bash, Python 3, the
-Apple command line tools and the seed. It verifies the rebuilt seed, the
+JavaScriptCore framework as a Wasm host. It needs Bash, the Apple command
+line tools and the seed. It verifies the rebuilt seed, the
 ad hoc signature, three native generations and the Wasm round trip. It
 also compares the artifacts emitted by the Wasm and native compilers.
 
@@ -56,16 +96,15 @@ The package contains `opera`, `opera-linux-x64`, `opera-windows-x64.exe`,
 The executable needs only the input files. It uses no external assembler,
 linker, compiler or language runtime to rebuild the Mach-O image.
 
-On Linux x86-64, [Node](../tools/native.mjs) can host the same first step.
+On Linux x86-64, [Node](../tools/native.mjs) hosts the same first step.
+The package puts the Linux executable at `opera` and the Mac image at
+`opera-macos-arm64`. Subsequent builds use only the native compiler.
 
 ```sh
-python3 tools/assemble_opera.py --native -o native.sator
-node tools/native.mjs --seed seed.wasm native.sator -o native.wasm
-node tools/native.mjs native.wasm bootstrap native.sator --target linux-x64 -o first
-PATH= ./first bootstrap native.sator --target linux-x64 -o next
-cmp first next
-PATH= ./next bootstrap native.sator --target wasm -o roundtrip.wasm
-cmp native.wasm roundtrip.wasm
+bash tools/rebuild_native.sh --seed seed.wasm target/first
+bash tools/rebuild_native.sh target/first/opera target/second
+cmp target/first/SHA256SUMS target/second/SHA256SUMS
+(cd target/second && sha256sum -c SHA256SUMS)
 ```
 
 ### Targets and commands
@@ -155,10 +194,29 @@ python3 tools/check_native_gpu.py ./opera
 The first two are alternatives. The second additionally compares the
 Cargo stage. Each run checks all four levels, three generations, all
 16 pairs of optimization levels, CLI behavior, linked objects, numerical
-results and generated C. macOS also checks the Swift compiler and ABI.
+results and generated C. It compares the SATOR and Python assemblies of
+all three profiles, including a reversed file list and rejection cases.
+Linux and macOS also rebuild in two isolated directories, one starting
+from the seed and one containing only the native executable and sources.
+macOS additionally checks the Swift compiler and ABI.
 The device tests exercise a PTX interpreter and check ROM destinations.
 When installed, `ptxas` assembles PTX and Icarus Verilog runs the kernel
 testbenches. The last command requires a CUDA device and driver.
+
+On Linux x86-64 with Wine available, pass the native Linux executable
+to the [PE test](../tools/check_native_wine.py). You can specify a
+different Wine loader with `--wine /path/to/wine64`.
+
+```sh
+python3 tools/check_native_wine.py target/first/opera
+```
+
+This test runs the generated Windows compiler under Wine, exercises
+Unicode paths and exclusive file creation, and checks scalar and binary64
+executables. It compares three PE generations at each level, all 16
+level pairs, the assembled source and the seed. It also compares the
+Mach-O, ELF, Wasm, Swift and C outputs against the Linux compiler.
+The Windows CI job runs `check_native.py` directly on Windows.
 
 ## Standalone compiler
 

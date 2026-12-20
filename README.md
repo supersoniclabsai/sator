@@ -38,7 +38,7 @@ On Apple Silicon, the [self-hosted compiler](opera/README.md#self-hosted-native-
 
 ### Rebuild OPERA on Apple Silicon
 
-These commands use the Cargo seed, Python 3, Swift and JavaScriptCore for the first generation. The build script compares the next two generations with the first, checks their signatures and reconstructs the Wasm module with an empty `PATH`. Choose a new output directory.
+Start with a trusted seed. The example uses the Cargo command to produce it. Lean can also [build the seed from source](opera/README.md#standalone-compiler). Swift and JavaScriptCore host the first Wasm programs. SATOR assembles the compiler modules and produces the native executable.
 
 ```sh
 opera bootstrap -o seed.wasm
@@ -46,9 +46,11 @@ bash tools/build_apple.sh seed.wasm target/opera-local
 target/opera-local/opera run examples/soma.sator
 target/opera-local/opera build examples/soma.sator --target macos-arm64 -o soma-arm64
 ./soma-arm64
+bash tools/rebuild_native.sh target/opera-local/opera target/rebuilt
+cmp target/opera-local/SHA256SUMS target/rebuilt/SHA256SUMS
 ```
 
-Both runs print `42`. The [native guide](opera/README.md#self-hosted-native-compiler) also covers Linux, Windows, Swift, C, Wasm, PTX and Verilog.
+Both example runs print `42`. The last build starts with the native executable and the individual source files. It uses Bash and system utilities for file handling, comparison and signature checks. Each SATOR process runs with an empty `PATH`. Choose fresh output directories. The [native guide](opera/README.md#self-hosted-native-compiler) covers Linux, Windows, Swift, C, Wasm, PTX and Verilog.
 
 ## Tests and packages
 
