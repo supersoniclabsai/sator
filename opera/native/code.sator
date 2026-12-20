@@ -1,10 +1,11 @@
 # The front end in compiler.sator checks each method and emits a structured
 # instruction stream. Decode that stream once. All branch targets in the
 # two-word records below are absolute record offsets, never source offsets.
+# p[8] records the requested optimization level for C and Swift output.
 # p[16 + ...] holds the original signatures. Four extra words per method
 # record the first instruction, past-the-end offset, local count and reachability.
 kernel def nx_meta(id: U32): U32
-  return signature(1024) + 4 * id
+  return signature(1024) + 2048 + 4 * id
 end
 
 kernel def nx_decode(b: Array(U32), code: Mut(U32), stack: Mut(U32), pos: U32): U32
@@ -106,7 +107,7 @@ kernel def nx_read(input: Array(U32), p: Mut(U32), code: Mut(U32), checking: Boo
     return false
   end
   p[7] = id
-  b = buffer(1048576, 0)
+  b = buffer(len(code), 0)
   stack = buffer(256, 0)
   pos = 2
   for i in 0...p[2]
@@ -140,7 +141,36 @@ kernel def nx_target(code: Array(U32), at: U32): U32
   return target
 end
 
-kernel def nx_reach(p: Mut(U32), code: Array(U32), level: U32): Unit
+# Recognize a complete, side-effect-free rotate helper by its typed body.
+# Both shift counts are masked to five bits, including counts 0 and 32.
+# Return the direction of the first shift, or zero for any other body.
+kernel def nx_rotation(p: Array(U32), code: Array(U32), id: U32): U32
+  meta = nx_meta(id)
+  pc = p[meta]
+  if p[meta + 1] != pc + 24
+    return 0
+  end
+  f = signature(id)
+  if p[f + 1] != 2 || p[f + 2] != 0 || p[f + 5] != 0 || p[f + 7] != 0
+    return 0
+  end
+  if code[pc] != 0x20 || code[pc + 1] != 0 || code[pc + 2] != 0x20 || code[pc + 3] != 1
+    return 0
+  end
+  op = code[pc + 4]
+  if (op != 0x74 && op != 0x76) || code[pc + 14] != (op ^ 2)
+    return 0
+  end
+  if code[pc + 6] != 0x20 || code[pc + 7] != 0 || code[pc + 8] != 0x41 || (code[pc + 9] & 31) != 0
+    return 0
+  end
+  if code[pc + 10] != 0x20 || code[pc + 11] != 1 || code[pc + 12] != 0x6b || code[pc + 16] != 0x72 || code[pc + 18] != 15
+    return 0
+  end
+  return op
+end
+
+kernel def nx_reach(p: Mut(U32), code: Mut(U32), level: U32, cpu: Bool): Unit
   if level < 2
     for i in 0...p[2]
       p[nx_meta(i) + 3] = 1
@@ -160,13 +190,137 @@ kernel def nx_reach(p: Mut(U32), code: Array(U32), level: U32): Unit
       if code[at] == 0x10 && code[at + 1] >= 2
         callee = code[at + 1] - 2
         mark = nx_meta(callee) + 3
-        if p[mark] == 0
-          p[mark] = 1
-          queue[count] = callee
-          count = count + 1
+        direction = 0
+        if cpu && level == 3 && at > p[meta] && code[at - 2] == 0x41
+          direction = nx_rotation(p, code, callee)
+        end
+        if direction != 0
+          if direction == 0x76
+            code[at - 1] = 0 - code[at - 1]
+          end
+          code[at] = 0x77
+          code[at + 1] = 0
+        else
+          if p[mark] == 0
+            p[mark] = 1
+            queue[count] = callee
+            count = count + 1
+          end
         end
       end
       at = at + 2
     end
   end
+end
+
+# A typed, value-returning method ends with the Wasm unreachable sentinel
+# followed by the reader's synthetic return. All real paths already return.
+# Keep a label at the old sentinel for dead control-flow edges.
+kernel def nx_native_end(p: Array(U32), code: Array(U32), id: U32, level: U32): U32
+  meta = nx_meta(id)
+  last = p[meta + 1]
+  if level != 0 && p[signature(id) + 2] != 5 && last >= p[meta] + 4 && code[last - 4] == 0
+    return last - 4
+  end
+  return last
+end
+
+# The only call that preserves the caller's temporary registers is
+# checked indexing. The allocator uses the same ABI as user methods.
+kernel def nx_leaf(code: Array(U32), pc: U32, stop: U32): Bool
+  while pc < stop
+    if code[pc] == 0x10 && code[pc + 1] != 0
+      return false
+    end
+    pc = pc + 2
+  end
+  return true
+end
+
+# Keep two frequently accessed locals in callee-saved registers. The
+# decoder records the end of every loop. Weight the first two nesting
+# levels. The top two bits record a load before assignment and a store.
+# Prefer values that are both read on entry and written in the loop. Local
+# numbers above 63 keep their regular frame slots. Ties prefer lower IDs.
+kernel def nx_hot(code: Array(U32), s: Mut(U32), pc: U32, stop: U32, fixed: U32, locals: U32): Unit
+  s[12] = 0xffffffff
+  s[13] = 0xffffffff
+  if s[1] < 2 || locals <= 4 || locals <= fixed || stop - pc < 16
+    return
+  end
+  n = select(locals < 64, locals, 64)
+  for i in fixed...n
+    s[16 + i] = 0
+  end
+  outer = 0
+  inner = 0
+  while pc < stop
+    op = code[pc]
+    if op == 3
+      if pc >= outer
+        outer = code[pc + 1]
+      else
+        if pc >= inner
+          inner = code[pc + 1]
+        end
+      end
+    end
+    if pc < outer && (op == 0x20 || op == 0x21)
+      id = code[pc + 1]
+      if id >= fixed && id < n
+        old = s[16 + id]
+        if op == 0x21
+          old = old | 0x80000000
+        else
+          if old == 0
+            old = 0x40000000
+          end
+        end
+        weight = select(pc < inner, 8, 1) << (op & 1)
+        s[16 + id] = old + weight
+      end
+    end
+    pc = pc + 2
+  end
+  best = 1
+  second = 1
+  for i in fixed...n
+    item = s[16 + i]
+    score = (item & 0x3fffffff) * select(item >> 30 == 3, 2, 1)
+    if score > second
+      if score > best
+        s[13] = s[12]
+        second = best
+        s[12] = i
+        best = score
+      else
+        s[13] = i
+        second = score
+      end
+    end
+  end
+end
+
+# Recognize a single local increment or decrement without consuming a
+# neighboring expression. The caller has checked the leading local.get.
+kernel def nx_step(code: Array(U32), pc: U32, stop: U32): U32
+  if pc + 6 < stop && code[pc + 2] == 0x41 && code[pc + 3] == 1 && code[pc + 6] == 0x21 && code[pc + 7] == code[pc + 1]
+    if code[pc + 4] == 0x6a || code[pc + 4] == 0x6b
+      return code[pc + 4] - 0x69
+    end
+  end
+  return 0
+end
+
+# A comparison can feed an if or a loop exit through one optional eqz.
+# Record offsets are even, so bit zero can encode a branch on true.
+kernel def nx_predicate(code: Array(U32), pc: U32, stop: U32): U32
+  invert = pc < stop && code[pc] == 0x45
+  if invert
+    pc = pc + 2
+  end
+  if pc >= stop || (code[pc] != 4 && code[pc] != 0xd)
+    return 0
+  end
+  return pc | select((code[pc] == 4) == invert, 1, 0)
 end

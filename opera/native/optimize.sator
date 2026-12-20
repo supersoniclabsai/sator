@@ -91,6 +91,18 @@ kernel def nx_value(m: Mut(U32), f: Mut(U32), table: Mut(U32), tag: U32, a: U32,
     end
   end
   if level >= 2
+    # Compose adjacent literal operations using U32 arithmetic. Keep the
+    # intermediate node available if another consumer still needs it.
+    if tag >= 3 && tag <= 8 && f[a * 4 + 3] == tag && f[b * 4 + 3] == 0
+      l = nx_at(m, a)
+      rhs = m[l + 2]
+      if f[rhs * 4 + 3] == 0
+        combined = nx_binary(nx_opcode(select(tag == 4, 3, tag)), f[rhs * 4 + 1], bl)
+        number = nx_intern(m, f, table, 0, combined, 0, 0)
+        lhs = m[l + 1]
+        return nx_intern(m, f, table, tag, lhs, number, 0)
+      end
+    end
     same = nx_cancel(m, f, tag, a, b)
     if same == 0 && nx_commutes(tag)
       same = nx_cancel(m, f, tag, b, a)
@@ -109,6 +121,18 @@ kernel def nx_value(m: Mut(U32), f: Mut(U32), table: Mut(U32), tag: U32, a: U32,
   if level == 3
     x = f[4 * a + 3]
     y = f[4 * b + 3]
+    # Disjoint bit fields make OR and XOR equivalent to addition. Two
+    # shifts of the same word then have one constant multiplier.
+    if x == 15 && y == 15 && (tag == 3 || ((tag == 7 || tag == 8) && (ah & bh) == 0))
+      l = nx_at(m, a)
+      r = nx_at(m, b)
+      if m[l + 1] == m[r + 1]
+        v = m[l + 1]
+        factor = (1 << m[l + 2]) + (1 << m[r + 2])
+        mult = nx_intern(m, f, table, 0, factor, 0, 0)
+        return nx_intern(m, f, table, 5, v, mult, 0)
+      end
+    end
     if direct && (tag == 7 || tag == 8) && ((x == 15 && y == 16) || (x == 16 && y == 15))
       l = nx_at(m, select(x == 15, a, b))
       r = nx_at(m, select(x == 15, b, a))

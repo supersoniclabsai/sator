@@ -4,12 +4,12 @@
 set -euo pipefail
 export LC_ALL=C
 mode=native
-if [[ ${1:-} == --seed ]]; then
-    mode=seed
+if [[ ${1:-} == --seed || ${1:-} == --upgrade ]]; then
+    mode=${1#--}
     shift
 fi
 if [[ $# -lt 2 || $# -gt 3 ]]; then
-    echo 'usage: bash tools/rebuild_native.sh [--seed] OPERA_OR_SEED NEW_DIRECTORY [-O0|-O1|-O2|-O3]' >&2
+    echo 'usage: bash tools/rebuild_native.sh [--seed|--upgrade] OPERA_OR_SEED NEW_DIRECTORY [-O0|-O1|-O2|-O3]' >&2
     exit 2
 fi
 initial=$1
@@ -23,7 +23,7 @@ case "$(uname -sm)" in
 esac
 test -f "$initial"
 if [[ $initial != */* ]]; then initial=./$initial; fi
-if [[ $mode == native ]]; then test -x "$initial"; fi
+if [[ $mode != seed ]]; then test -x "$initial"; fi
 mkdir -p -- "$(dirname "$out")"
 mkdir -- "$out"
 out=$(cd -- "$out" && pwd)
@@ -63,6 +63,15 @@ else
     stage_zero=("$initial")
     PATH= "$initial" bootstrap "${sources[@]}" --target "$target" "$level" -o "$work/assemble"
     assemble_source "$work/source" "$work/templates" "$work/assemble"
+    first_assembler="$work/assemble"
+    if [[ $mode == upgrade ]]; then
+        # The previous revision may use a different code generator.
+        # Start all three equality checks with the current generator.
+        PATH= "$initial" bootstrap "$work/source" --target "$target" "$level" -o "$work/bridge"
+        stage_zero=("$work/bridge")
+        first_assembler="$work/current"
+        PATH= "$work/bridge" bootstrap "${sources[@]}" --target "$target" "$level" -o "$first_assembler"
+    fi
 fi
 
 PATH= "${stage_zero[@]}" bootstrap "$work/source" --target "$target" "$level" -o "$work/one"
@@ -70,6 +79,11 @@ PATH= "$work/one" bootstrap "${sources[@]}" --target "$target" "$level" -o "$wor
 assemble_source "$out/opera.sator" "$work/second.templates" "$work/again"
 cmp "$work/source" "$out/opera.sator"
 cmp "$work/templates" "$work/second.templates"
+PATH= "$work/again" emit opera/modules opera/c/*.c opera/swift/*.swift opera/runtime/* \
+    opera/fpu64.v opera/rtl64.v -o "$out/targets.sator"
+PATH= "$work/again" self "$out/targets.sator" opera/*.sator opera/native/*.sator \
+    opera/runtime/*.sator -o "$work/only-sator"
+cmp "$work/only-sator" "$out/opera.sator"
 PATH= "$work/one" bootstrap "$out/opera.sator" --target "$target" "$level" -o "$work/two"
 PATH= "$work/two" bootstrap "$out/opera.sator" --target "$target" "$level" -o "$out/opera"
 cmp "$work/one" "$work/two"
@@ -89,7 +103,7 @@ if [[ $mode == seed ]]; then
     PATH= "$out/opera" bootstrap "${sources[@]}" --target wasm -o "$work/again.wasm"
     cmp "$work/assemble.wasm" "$work/again.wasm"
 else
-    cmp "$work/assemble" "$work/again"
+    cmp "$first_assembler" "$work/again"
     PATH= "$work/one" bootstrap "$work/source" --target wasm -o "$work/initial.wasm"
     cmp "$work/initial.wasm" "$out/opera.wasm"
 fi
@@ -102,5 +116,5 @@ for pair in "$other=opera-$other" windows-x64=opera-windows-x64.exe swift=opera.
 done
 [[ $(PATH= "$out/opera" run examples/soma.sator) == 42 ]]
 (cd "$out" && "${checksum[@]}" seed.wasm opera.sator opera.wasm opera "opera-$other" \
-    opera-windows-x64.exe opera.swift opera.c > SHA256SUMS && "${checksum[@]}" -c SHA256SUMS)
+    opera-windows-x64.exe opera.swift opera.c targets.sator > SHA256SUMS && "${checksum[@]}" -c SHA256SUMS)
 echo "OPERA $level for $target in $out"

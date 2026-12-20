@@ -1,0 +1,205 @@
+# Fold runs of identical Unit calls with one or two fixed local inputs
+# followed by up to three literals. The loop still calls the same method
+# in order, including its mutations and traps. No delimiter, alternate
+# entry or other producer may appear inside a run. Return the count,
+# local count and literal count in disjoint fields, or zero.
+kernel def nx_repeat(p: Array(U32), code: Array(U32), pc: U32, stop: U32): U32
+  fixed = select(code[pc + 2] == 0x20, 2, 1)
+  pos = pc + 2 * fixed
+  if code[pos] != 0x41
+    return 0
+  end
+  literals = 1
+  while literals < 3 && code[pos + literals * 2] == 0x41
+    literals = literals + 1
+  end
+  argc = fixed + literals
+  call = 2 * argc
+  target = code[pc + call + 1]
+  if code[pc + call] != 0x10 || target < 2
+    return 0
+  end
+  f = signature(target - 2)
+  if p[f + 1] != argc || p[f + 2] != 5
+    return 0
+  end
+  stride = call + 2
+  count = 1
+  at = pc + stride
+  while at + stride <= stop && code[at + call] == 0x10 && code[at + call + 1] == target
+    k = 0
+    while k < call && code[at + k] == code[pc + k] && (k >= 2 * fixed || code[at + k + 1] == code[pc + k + 1])
+      k = k + 2
+    end
+    if k != call
+      return select(count < 8, 0, (count << 8) | (fixed << 4) | literals)
+    end
+    count = count + 1
+    at = at + stride
+  end
+  return select(count < 8, 0, (count << 8) | (fixed << 4) | literals)
+end
+
+# X23 and X24 are preserved across nested runs. ADR always points to the
+# first literal just past the loop, regardless of the number of records.
+kernel def arm_repeat(p: Array(U32), code: Array(U32), s: Mut(U32), out: Mut(U32), pc: U32, run: U32): U32
+  count = run >> 8
+  fixed = (run >> 4) & 15
+  n = run & 15
+  stride = 2 * (fixed + n + 1)
+  if s[0] + count * n + 48 >= len(out)
+    s[3] = 1
+    return count * stride
+  end
+  arm_flush(s, out)
+  arm_emit(s, out, 0xa9bf63f7)
+  adr = s[0]
+  arm_emit(s, out, 0)
+  arm_number(s, out, 24, count)
+  top = s[0]
+  dest = code[pc + stride - 1] - 2
+  direct = p[nx_meta(dest) + 2] <= 4
+  for i in 0...fixed
+    arm_local(s, out, code[pc + i * 2 + 1], false, select(direct, i, 0))
+    if !direct
+      arm_emit(s, out, 0xb80046a0)
+    end
+  end
+  for i in 0...n
+    arm_emit(s, out, 0xb84046e0 | select(direct, fixed + i, 0)) # ldr wN,[x23],#4
+    if !direct
+      arm_emit(s, out, 0xb80046a0)
+    end
+  end
+  arm_emit(s, out, 0x94000000 | p[nx_meta(dest)])
+  arm_emit(s, out, 0x71000718) # subs w24,w24,#1
+  back = arm_conditional(0x54000001, s[0], top)
+  arm_emit(s, out, back)
+  arm_emit(s, out, 0xa8c163f7)
+  arm_emit(s, out, 0x16000000 | (count * n))
+  out[adr] = 0x10000017 | ((s[0] - adr) << 5)
+  for i in 0...count
+    for j in 0...n
+      arm_emit(s, out, code[pc + i * stride + (fixed + j) * 2 + 1])
+    end
+  end
+  return count * stride
+end
+
+# C and Swift share the same run detector. Give each literal table a
+# private scope, leaving the caller's simulated stack depth unchanged.
+kernel def source_repeat(code: Array(U32), out: Mut(U32), pc: U32, run: U32, c: Bool): U32
+  count = run >> 8
+  fixed = (run >> 4) & 15
+  n = run & 15
+  step = 2 * (fixed + n + 1)
+  if c
+    triple(out, "{sta", "tic ", "cons")
+    triple(out, "t W ", "t[]=", "{")
+  else
+    text(out, "do {")
+    line(out)
+    triple(out, "let ", "t:[U", "Int3")
+    pair(out, "2] =", " [")
+  end
+  for i in 0...count
+    if (i & 7) == 0
+      line(out)
+    end
+    for j in 0...n
+      decimal(out, code[pc + i * step + 2 * (fixed + j) + 1])
+      text(out, ",")
+    end
+  end
+  if c
+    triple(out, "};fo", "r(W ", "k=0;")
+    text(out, "k<")
+    decimal(out, count * n)
+    text(out, ";k+=")
+    decimal(out, n)
+    text(out, "){")
+  else
+    text(out, "]")
+    line(out)
+    triple(out, "for ", "k in", " str")
+    triple(out, "ide(", "from", ":0,t")
+    text(out, "o:")
+    decimal(out, count * n)
+    text(out, ",by:")
+    decimal(out, n)
+    text(out, ") {")
+  end
+  line(out)
+  sw_name(out, code[pc + step - 1] - 2)
+  text(out, select(c, "(h,", "("))
+  for i in 0...fixed
+    sw_slot(out, code[pc + i * 2 + 1])
+    text(out, ",")
+  end
+  for j in 0...n
+    if j > 0
+      text(out, ",")
+    end
+    text(out, "t[k+")
+    decimal(out, j)
+    text(out, "]")
+  end
+  text(out, select(c, ");", ")"))
+  line(out)
+  text(out, "}}")
+  line(out)
+  return count * step
+end
+
+# Preserve the host's RBX and RBP and use the regular kernel ABI for
+# every iteration. Only the CALL needs an application label relocation.
+kernel def x_repeat(p: Array(U32), code: Array(U32), s: Mut(U32), out: Mut(U32), refs: Mut(U32), pc: U32, run: U32): U32
+  count = run >> 8
+  fixed = (run >> 4) & 15
+  n = run & 15
+  stride = 2 * (fixed + n + 1)
+  if out[0] + count * n * 4 + 192 >= len(out)
+    s[3] = 1
+    return count * stride
+  end
+  x_flush(s, out)
+  raw(out, 2, 0x5355)
+  raw(out, 3, 0x488d1d) # lea rbx,[rip+data]
+  adr = out[0]
+  little(out, 0)
+  x_mov(out, 5, count)
+  top = out[0]
+  for i in 0...fixed + n
+    if i < fixed
+      id = code[pc + i * 2 + 1]
+      # The literal loop borrows RBX and RBP after saving them here.
+      if id == s[12] || id == s[13]
+        raw(out, 4, select(id == s[12], 0x8b442408, 0x8b442400))
+      else
+        x_slot(out, 0x8b, id, 0)
+      end
+    else
+      raw(out, 2, 0x8b43)
+      elf_put(out, (i - fixed) * 4)
+    end
+    raw(out, 4, 0x41894500 | (i * 4))
+  end
+  raw(out, 4, 0x4883c300 | (n * 4))
+  raw(out, 4, 0x4983c500 | ((fixed + n) * 4))
+  dest = code[pc + stride - 1] - 2
+  elf_put(out, 0xe8)
+  x_reference(out, refs, pc, p[nx_meta(dest)])
+  raw(out, 3, 0xffcd75) # dec ebp / jnz top
+  back = top - out[0] - 1
+  elf_put(out, back)
+  raw(out, 3, 0x5d5be9)
+  little(out, count * n * 4)
+  data = out[0]
+  x_disp(out, adr, data)
+  for i in 0...count
+    for j in 0...n
+      little(out, code[pc + i * stride + (fixed + j) * 2 + 1])
+    end
+  end
+  return count * stride
+end

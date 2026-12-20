@@ -1,0 +1,51 @@
+# The host widens each argument, including its NUL terminator. Replace
+# consumed characters in place with one U32 per argument. The write
+# cursor cannot overtake the read cursor. A set mask bit requests Bool.
+kernel def rt_args(a: Mut(U32), n: U32, lo: U32, hi: U32): Bool
+  if n > 64
+    return false
+  end
+  at = 0
+  for i in 0...n
+    if at >= len(a) || a[at] == 0
+      return false
+    end
+    value = 0
+    while at < len(a) && a[at] != 0
+      d = a[at] - 48
+      if d > 9 || value > 429496729 || (value == 429496729 && d > 5)
+        return false
+      end
+      value = 10 * value + d
+      at = at + 1
+    end
+    mask = select(i < 32, lo, hi)
+    if at == len(a) || (value > 1 && ((mask >> (i & 31)) & 1) != 0)
+      return false
+    end
+    a[i] = value
+    at = at + 1
+  end
+  return at == len(a)
+end
+
+# The longest decimal result occupies ten digits and a line feed.
+kernel def rt_show(value: U32, out: Mut(U32)): U32
+  n = 1
+  v = value
+  while v >= 10
+    v = v / 10
+    n = n + 1
+  end
+  if n >= len(out)
+    return 0
+  end
+  out[n] = 10
+  i = n
+  while i > 0
+    i = i - 1
+    out[i] = value % 10 + 48
+    value = value / 10
+  end
+  return n + 1
+end

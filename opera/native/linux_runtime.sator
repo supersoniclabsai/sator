@@ -40,73 +40,22 @@ kernel def x_linux_start(s: Mut(U32), out: Mut(U32)): Unit
   raw(out, 3, 0x892c24) # mov dword ptr [rsp], ebp
 end
 
-kernel def x_linux_program(s: Mut(U32), out: Mut(U32)): Unit
-  raw(out, 3, 0x4439d5) # cmp ebp, r10d
-  raw(out, 4, 0x0f859100) # jne Lfail
-  raw(out, 2, 0x0000)
-  raw(out, 3, 0x4489cd) # mov ebp, r9d
-  raw(out, 3, 0x4531c0) # xor r8d, r8d
-  # Larg
-  raw(out, 3, 0x4539d0) # cmp r8d, r10d
-  raw(out, 2, 0x7443) # je Lcall
-  raw(out, 4, 0x4a8b34c3) # mov rsi, qword ptr [rbx + 8*r8]
-  raw(out, 2, 0x31c0) # xor eax, eax
-  raw(out, 3, 0x0fb616) # movzx edx, byte ptr [rsi]
-  # Ldigit
-  raw(out, 3, 0x83ea30) # sub edx, 0x30
-  raw(out, 3, 0x83fa09) # cmp edx, 0x9
-  raw(out, 2, 0x7775) # ja Lfail
-  raw(out, 4, 0x486bc00a) # imul rax, rax, 0xa
-  raw(out, 3, 0x4801d0) # add rax, rdx
-  raw(out, 3, 0x4889c1) # mov rcx, rax
-  raw(out, 4, 0x48c1e920) # shr rcx, 0x20
-  raw(out, 2, 0x7565) # jne Lfail
-  raw(out, 3, 0x48ffc6) # inc rsi
-  raw(out, 3, 0x0fb616) # movzx edx, byte ptr [rsi]
-  raw(out, 2, 0x85d2) # test edx, edx
-  raw(out, 2, 0x75de) # jne Ldigit
-  raw(out, 4, 0x4d0fa3c3) # bt r11, r8
-  raw(out, 2, 0x7305) # jae Lsave
-  raw(out, 3, 0x83f801) # cmp eax, 0x1
-  raw(out, 2, 0x7750) # ja Lfail
-  # Lsave
-  raw(out, 4, 0x41894500) # mov dword ptr [r13], eax
-  raw(out, 4, 0x4983c504) # add r13, 0x4
-  raw(out, 3, 0x41ffc0) # inc r8d
-  raw(out, 2, 0xebb8) # jmp Larg
-  # Lcall
-  elf_put(out, 0xe8) # call entry
-  s[4] = out[0]
-  little(out, 0)
-  raw(out, 3, 0x83fd05) # cmp ebp, 0x5
-  raw(out, 2, 0x7435) # je Lok
-  raw(out, 4, 0x498d7510) # lea rsi, [r13 + 0x10]
-  raw(out, 3, 0xc6060a) # mov byte ptr [rsi], 0xa
-  raw(out, 4, 0xbf010000) # mov edi, 0x1
-  elf_put(out, 0x00)
-  raw(out, 4, 0xb90a0000) # mov ecx, 0xa
-  elf_put(out, 0x00)
-  # Lnumber
-  raw(out, 2, 0x31d2) # xor edx, edx
-  raw(out, 2, 0xf7f1) # div ecx
-  raw(out, 3, 0x80c230) # add dl, 0x30
-  raw(out, 3, 0x48ffce) # dec rsi
-  raw(out, 2, 0x8816) # mov byte ptr [rsi], dl
-  raw(out, 2, 0xffc7) # inc edi
-  raw(out, 2, 0x85c0) # test eax, eax
-  raw(out, 2, 0x75ee) # jne Lnumber
-  raw(out, 2, 0x89fa) # mov edx, edi
-  raw(out, 4, 0xbf010000) # mov edi, 0x1
-  elf_put(out, 0x00)
-  raw(out, 4, 0xb8010000) # mov eax, 0x1
-  elf_put(out, 0x00)
-  raw(out, 2, 0x0f05) # syscall
-  raw(out, 2, 0x39d0) # cmp eax, edx
-  raw(out, 2, 0x7504) # jne Lfail
+# EDI and RSI hold the formatted byte count and address.
+kernel def x_linux_exit(out: Mut(U32), value: Bool): U32
+  if value
+    raw(out, 2, 0x89fa) # mov edx, edi
+    raw(out, 4, 0xbf010000) # mov edi, 0x1
+    elf_put(out, 0x00)
+    raw(out, 4, 0xb8010000) # mov eax, 0x1
+    elf_put(out, 0x00)
+    raw(out, 2, 0x0f05) # syscall
+    raw(out, 2, 0x39d0) # cmp eax, edx
+    raw(out, 2, 0x7504) # jne Lfail
+  end
   # Lok
   raw(out, 2, 0x31ff) # xor edi, edi
   raw(out, 2, 0xeb05) # jmp Lexit
-  # Lfail
+  fail = out[0]
   raw(out, 4, 0xbf020000) # mov edi, 0x2
   elf_put(out, 0x00)
   # Lexit
@@ -114,6 +63,7 @@ kernel def x_linux_program(s: Mut(U32), out: Mut(U32)): Unit
   elf_put(out, 0x00)
   raw(out, 2, 0x0f05) # syscall
   raw(out, 2, 0x0f0b) # ud2
+  return fail
 end
 
 kernel def x_linux_files(s: Mut(U32), out: Mut(U32)): Unit

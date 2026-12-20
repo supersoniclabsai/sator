@@ -3,7 +3,7 @@ kernel def nx_arity(tag: U32): U32
   if tag < 2
     return 0
   end
-  return select(tag == 2 || tag == 20, 3, select((tag >= 15 && tag <= 18) || tag == 23, 1, 2))
+  return select(tag == 2 || tag == 20 || tag >= 65536, 3, select((tag >= 15 && tag <= 18) || tag == 23, 1, 2))
 end
 
 # A leaf has no calls. Map its inputs to the argument registers of the ABI

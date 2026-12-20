@@ -14,6 +14,14 @@ kernel def sw_set(out: Mut(U32), id: U32): Unit
 end
 
 kernel def sw_name(out: Mut(U32), id: U32): Unit
+  if id == 1024
+    pair(out, "rt_a", "lloc")
+    return
+  end
+  if id == 1025 || id == 1026
+    pair(out, "rt_", select(id == 1025, "args", "show"))
+    return
+  end
   text(out, "f")
   decimal(out, id)
 end
@@ -208,17 +216,17 @@ end
 
 # The C and Swift backends share stack accounting, typed calls and control
 # flow. The C runtime passes the arena explicitly for every internal call.
-kernel def source_method(p: Array(U32), code: Array(U32), out: Mut(U32), stack: Mut(U32), id: U32, c: Bool): Unit
+kernel def source_method(p: Array(U32), code: Array(U32), out: Mut(U32), stack: Mut(U32), id: U32, c: Bool, name: U32): Unit
   meta = nx_meta(id)
   f = signature(id)
   n = p[f + 1]
   ret = p[f + 2]
   if c
-    c_signature(out, id, n, ret)
+    c_signature(out, name, n, ret)
   else
     text(out, "func")
     text(out, " ")
-    sw_name(out, id)
+    sw_name(out, name)
     sw_args(out, n, 0, 0)
     if ret != 5
       triple(out, " -> ", "UInt", "32")
@@ -268,79 +276,87 @@ kernel def source_method(p: Array(U32), code: Array(U32), out: Mut(U32), stack: 
   end
   depth = 0
   while i < last
-    op = code[i]
-    arg = code[i + 1]
-    if op == 2 || op == 3 || op == 4
-      stack[depth] = op
-      depth = depth + 1
-      if op == 3
-        triple(out, "whil", select(c, "e(1)", "e tr"), select(c, "{", "ue {"))
+    run = 0
+    if p[8] != 0 && code[i] == 0x20 && i + 48 <= last
+      run = nx_repeat(p, code, i, last)
+    end
+    if run != 0
+      i = i + source_repeat(code, out, i, run, c)
+    else
+      op = code[i]
+      arg = code[i + 1]
+      if op == 2 || op == 3 || op == 4
+        stack[depth] = op
+        depth = depth + 1
+        if op == 3
+          triple(out, "whil", select(c, "e(1)", "e tr"), select(c, "{", "ue {"))
+        end
+        if op == 4
+          top = top - 1
+          text(out, select(c, "if(", "if "))
+          sw_slot(out, top)
+          if c
+            text(out, "){")
+          else
+            pair(out, " != ", "0 {")
+          end
+        end
+        stack[depth + 256] = top
       end
-      if op == 4
+      if op == 5
+        top = stack[depth + 256]
+        pair(out, "} el", "se {")
+      end
+      if op == 11
+        depth = depth - 1
+        if stack[depth] != 2
+          text(out, "}")
+        end
+      end
+      if op == 0
+        if c
+          pair(out, "abor", "t()")
+        else
+          triple(out, "fata", "lErr", "or()")
+        end
+      end
+      if op == 0xd
         top = top - 1
         text(out, select(c, "if(", "if "))
         sw_slot(out, top)
         if c
-          text(out, "){")
+          pair(out, ")bre", "ak;")
         else
-          pair(out, " != ", "0 {")
+          triple(out, " != ", "0 { ", "brea")
+          text(out, "k }")
         end
       end
-      stack[depth + 256] = top
-    end
-    if op == 5
-      top = stack[depth + 256]
-      pair(out, "} el", "se {")
-    end
-    if op == 11
-      depth = depth - 1
-      if stack[depth] != 2
-        text(out, "}")
+      if op == 0xf
+        pair(out, "retu", "rn")
+        if ret != 5
+          top = top - 1
+          text(out, " ")
+          sw_slot(out, top)
+        end
       end
-    end
-    if op == 0
-      if c
-        pair(out, "abor", "t()")
-      else
-        triple(out, "fata", "lErr", "or()")
+      if op == 0x10
+        top = sw_invoke(p, out, top, arg, c)
       end
-    end
-    if op == 0xd
-      top = top - 1
-      text(out, select(c, "if(", "if "))
-      sw_slot(out, top)
-      if c
-        pair(out, ")bre", "ak;")
-      else
-        triple(out, " != ", "0 { ", "brea")
-        text(out, "k }")
-      end
-    end
-    if op == 0xf
-      pair(out, "retu", "rn")
-      if ret != 5
+      if op == 0x1a
         top = top - 1
-        text(out, " ")
-        sw_slot(out, top)
       end
+      if op >= 0x1b
+        top = sw_value(out, top, op, arg, c)
+      end
+      if c && (op == 0 || op == 0xf || op == 0x10 || op >= 0x1b)
+        text(out, ";")
+      end
+      if top > maximum
+        maximum = top
+      end
+      line(out)
+      i = i + 2
     end
-    if op == 0x10
-      top = sw_invoke(p, out, top, arg, c)
-    end
-    if op == 0x1a
-      top = top - 1
-    end
-    if op >= 0x1b
-      top = sw_value(out, top, op, arg, c)
-    end
-    if c && (op == 0 || op == 0xf || op == 0x10 || op >= 0x1b)
-      text(out, ";")
-    end
-    if top > maximum
-      maximum = top
-    end
-    line(out)
-    i = i + 2
   end
   if c && maximum == 0
     maximum = 1
@@ -425,19 +441,14 @@ kernel def sw_program(src: Array(U32), p: Array(U32), out: Mut(U32), library: Bo
     pair(out, "rgum", "ents")
     text(out, "(")
     decimal(out, n)
+    text(out, ", ")
+    decimal(out, nx_mask(p, 0))
+    text(out, ", ")
+    decimal(out, nx_mask(p, 32))
     text(out, ")")
     line(out)
-    for i in 0...n
-      if p[f + 5 + i * 2] == 1
-        pair(out, "if a", "rgs[")
-        decimal(out, i)
-        triple(out, "] > ", "1 { ", "exit")
-        pair(out, "(2) ", "}")
-        line(out)
-      end
-    end
     if p[f + 2] != 5
-      pair(out, "prin", "t(")
+      pair(out, "show", "(")
     end
     sw_public(src, out)
     sw_args(out, n, 0, 3)
@@ -453,9 +464,12 @@ kernel def sw_source(src: Array(U32), p: Array(U32), code: Array(U32), command: 
   out = buffer(1572864, 0)
   stack = buffer(513, 0)
   sw_memory(out)
+  if !source_heap(out, stack, false) || (command == 1 && !source_words(out, stack, false))
+    return buffer(0, 0)
+  end
   for i in 0...p[2]
     if p[nx_meta(i) + 3] != 0
-      source_method(p, code, out, stack, i, false)
+      source_method(p, code, out, stack, i, false, i)
     end
   end
   if command == 2
@@ -463,11 +477,12 @@ kernel def sw_source(src: Array(U32), p: Array(U32), code: Array(U32), command: 
     if p[f + 1] != 1 || p[f + 2] != 4 || p[f + 5] != 2
       return buffer(0, 0)
     end
-    triple(out, "func", " ent", "ry()")
+    triple(out, "func", " ent", "ry(_")
+    triple(out, " a: ", "UInt", "32)")
     triple(out, " -> ", "UInt", "32 {")
     pair(out, " ret", "urn ")
     sw_name(out, p[7])
-    pair(out, "(0) ", "}")
+    pair(out, "(a) ", "}")
     line(out)
     text(out, "}")
     line(out)

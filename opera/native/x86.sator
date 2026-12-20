@@ -106,6 +106,40 @@ kernel def x_abi(i: U32, windows: Bool): U32
   return select(i < 2, i + 1, i + 6)
 end
 
+# CMP has already set the flags. MOV preserves them. Reverse the
+# conditional move when the destination already contains the false arm.
+kernel def x_choose(out: Mut(U32), rd: U32, yes: U32, no: U32, cc: U32): Unit
+  if rd == no
+    x_rm(out, 0xf40 | cc, rd, yes)
+  else
+    x_copy(out, rd, yes)
+    x_rm(out, 0xf40 | (cc ^ 1), rd, no)
+  end
+end
+
+kernel def x_lea(out: Mut(U32), rd: U32, base: U32, index: U32, shift: U32): Unit
+  if base >= 32 || index >= 32
+    if rd == base
+      x_copy(out, 0, base)
+      base = 0
+    end
+    x_copy(out, rd, index)
+    x_rm(out, 0xc1, 4, rd)
+    elf_put(out, shift)
+    x_rm(out, 3, rd, base)
+    return
+  end
+  # Only caller-saved registers are assigned. Neither RSP nor RBP
+  # can be an input, so a SIB with no displacement always suffices.
+  rex = 0x40 | ((rd >> 3) << 2) | ((index >> 3) << 1) | (base >> 3)
+  if rex != 0x40
+    elf_put(out, rex)
+  end
+  elf_put(out, 0x8d)
+  elf_put(out, 4 | ((rd & 7) << 3))
+  elf_put(out, (shift << 6) | ((index & 7) << 3) | (base & 7))
+end
+
 kernel def x_leaf_op(mir: Array(U32), loc: Array(U32), out: Mut(U32), at: U32, dest: U32): Unit
   tag = mir[at]
   rd = select(dest < 32, dest, 0)
@@ -115,6 +149,41 @@ kernel def x_leaf_op(mir: Array(U32), loc: Array(U32), out: Mut(U32), at: U32, d
     return
   end
   a = loc[mir[at + 1]]
+  if tag == 19
+    x_lea(out, rd, a, loc[mir[at + 2]], mir[at + 3])
+    x_copy(out, dest, rd)
+    return
+  end
+  if tag == 24
+    b = loc[mir[at + 2]]
+    kind = mir[at + 3]
+    if a >= 32
+      x_copy(out, 0, a)
+      x_rm(out, 0x3b, 0, b)
+    else
+      x_rm(out, 0x3b, a, b)
+    end
+    x_choose(out, rd, a, b, (elf_condition(kind & 255) & 15) ^ (kind >> 8))
+    x_copy(out, dest, rd)
+    return
+  end
+  if tag >= 65536
+    n = tag & 4095
+    kind = tag >> 16
+    if n == 128 && (kind == 11 || kind == 14)
+      kind = select(kind == 11, 12, 13)
+      n = 127
+    end
+    x_rm(out, select(n < 128, 0x83, 0x81), 7, a)
+    if n < 128
+      elf_put(out, n)
+    else
+      little(out, n)
+    end
+    x_choose(out, rd, loc[mir[at + 2]], loc[mir[at + 3]], elf_condition(kind) & 15)
+    x_copy(out, dest, rd)
+    return
+  end
   if tag == 18
     result = x_leaf_imm(out, mir[at + 3], rd, a, mir[at + 2])
     x_copy(out, dest, result)
@@ -178,6 +247,12 @@ kernel def x_leaf(mir: Array(U32), out: Mut(U32), level: U32, windows: Bool, bod
   for i in 0...total
     if loc[i] < 31
       loc[i] = x_abi(loc[i], windows)
+    end
+  end
+  if level != 0 && mir[3] >= n && mir[3] + 1 == total
+    last = mir[nx_at(mir, mir[3])]
+    if last < 3 || (last >= 9 && last <= 14) || last == 19 || last == 24 || last >= 65536
+      loc[mir[3]] = 0
     end
   end
   size = (loc[total] * 4 + 15) & 0xfffffff0

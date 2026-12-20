@@ -28,82 +28,86 @@ kernel def arm_finish(s: Mut(U32), out: Mut(U32)): Unit
   arm_emit(s, out, 0xd65f03c0) # ret
 end
 
-# Unsigned decimal CLI, matching the portable ELF writer. Reject a bad
-# argument or a failed write with status 2. Unit produces no bytes.
+# Darwin provides argv bytes and write(2). Conversion, Bool checking
+# and decimal formatting run in the linked SATOR methods. Offset zero
+# names a vector in the request area, disjoint from all heap objects.
 kernel def arm_arguments(p: Array(U32), s: Mut(U32), out: Mut(U32)): Bool
-  f = signature(p[7])
-  lo = 0
-  hi = 0
-  for i in 0...p[f + 1]
-    kind = p[f + 5 + 2 * i]
-    if kind > 1
-      return false
-    end
-    if i < 32
-      lo = lo | (kind << i)
-    else
-      hi = hi | (kind << (i - 32))
-    end
-  end
-  if p[f + 2] == 4
+  if !nx_numeric(p)
     return false
   end
-  arm_number(s, out, 26, p[f + 1])
-  arm_number(s, out, 27, lo)
-  if hi != 0
-    arm_emit(s, out, 0xf2c0001b | ((hi & 65535) << 5))
-    arm_emit(s, out, 0xf2e0001b | ((hi >> 16) << 5))
+  f = signature(p[7])
+  n = p[f + 1]
+  arm_emit(s, out, 0x710002ff | (n << 10)) # cmp w23,#arity
+  count = s[0]
+  arm_emit(s, out, 0)
+  large = 0
+  bad = 0
+  if n != 0
+    arm_emit(s, out, 0xaa1303ea) # mov x10,x19
+    arm_emit(s, out, 0x5280000b)
+    arm_emit(s, out, 0x52a0010c) # mov w12,#524288
+    arm_emit(s, out, 0x5280000d)
+    arm_emit(s, out, 0xf86b7b09) # Larg: ldr x9,[x24,x11,lsl #3]
+    arm_emit(s, out, 0x110005ad) # Lchar: add w13,w13,#1
+    arm_emit(s, out, 0x6b0c01bf)
+    large = s[0]
+    arm_emit(s, out, 0)
+    arm_emit(s, out, 0x3840152e) # ldrb w14,[x9],#1
+    arm_emit(s, out, 0xb8004d4e) # str w14,[x10,#4]!
+    arm_emit(s, out, 0x35ffff6e)
+    arm_emit(s, out, 0x1100056b)
+    arm_emit(s, out, 0x6b17017f)
+    arm_emit(s, out, 0x54fffee3)
+    arm_emit(s, out, 0xb900026d) # str w13,[x19]
+    arm_number(s, out, 0, 0)
+    arm_number(s, out, 1, n)
+    arm_number(s, out, 2, nx_mask(p, 0))
+    arm_number(s, out, 3, nx_mask(p, 32))
+    arm_emit(s, out, 0x288106a0)
+    arm_emit(s, out, 0x28810ea2)
+    s[10] = s[0]
+    arm_emit(s, out, 0) # bl rt_args
+    bad = s[0]
+    arm_emit(s, out, 0)
+    arm_emit(s, out, 0xaa1303ea)
+    arm_number(s, out, 11, n)
+    arm_emit(s, out, 0xb8404d49) # copy arguments to the operand stack
+    arm_emit(s, out, 0xb80046a9)
+    arm_emit(s, out, 0x7100056b)
+    arm_emit(s, out, 0x54ffffa1)
   end
-  arm_number(s, out, 28, p[f + 2])
-  arm_emit(s, out, 0x6b1a02ff) # cmp w23,w26
-  arm_emit(s, out, 0x540005c1) # b.ne Lfail
-  arm_emit(s, out, 0x52800019) # mov w25,#0
-  arm_emit(s, out, 0x5280014a) # mov w10,#10
-  arm_emit(s, out, 0x6b1a033f) # cmp w25,w26
-  arm_emit(s, out, 0x54000260) # b.eq Lcall
-  arm_emit(s, out, 0xf8797b0b) # ldr x11,[x24,x25,lsl #3]
-  arm_emit(s, out, 0xd2800009) # mov x9,#0
-  arm_emit(s, out, 0x38401561) # ldrb w1,[x11],#1
-  arm_emit(s, out, 0x5100c021) # sub w1,w1,#48
-  arm_emit(s, out, 0x7100243f) # cmp w1,#9
-  arm_emit(s, out, 0x54000488) # b.hi Lfail
-  arm_emit(s, out, 0x9b0a0529) # madd x9,x9,x10,x1
-  arm_emit(s, out, 0xd360fd22) # lsr x2,x9,#32
-  arm_emit(s, out, 0xb5000422) # cbnz x2,Lfail
-  arm_emit(s, out, 0x38401561) # ldrb w1,[x11],#1
-  arm_emit(s, out, 0x35ffff21) # cbnz w1,Ldigit
-  arm_emit(s, out, 0x9ad9276c) # lsr x12,x27,x25
-  arm_emit(s, out, 0x3600006c) # tbz x12,#0,Lpush
-  arm_emit(s, out, 0x7100053f) # cmp w9,#1
-  arm_emit(s, out, 0x54000368) # b.hi Lfail
-  arm_emit(s, out, 0xb80046a9) # str w9,[x21],#4
-  arm_emit(s, out, 0x11000739) # add w25,w25,#1
-  arm_emit(s, out, 0x17ffffed) # b Larg
   s[4] = s[0]
   arm_emit(s, out, 0) # bl entry
-  arm_emit(s, out, 0x7100179f) # cmp w28,#5
-  arm_emit(s, out, 0x54000260) # b.eq Lok
-  arm_emit(s, out, 0x5280014a) # mov w10,#10
-  arm_emit(s, out, 0x910042a1) # add x1,x21,#16
-  arm_emit(s, out, 0x381ffc2a) # strb w10,[x1,#-1]!
-  arm_emit(s, out, 0x52800022) # mov w2,#1
-  arm_emit(s, out, 0x1aca0809) # udiv w9,w0,w10
-  arm_emit(s, out, 0x1b0a812b) # msub w11,w9,w10,w0
-  arm_emit(s, out, 0x1100c16b) # add w11,w11,#48
-  arm_emit(s, out, 0x381ffc2b) # strb w11,[x1,#-1]!
-  arm_emit(s, out, 0x2a0903e0) # mov w0,w9
-  arm_emit(s, out, 0x11000442) # add w2,w2,#1
-  arm_emit(s, out, 0x35ffff40) # cbnz w0,Ldecimal
-  arm_emit(s, out, 0x2a0203e9) # mov w9,w2
-  arm_emit(s, out, 0x52800020) # mov w0,#1
-  arm_emit(s, out, 0xd2800090) # mov x16,#4
-  arm_emit(s, out, 0xd4001001) # svc #0x80
-  arm_emit(s, out, 0x540000a2) # b.cs Lfail
-  arm_emit(s, out, 0x6b09001f) # cmp w0,w9
-  arm_emit(s, out, 0x54000061) # b.ne Lfail
-  arm_emit(s, out, 0x52800000) # mov w0,#0
-  arm_emit(s, out, 0x14000002) # b Ldone
-  arm_emit(s, out, 0x52800040) # mov w0,#2
+  if p[f + 2] != 5
+    arm_emit(s, out, 0x52800161)
+    arm_emit(s, out, 0xb9000261) # eleven output slots
+    arm_emit(s, out, 0x28817ea0) # stp w0,wzr,[x21],#8
+    s[11] = s[0]
+    arm_emit(s, out, 0) # bl rt_show
+    arm_emit(s, out, 0x2a0003e9)
+    arm_emit(s, out, 0x91001261)
+    arm_emit(s, out, 0x52800002)
+    arm_emit(s, out, 0xb862782a) # pack words to bytes
+    arm_emit(s, out, 0x3822682a)
+    arm_emit(s, out, 0x11000442)
+    arm_emit(s, out, 0x6b09005f)
+    arm_emit(s, out, 0x54ffff83)
+    arm_emit(s, out, 0x52800020)
+    arm_emit(s, out, 0xd2800090)
+    arm_emit(s, out, 0xd4001001) # write(stdout,bytes,len)
+    arm_emit(s, out, 0x540000a2)
+    arm_emit(s, out, 0x6b09001f)
+    arm_emit(s, out, 0x54000061)
+  end
+  arm_emit(s, out, 0x52800000)
+  arm_emit(s, out, 0x14000002)
+  fail = s[0]
+  arm_emit(s, out, 0x52800040)
+  out[count] = arm_conditional(0x54000001, count, fail)
+  if n != 0
+    out[large] = arm_conditional(0x54000002, large, fail)
+    out[bad] = arm_conditional(0x34000000, bad, fail)
+  end
   return true
 end
 
@@ -113,6 +117,13 @@ kernel def arm_image(p: Array(U32), code: Array(U32), level: U32, compiler: Bool
   s[0] = 256
   s[1] = level
   arm_start(s, out)
+  needs = nx_needs_heap(p, code)
+  if needs
+    # Keep the original 94 MiB payload and reserve two descriptor words.
+    arm_number(s, out, 9, 0x1780001)
+    arm_emit(s, out, 0xb8344a69) # str w9,[x19,w20,uxtw]
+    arm_emit(s, out, 0x910022b5) # add x21,x21,#8
+  end
   if compiler
     f = signature(p[7])
     if p[f + 1] != 1 || p[f + 2] != 4 || p[f + 5] != 2
@@ -125,7 +136,22 @@ kernel def arm_image(p: Array(U32), code: Array(U32), level: U32, compiler: Bool
     end
   end
   arm_finish(s, out)
-  target = arm_methods(p, code, s, out)
+  heap = 0
+  if needs
+    r = buffer(nx_meta(1024), 0)
+    body = buffer(4096, 0)
+    if !nx_heap(r, body)
+      return buffer(0, 0)
+    end
+    heap = arm_bodies(r, body, s, out, 0)
+    if heap == 0
+      return buffer(0, 0)
+    end
+  end
+  if !nx_link_words(s, out, true)
+    return buffer(0, 0)
+  end
+  target = arm_bodies(p, code, s, out, heap)
   return arm_package(s, out, target)
 end
 

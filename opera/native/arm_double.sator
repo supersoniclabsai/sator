@@ -145,7 +145,7 @@ kernel def arm_fp_binary(s: Mut(U32), out: Mut(U32), op: U32, fail: U32): Unit
     arm_emit(s, out, 0x35000040)
     arm_emit(s, out, fail)
   end
-  arm_binary(s, out, op)
+  arm_binary(s, out, op, 0, 1, 0)
 end
 
 kernel def arm_fp_step(s: Mut(U32), out: Mut(U32), op: U32, a: U32, b: U32, fail: U32): Unit

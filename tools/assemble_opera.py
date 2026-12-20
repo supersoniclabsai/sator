@@ -12,10 +12,13 @@ def modules(devices, native):
         if not fields:
             continue
         profile, name, *renames = fields
-        if profile == "template":
+        if profile in ("template", "runtime"):
             if native:
                 path, = renames
-                templates.append(template(name, (ROOT / path).read_bytes()))
+                source = (ROOT / path).read_bytes()
+                if profile == "runtime":
+                    templates.append(source)
+                templates.append(template(name, source))
             continue
         if profile not in ("core", "device"):
             raise ValueError(f"unknown OPERA module profile {profile}")
@@ -36,12 +39,17 @@ def modules(devices, native):
 
 def template(name, source):
     """Embed runtime text as ordinary SATOR calls so later stages need no files."""
+    def literal(word):
+        if all(32 <= c <= 126 and c not in (34, 92) for c in word):
+            return '"' + word.decode("ascii") + '"'
+        return "0x" + word.hex()
+
     if b"\0" in source:
         raise ValueError(f"unexpected NUL in {name}")
     body = [f"kernel def {name}(out: Mut(U32)): Unit"]
     for start in range(0, len(source), 12):
         chunk = source[start:start + 12]
-        words = ["0x" + chunk[i:i+4].hex() for i in range(0, len(chunk), 4)]
+        words = [literal(chunk[i:i+4]) for i in range(0, len(chunk), 4)]
         call = ("text", "pair", "triple")[len(words) - 1]
         body.append(f"  {call}(out, {', '.join(words)})")
     return ("\n".join(body) + "\nend\n").encode("ascii")

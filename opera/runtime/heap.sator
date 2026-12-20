@@ -1,0 +1,20 @@
+# A fresh arena starts with a zero cursor at heap[0]. A successful
+# reservation returns a word offset relative to the vector length field.
+# Zero denotes exhaustion. No allocation may depend on buffer itself.
+kernel def rt_alloc(n: U32, value: U32, heap: Mut(U32)): U32
+  if len(heap) == 0
+    return 0
+  end
+  pos = heap[0] + 1
+  if pos == 0 || pos >= len(heap) || n >= len(heap) - pos
+    return 0
+  end
+  heap[0] = pos + n
+  heap[pos] = n
+  if value != 0
+    for i in 0...n
+      heap[pos + 1 + i] = value
+    end
+  end
+  return pos + 1
+end

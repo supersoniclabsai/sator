@@ -4,6 +4,8 @@
 # Arguments are relative to the checkout. File 1 is the module manifest.
 # "pack" reads the runtime files and "join" takes the packed text last.
 # "core" and "full" include the compact and portable drivers respectively.
+# "emit" writes the target syntax as a SATOR module with the build manifest
+# in comments. "self" combines that module with only .sator inputs.
 
 kernel def chunk(a: Array(U32), at: U32, size: U32): U32
   v = 0
@@ -95,6 +97,33 @@ kernel def rename(out: Mut(U32), work: Mut(U32), base: U32, a: Array(U32), start
   return out[0] < len(out)
 end
 
+# Prefer ordinary SATOR packed strings to hex when every byte is printable.
+kernel def literal(out: Mut(U32), a: Array(U32), at: U32, stop: U32): Bool
+  plain = true
+  for i in at...stop
+    ch = a[i]
+    if ch == 0
+      return false
+    end
+    if ch < 32 || ch > 126 || ch == 34 || ch == 92
+      plain = false
+    end
+  end
+  text(out, ", ")
+  if plain
+    put(out, 34)
+    append(out, a, at, stop)
+    put(out, 34)
+  else
+    text(out, "0x")
+    for i in at...stop
+      nibble(out, a[i] >> 4)
+      nibble(out, a[i] & 15)
+    end
+  end
+  return true
+end
+
 # A template is a kernel that emits up to three packed words per call.
 kernel def template(out: Mut(U32), a: Array(U32), name: U32, endname: U32, start: U32, stop: U32): Bool
   triple(out, "kern", "el d", "ef ")
@@ -111,16 +140,12 @@ kernel def template(out: Mut(U32), a: Array(U32), name: U32, endname: U32, start
       pair(out, "  ", select(n > 4, "pair", "text"))
     end
     text(out, "(out")
-    for j in 0...n
-      if j % 4 == 0
-        text(out, ", 0x")
-      end
-      ch = a[i + j]
-      if ch == 0
+    j = i
+    while j < i + n
+      if !literal(out, a, j, select(j + 4 < i + n, j + 4, i + n))
         return false
       end
-      nibble(out, ch >> 4)
-      nibble(out, ch & 15)
+      j = j + 4
     end
     put(out, ")")
     line(out)
@@ -151,11 +176,42 @@ kernel def field_end(a: Array(U32), at: U32, stop: U32): U32
   return i
 end
 
+kernel def header_end(a: Array(U32), pos: U32, limit: U32): U32
+  while pos + 1 < limit && a[pos] == 35 && a[pos + 1] == 124
+    while pos < limit && a[pos] != 10
+      pos = pos + 1
+    end
+    pos = pos + 1
+  end
+  return pos
+end
+
 kernel def manifest(out: Mut(U32), a: Array(U32), names: Array(U32), args: Array(U32), files: Array(U32), last: U32, mode: U32): Bool
   work = buffer(len(out), 0)
   pos = files[1]
   limit = files[2] - 1
+  if mode == "emit"
+    for i in pos...limit
+      if i == pos || a[i - 1] == 10
+        text(out, "#|")
+      end
+      put(out, a[i])
+    end
+    if limit > pos && a[limit - 1] != 10
+      line(out)
+    end
+  end
+  source = mode == "self" || mode == "link"
+  if source
+    limit = header_end(a, pos, limit)
+    if limit == pos || limit >= files[2] - 1
+      return false
+    end
+  end
   while pos < limit
+    if source
+      pos = pos + 2
+    end
     start = pos
     while pos < limit && a[pos] != 10 && a[pos] != 35
       pos = pos + 1
@@ -176,24 +232,35 @@ kernel def manifest(out: Mut(U32), a: Array(U32), names: Array(U32), args: Array
       core = k - key == 4 && chunk(a, key, 4) == "core"
       device = k - key == 6 && chunk(a, key, 4) == "devi" && chunk(a, key + 4, 2) == "ce"
       packed = k - key == 8 && chunk(a, key, 4) == "temp" && chunk(a, key + 4, 4) == "late"
-      if !core && !device && !packed
+      link = k - key == 7 && chunk(a, key, 4) == "runt" && chunk(a, key + 4, 3) == "ime"
+      if !core && !device && !packed && !link
         return false
       end
       next = skip_spaces(a, endname, stop)
-      if packed && mode == "pack"
+      if (packed || link) && (mode == "pack" || mode == "emit" || mode == "link")
         pathend = field_end(a, next, stop)
         if next == pathend || skip_spaces(a, pathend, stop) != stop
           return false
         end
-        f = locate(a, names, args, last, next, pathend, false)
-        if out[0] != 0
-          line(out)
-        end
-        if f == 0 || !template(out, a, name, endname, files[f], files[f + 1] - 1)
-          return false
+        runtime = pathend - next >= 6 && chunk(a, pathend - 6, 4) == ".sat" && chunk(a, pathend - 2, 2) == "or"
+        if mode == "pack" || (mode == "link") == runtime
+          f = locate(a, names, args, last, next, pathend, false)
+          if out[0] != 0
+            line(out)
+          end
+          if f == 0
+            return false
+          end
+          if link
+            append(out, a, files[f], files[f + 1] - 1)
+            line(out)
+          end
+          if !template(out, a, name, endname, files[f], files[f + 1] - 1)
+            return false
+          end
         end
       end
-      if mode != "pack" && (core || (device && mode != "core"))
+      if mode != "pack" && mode != "link" && mode != "emit" && (core || (device && mode != "core"))
         m = locate(a, names, args, last, name, endname, true)
         if m == 0
           return false
@@ -235,7 +302,7 @@ kernel def drivers(out: Mut(U32), a: Array(U32), names: Array(U32), args: Array(
     if n > 12 && chunk(names, p, 4) == "oper" && chunk(names, p + 4, 2) == "a/" && chunk(names, p + n - 6, 4) == ".sat" && chunk(names, p + n - 2, 2) == "or"
       core = mode == "core" && n == 18 && chunk(names, p + 6, 4) == "driv" && chunk(names, p + 10, 2) == "er"
       full = mode == "full" && n == 20 && chunk(names, p + 6, 4) == "port" && chunk(names, p + 10, 4) == "able"
-      native = mode == "join" && n > 19 && chunk(names, p + 6, 4) == "nati" && chunk(names, p + 10, 3) == "ve/"
+      native = (mode == "join" || mode == "self") && n > 19 && chunk(names, p + 6, 4) == "nati" && chunk(names, p + 10, 3) == "ve/"
       if core || full || native
         j = count
         while j > 0 && before(names, p, args[order[j - 1]])
@@ -279,7 +346,7 @@ kernel def compile(input: Array(U32)): Array(U32)
     return buffer(0, 0)
   end
   mode = chunk(names, 1, 4)
-  if mode != "pack" && mode != "join" && mode != "core" && mode != "full"
+  if mode != "pack" && mode != "join" && mode != "core" && mode != "full" && mode != "emit" && mode != "self"
     return buffer(0, 0)
   end
   plan = buffer(202, 0)
@@ -320,8 +387,14 @@ kernel def compile(input: Array(U32)): Array(U32)
   if !manifest(out, input, names, args, files, last, mode)
     return buffer(0, 0)
   end
-  if mode != "pack" && !drivers(out, input, names, args, files, last, mode)
+  if mode != "pack" && mode != "emit" && !drivers(out, input, names, args, files, last, mode)
     return buffer(0, 0)
+  end
+  if mode == "self"
+    if !manifest(out, input, names, args, files, last, "link")
+      return buffer(0, 0)
+    end
+    append(out, input, header_end(input, files[1], files[2] - 1), files[2] - 1)
   end
   if mode == "join"
     if files[n] >= pos

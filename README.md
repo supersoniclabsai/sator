@@ -52,6 +52,8 @@ cmp target/opera-local/SHA256SUMS target/rebuilt/SHA256SUMS
 
 Both example runs print `42`. The last build starts with the native executable and the individual source files. It uses Bash and system utilities for file handling, comparison and signature checks. Each SATOR process runs with an empty `PATH`. Choose fresh output directories. The [native guide](opera/README.md#self-hosted-native-compiler) covers Linux, Windows, Swift, C, Wasm, PTX and Verilog.
 
+For subsequent builds, keep a trusted native executable, the individual `.sator` modules and the generated `targets.sator`. The [SATOR-only rebuild](opera/README.md#rebuild-from-sator-files-only) compiles the source assembler, the compiler and its integer runtime. The [bootstrap measurements](benchmarks/native/bootstrap.md) separate compiler time, generated code size and application time.
+
 ## Tests and packages
 
 Start in an empty directory. The library template defines `twice` and the application template includes a passing test. Use `sator init` to adopt an existing directory with `src/main.sator` or `main.sator`. Use `init --lib` for `src/lib.sator` or `lib.sator`.

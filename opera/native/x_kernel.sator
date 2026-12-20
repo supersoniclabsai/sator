@@ -1,48 +1,43 @@
 # Private x86-64 calling convention shared by ELF and PE. R15 points to
-# the arena, R14D is the next free byte, R13 points just past the operand
+# the arena, R14D is the heap vector offset, R13 points just past the operand
 # stack and R12 is the current local frame. RAX carries the result. The
 # system stack holds the return address and saved R12 of each activation.
-kernel def x_allocator(out: Mut(U32)): Unit
-  x_mov(out, 2, 0x6000000)
-  raw(out, 3, 0x4429f2) # sub edx,r14d
-  raw(out, 3, 0xc1ea02)
-  raw(out, 2, 0x39d1) # unsigned length < remaining slots
-  raw(out, 4, 0x72020f0b)
-  raw(out, 3, 0x4489f2)
-  raw(out, 4, 0x43890c37) # mov [r15+r14],ecx
-  raw(out, 4, 0x4b8d7c37)
-  raw(out, 2, 0x0445)
-  raw(out, 4, 0x8d748e04) # lea r14d,[r14+4*rcx+4]
-  raw(out, 4, 0x85c07402)
-  raw(out, 2, 0xf3ab) # rep stosd, skipped for zero in a fresh arena
-  raw(out, 3, 0x89d0c3)
-end
-
-kernel def x_flush(s: Mut(U32), out: Mut(U32)): Unit
-  if s[2] != 0
-    raw(out, 4, 0x41894500)
-    raw(out, 4, 0x4983c504)
+# At instruction boundaries EAX holds the top and ESI, EDI hold the
+# two preceding words in order. During a reduction EAX has been taken.
+# LEA advances the stack without overwriting pending comparison flags.
+kernel def x_spill(s: Mut(U32), out: Mut(U32), top: Bool): Unit
+  n = s[2]
+  if n != 0
+    for i in 0...n
+      reg = select(top && i + 1 == n, 0, 6 + i)
+      raw(out, 4, 0x41894500 | (reg << 11) | (i << 2))
+    end
+    raw(out, 4, 0x4d8d6d00 | (n << 2))
     s[2] = 0
   end
 end
 
+kernel def x_flush(s: Mut(U32), out: Mut(U32)): Unit
+  x_spill(s, out, true)
+end
+
 kernel def x_produce(s: Mut(U32), out: Mut(U32)): Unit
-  s[2] = 1
+  s[2] = s[2] + 1
   if s[1] == 0
     x_flush(s, out)
   end
 end
 
-kernel def x_pop(out: Mut(U32), reg: U32): Unit
-  raw(out, 4, 0x4983ed04)
-  raw(out, 4, 0x418b4500 | (reg << 11))
-end
-
-kernel def x_take(s: Mut(U32), out: Mut(U32)): Unit
+kernel def x_take(s: Mut(U32), out: Mut(U32), reg: U32): Unit
   if s[2] == 0
-    x_pop(out, 0)
+    raw(out, 4, 0x4983ed04)
+    raw(out, 4, 0x418b4500 | (reg << 11))
+  else
+    if reg != 0
+      raw(out, 2, 0x8bc0 | (reg << 3) | (5 + s[2]))
+    end
+    s[2] = s[2] - 1
   end
-  s[2] = 0
 end
 
 kernel def x_slot(out: Mut(U32), op: U32, id: U32, reg: U32): Unit
@@ -60,45 +55,74 @@ kernel def x_slot(out: Mut(U32), op: U32, id: U32, reg: U32): Unit
   end
 end
 
-kernel def x_local(s: Array(U32), out: Mut(U32), op: U32, id: U32): Unit
+kernel def x_access(s: Array(U32), out: Mut(U32), op: U32, id: U32, reg: U32): Unit
   if id < s[7]
-    x_rm(out, op, 0, 8 + id)
+    x_rm(out, op, reg, 8 + id)
   else
-    x_slot(out, op, id, 0)
+    if id == s[12] || id == s[13]
+      x_rm(out, op, reg, select(id == s[12], 3, 5))
+    else
+      x_slot(out, op, id, reg)
+    end
   end
+end
+
+kernel def x_local(s: Array(U32), out: Mut(U32), op: U32, id: U32): Unit
+  x_access(s, out, op, id, 0)
 end
 
 kernel def x_frame(p: Array(U32), code: Array(U32), s: Mut(U32), out: Mut(U32), id: U32): Unit
   meta = nx_meta(id)
   args = p[signature(id) + 1]
   locals = p[meta + 2]
+  s[2] = 0
+  leaf = s[1] != 0 && nx_leaf(code, p[meta], p[meta + 1])
+  regs = select(leaf, select(locals < 4, locals, 4), 0)
+  s[7] = regs
+  nx_hot(code, s, p[meta], p[meta + 1], regs, locals)
+  s[8] = select(leaf && s[1] >= 2 && locals <= 4, 1, 0)
+  if s[8] != 0
+    if args != 0
+      raw(out, 4, 0x4983ed00 | (args * 4))
+    end
+    for i in 0...args
+      raw(out, 4, 0x458b4500 | (i << 11) | (i << 2))
+    end
+    return
+  end
+  if s[12] != 0xffffffff
+    raw(out, 2, 0x5355) # push rbx / push rbp
+  end
   raw(out, 2, 0x4154) # push r12
-  raw(out, 3, 0x4d8da5)
-  little(out, 0 - args * 4)
+  if s[1] != 0 && args <= 32
+    raw(out, 4, 0x4d8d6500 | ((0 - args * 4) & 255))
+  else
+    raw(out, 3, 0x4d8da5)
+    little(out, 0 - args * 4)
+  end
   if locals > args
-    raw(out, 3, 0x4981c5)
-    little(out, (locals - args) * 4)
+    size = (locals - args) * 4
+    if s[1] != 0 && size < 128
+      raw(out, 4, 0x4983c500 | size)
+    else
+      raw(out, 3, 0x4981c5)
+      little(out, size)
+    end
   end
   raw(out, 3, 0x498d87)
   little(out, 0x6fff000)
   raw(out, 3, 0x4939c5)
   raw(out, 4, 0x72020f0b)
-  s[2] = 0
-  # R8D..R11D survive both intrinsics but not arbitrary calls.
-  leaf = s[1] != 0
-  at = p[meta]
-  while leaf && at < p[meta + 1]
-    if code[at] == 0x10 && code[at + 1] >= 2
-      leaf = false
-    end
-    at = at + 2
-  end
-  regs = select(leaf, select(locals < 4, locals, 4), 0)
-  s[7] = regs
   for i in 0...regs
     if i < args
       x_slot(out, 0x8b, i, 8 + i)
     end
+  end
+  if s[12] < args
+    x_slot(out, 0x8b, s[12], 3)
+  end
+  if s[13] < args
+    x_slot(out, 0x8b, s[13], 5)
   end
 end
 
@@ -179,21 +203,27 @@ kernel def x_resolve(out: Mut(U32), labels: Array(U32), refs: Array(U32)): Bool
 end
 
 kernel def x_call(p: Array(U32), s: Mut(U32), out: Mut(U32), refs: Mut(U32), pc: U32, arg: U32): Unit
-  if arg < 2
-    x_take(s, out)
-    x_pop(out, 1)
-    if arg == 0
-      raw(out, 4, 0x413b040f) # cmp eax,[r15+rcx]
-      raw(out, 4, 0x72020f0b)
-      raw(out, 4, 0x8d448104) # lea eax,[rcx+4*rax+4]
-    else
-      elf_put(out, 0xe8)
-      x_reference(out, refs, pc, 0)
-    end
+  if arg == 0
+    x_take(s, out, 0)
+    x_take(s, out, 1)
+    raw(out, 4, 0x413b040f) # cmp eax,[r15+rcx]
+    raw(out, 4, 0x72020f0b)
+    raw(out, 4, 0x8d448104) # lea eax,[rcx+4*rax+4]
     x_produce(s, out)
     return
   end
   x_flush(s, out)
+  if arg == 1
+    raw(out, 4, 0x45897500) # pass heap as third argument
+    raw(out, 4, 0x4983c504)
+    elf_put(out, 0xe8)
+    x_reference(out, refs, pc, 0)
+    raw(out, 4, 0x85c07502)
+    raw(out, 2, 0x0f0b)
+    raw(out, 4, 0x418d0486) # lea eax,[r14+rax*4]
+    x_produce(s, out)
+    return
+  end
   elf_put(out, 0xe8)
   x_reference(out, refs, pc, p[nx_meta(arg - 2)])
   if p[signature(arg - 2) + 2] != 5
@@ -205,11 +235,20 @@ kernel def x_inst(p: Array(U32), code: Array(U32), s: Mut(U32), out: Mut(U32), r
   op = code[pc]
   arg = nx_target(code, pc)
   if op == 0x20 || op == 0x41
-    x_flush(s, out)
+    if s[2] == 3
+      x_flush(s, out)
+    end
+    if s[2] != 0
+      raw(out, 2, 0x89c0 | (5 + s[2]))
+    end
     if op == 0x20
       x_local(s, out, 0x8b, arg)
     else
-      x_mov(out, 0, arg)
+      if arg == 0 && s[1] != 0
+        raw(out, 2, 0x31c0)
+      else
+        x_mov(out, 0, arg)
+      end
     end
     x_produce(s, out)
     return
@@ -220,10 +259,17 @@ kernel def x_inst(p: Array(U32), code: Array(U32), s: Mut(U32), out: Mut(U32), r
   end
   if op == 0xf
     if ret != 5
-      x_take(s, out)
+      x_take(s, out, 0)
     end
-    raw(out, 3, 0x4d89e5) # mov r13,r12
-    raw(out, 3, 0x415cc3)
+    s[2] = 0
+    if s[8] == 0
+      raw(out, 3, 0x4d89e5) # mov r13,r12
+      raw(out, 2, 0x415c)
+      if s[12] != 0xffffffff
+        raw(out, 2, 0x5d5b) # pop rbp / pop rbx
+      end
+    end
+    elf_put(out, 0xc3)
     return
   end
   if op == 0
@@ -236,7 +282,8 @@ kernel def x_inst(p: Array(U32), code: Array(U32), s: Mut(U32), out: Mut(U32), r
   end
   if op == 4 || op == 5 || op == 0xc || op == 0xd
     if op == 4 || op == 0xd
-      x_take(s, out)
+      x_take(s, out, 0)
+      x_spill(s, out, false)
       raw(out, 4, select(op == 4, 0x85c00f84, 0x85c00f85))
     else
       x_flush(s, out)
@@ -245,7 +292,7 @@ kernel def x_inst(p: Array(U32), code: Array(U32), s: Mut(U32), out: Mut(U32), r
     x_reference(out, refs, pc, arg)
     return
   end
-  x_take(s, out)
+  x_take(s, out, 0)
   if op == 0x21
     x_local(s, out, 0x89, arg)
     return
@@ -260,13 +307,13 @@ kernel def x_inst(p: Array(U32), code: Array(U32), s: Mut(U32), out: Mut(U32), r
     if op == 0x28
       raw(out, 4, 0x418b0407)
     else
-      x_pop(out, 1)
+      x_take(s, out, 1)
       if op == 0x36
         raw(out, 4, 0x4189040f)
         return
       end
       if op == 0x1b
-        x_pop(out, 2)
+        x_take(s, out, 2)
         raw(out, 4, 0x85c089c8)
         raw(out, 3, 0x0f45c2)
       else
@@ -277,11 +324,10 @@ kernel def x_inst(p: Array(U32), code: Array(U32), s: Mut(U32), out: Mut(U32), r
   x_produce(s, out)
 end
 
-kernel def x_methods(p: Array(U32), code: Array(U32), s: Mut(U32), out: Mut(U32)): U32
+kernel def x_bodies(p: Array(U32), code: Array(U32), s: Mut(U32), out: Mut(U32), heap: U32): U32
   labels = buffer((code[0] >> 1) + 1, 0)
   refs = buffer(len(labels), 0)
-  labels[0] = out[0]
-  x_allocator(out)
+  labels[0] = heap
   for i in 0...p[2]
     meta = nx_meta(i)
     if p[meta + 3] != 0
@@ -291,7 +337,8 @@ kernel def x_methods(p: Array(U32), code: Array(U32), s: Mut(U32), out: Mut(U32)
       end
       labels[pc >> 1] = out[0]
       x_frame(p, code, s, out, i)
-      while pc < p[meta + 1]
+      last = nx_native_end(p, code, i, s[1])
+      while pc < last
         if out[0] + 128 >= len(out)
           return 0
         end
@@ -299,14 +346,23 @@ kernel def x_methods(p: Array(U32), code: Array(U32), s: Mut(U32), out: Mut(U32)
           labels[pc >> 1] = out[0]
         end
         used = 0
-        if s[1] >= 2 && pc + 2 < p[meta + 1]
-          used = x_combine(code, s, out, refs, pc, p[meta + 1])
+        if s[1] != 0 && code[pc] == 0x20 && pc + 48 <= last
+          run = nx_repeat(p, code, pc, last)
+          if run != 0
+            used = x_repeat(p, code, s, out, refs, pc, run)
+          end
+        end
+        if used == 0 && s[1] != 0 && pc + 2 < last
+          used = x_combine(code, s, out, refs, pc, last)
         end
         if used == 0
           x_inst(p, code, s, out, refs, pc, p[signature(i) + 2])
           used = 2
         end
         pc = pc + used
+      end
+      if last < p[meta + 1]
+        labels[last >> 1] = out[0]
       end
     end
   end

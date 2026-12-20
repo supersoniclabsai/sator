@@ -52,6 +52,13 @@ def check(tmp, compiler, wine):
         command = ["build", example, "--target", "windows-x64", level, "-o", app]
         pe(third, *command)
         positive(pe(app), 42)
+        words = work / "words.exe"
+        pe(third, "build", "tests/native/runtime.sator", "--entry", "records",
+           "--target", "windows-x64", level, "-o", words)
+        positive(pe(words, "6", "1"), 235645674)
+        positive(pe(words, "4294967295", "0"), 0)
+        pe(words, "4294967296", "0", fail=True)
+        pe(words, "0", "2", fail=True)
         saved = app.read_bytes()
         pe(third, *command, fail=True)
         if saved != app.read_bytes():
@@ -78,6 +85,12 @@ def check(tmp, compiler, wine):
        "-o", packed)
     pe(assembler, "join", "opera/modules", *opera_inputs("*.sator", "native/*.sator"), packed, "-o", joined)
     identical(source, joined)
+    targets = tmp / "targets.sator"
+    pe(assembler, "emit", "opera/modules", *opera_inputs("c/*.c", "swift/*.swift", "runtime/*", "*.v"),
+       "-o", targets)
+    pure = tmp / "pure.sator"
+    pe(assembler, "self", targets, *opera_inputs("*.sator", "native/*.sator", "runtime/*.sator"), "-o", pure)
+    identical(source, pure)
     seed = ["bootstrap", "opera/compiler.sator", "--target", "wasm", "-o"]
     run(compiler, *seed, tmp / "linux.wasm", isolated=True)
     pe(exe, *seed, tmp / "windows.wasm")
