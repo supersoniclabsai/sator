@@ -1,12 +1,27 @@
-//! File-local build plans. See proof/Build.lean.
+//! File-local build plans and package commands. See proof/Build.lean and proof/Project.lean.
+mod commands;
+mod dependencies;
 mod header;
 mod inputs;
+mod install;
 mod publish;
+mod testing;
 
 use crate::cli::{opera, Options, Result};
+pub(super) use commands::{dispatch, HELP};
 use inputs::Files;
 use std::path::Path;
+pub(super) use testing::Selection;
 
+fn digest(hash: sha2::Sha256) -> String {
+    use sha2::Digest;
+    use std::fmt::Write;
+    let mut hex = String::with_capacity(64);
+    for byte in hash.finalize() {
+        write!(hex, "{byte:02x}").unwrap();
+    }
+    hex
+}
 // Keep explicit binding targets visible to the selected backend. A
 // separate :wasm product sets the target only on its own cloned options.
 fn binding_target(command: &str, target: Option<&str>) -> bool {
@@ -147,6 +162,7 @@ struct Plan {
     no_opt: bool,
     links: Vec<String>,
     contracts: Vec<String>,
+    dependencies: Vec<dependencies::Pin>,
     bind: Option<String>,
     workers: Option<usize>,
     steps: Option<usize>,
@@ -199,10 +215,20 @@ fn defaults(files: &Files, output: Option<&str>) -> Product {
     }
 }
 
-pub(super) fn execute(mut o: Options) -> Result<String> {
+pub(super) fn execute(o: Options) -> Result<String> {
+    project(o, None)
+}
+
+fn project(mut o: Options, install: Option<install::Destination>) -> Result<String> {
+    if o.tests.is_some() {
+        if o.inputs.len() > 1 || o.inputs.first().is_some_and(|p| p.ends_with(".sasm")) {
+            return Err("test expects one project directory or .sator source".into());
+        }
+        o.command = "run".into();
+    }
     inputs::discover(&mut o)?;
     let mut plan = Plan::default();
-    let files = inputs::read(&mut o, &mut plan)?;
+    let sources = inputs::read(&mut o, &mut plan)?;
     if !o.explicit_entry {
         if let Some(entry) = plan.entry.take() {
             o.entry = entry;
@@ -240,6 +266,10 @@ pub(super) fn execute(mut o: Options) -> Result<String> {
     }
     let mut session = crate::cli::Session::new(&o.contracts)?;
     session.use_antt = plan.products.contains(&Product::Antt);
+    if o.tests.is_some() {
+        return testing::run(o, sources, session);
+    }
+    let files = sources.into_files();
     if o.command != "build" {
         return crate::cli::compile(o, &files, &mut session);
     }
@@ -265,12 +295,22 @@ pub(super) fn execute(mut o: Options) -> Result<String> {
         return crate::cli::compile(o, &files, &mut session);
     }
     let name = basename(&o.inputs[0], plan.name.as_deref())?;
-    let mut batch = publish::Batch::new(&o.inputs[0])?;
+    let mut batch = if let Some(dest) = install {
+        if plan.name.is_none()
+            || !plan.products.contains(&Product::Binary)
+            || opera::target(&o) != opera::target(&Options::new("build"))
+        {
+            return Err("install requires a named package with a host :binary product".into());
+        }
+        dest.batch(&name, plan.version.as_deref())?
+    } else {
+        publish::Batch::new(&o.inputs[0])?
+    };
     let mut jobs = Vec::new();
     for product in plan.products {
         let mut job = o.clone();
         let ext = product.configure(&mut job)?;
-        job.output = Some(batch.path(&format!("{name}{ext}"))?);
+        job.output = Some(batch.path(&format!("{name}{ext}"), product == Product::Binary)?);
         jobs.push(job);
     }
     for job in jobs {
@@ -281,44 +321,4 @@ pub(super) fn execute(mut o: Options) -> Result<String> {
         Some(v) => format!("{name} v{v}\n{report}"),
         None => report,
     })
-}
-
-/// Manage local packages using exactly the same manifest and dependency
-/// resolver used by the compiler. Never run project build hooks.
-pub(super) fn package(mut o: Options) -> Result<String> {
-    if std::env::args_os().len() != 2 + o.inputs.len() || o.inputs.len() > 1 {
-        return Err("expected one package name or directory".into());
-    }
-    if o.command == "new" {
-        use std::fs;
-        use std::io::Write;
-        let name = o.inputs.first().ok_or("expected a package name")?;
-        basename(name, Some(name))?;
-        if !name
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
-        {
-            return Err("use letters, digits, underscores or hyphens for the package name".into());
-        }
-        let root = Path::new(name);
-        fs::create_dir(root).map_err(|e| format!("{name} ({e})"))?;
-        let create = |file: &str, content: &str| -> Result<()> {
-            fs::File::create_new(root.join(file))
-                .and_then(|mut f| f.write_all(content.as_bytes()))
-                .map_err(|e| format!("{name}/{file} ({e})"))
-        };
-        create("main.sator", "def main() : U32\n  42\nend\n")?;
-        create("sator.sator",&format!("build do\n  name \"{name}\"\n  version \"0.1.0\"\n  source \"main.sator\"\n  emit :binary\nend\n"))?;
-        return Ok(format!("created {name}/sator.sator"));
-    }
-    inputs::discover(&mut o)?;
-    let mut plan = Plan::default();
-    let files = inputs::read(&mut o, &mut plan)?;
-    let name = basename(&o.inputs[0], plan.name.as_deref())?;
-    let mut lines = vec![match plan.version {
-        Some(v) => format!("{name} v{v}"),
-        None => name,
-    }];
-    lines.extend(files.into_iter().map(|(path, _)| path));
-    Ok(lines.join("\n"))
 }

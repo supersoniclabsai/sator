@@ -5,6 +5,7 @@ These documents describe design decisions and the evidence required to support t
 | Start with | Follow the implementation |
 | --- | --- |
 | [Language and verification](language.md) | [Project builds](build.md) · [Compiler interfaces](interfaces.md) · [Source checking](hir.md) · [Word widths](widths.md) |
+| [Packages and unit tests](packages.md) | [AREPO](../src/cli/arepo.rs) · [Project model](../proof/Project.lean) · [Command tests](../tests/projects.rs) · [Dependency tests](../tests/dependencies.rs) |
 | [Interaction nets](nets.md) | [Scheduling](mir.md) · [Ownership](ownership.md) · [Arena initialization](lazy-arena.md) · [Bit inference](inference.md) |
 | [Recursive functions](net-hir.md) | [Dynamic reduction](dynamic.md) · [Storage reuse](net-reuse.md) · [Standalone binaries](dynamic-aot.md) |
 | [Parallel recursion](recursive-parallel.md) | [Recognition](../proof/Fork.lean) · [CPU execution](../proof/ForkExecution.lean) · [GPU traversal](recursive-gpu.md) · [Ordered kernel trees](recursive-trees.md) |

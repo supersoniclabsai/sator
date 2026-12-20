@@ -1,0 +1,4 @@
+test "saturates at the word boundary" do
+  soma_saturada(4294967295, 1) == 4294967295
+  soma_saturada(1, 4294967295) == 4294967295
+end

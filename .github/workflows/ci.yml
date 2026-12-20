@@ -34,6 +34,8 @@ jobs:
           cargo +stable fmt --all -- --check
           cargo +stable clippy --locked --all-targets -- -D warnings
       - run: cargo +stable build --locked --bins
+      - name: Run the project's SATOR examples
+        run: cargo +stable run --locked -- test
       - run: cargo +stable test --locked --no-fail-fast
 
   verification:
@@ -59,6 +61,8 @@ jobs:
           echo "SATOR_LEAN=$("$HOME/.elan/bin/elan" which lean)" >> "$GITHUB_ENV"
       - &review-build
         run: cargo +stable build --locked --bins
+      - name: Run SATOR tests with the adder's contract and independent verifier
+        run: target/debug/sator test examples/adder
       - name: Run tests requiring Lean
         run: cargo +stable test --locked --no-fail-fast -- --ignored --test-threads=1
       - name: Audit core theorem dependencies
