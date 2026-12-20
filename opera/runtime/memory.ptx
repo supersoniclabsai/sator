@@ -1,0 +1,36 @@
+// The first word of this thread's arena is the next free word index.
+// An array stores its length followed by its elements.
+.func (.reg .b32 %r) k0(.reg .b64 %mem, .reg .b32 %a, .reg .b32 %i) {
+    .reg .b64 %addr;
+    .reg .b32 %n;
+    .reg .pred %p;
+    mad.wide.u32 %addr, %a, 4, %mem;
+    ld.u32 %n, [%addr];
+    setp.ge.u32 %p, %i, %n;
+    @%p trap;
+    add.u32 %r, %a, 1;
+    add.u32 %r, %r, %i;
+    ret;
+}
+.func (.reg .b32 %r) k1(.reg .b64 %mem, .reg .b32 %n, .reg .b32 %fill) {
+    .reg .b64 %addr;
+    .reg .b32 %left, %next;
+    .reg .pred %p;
+    ld.u32 %r, [%mem];
+    sub.u32 %left, 4096, %r;
+    setp.ge.u32 %p, %n, %left;
+    @%p trap;
+    add.u32 %next, %r, 1;
+    add.u32 %next, %next, %n;
+    st.u32 [%mem], %next;
+    mad.wide.u32 %addr, %r, 4, %mem;
+    st.u32 [%addr], %n;
+    mov.u32 %left, %n;
+FILL:
+    setp.eq.u32 %p, %left, 0;
+    @%p ret;
+    add.u64 %addr, %addr, 4;
+    st.u32 [%addr], %fill;
+    sub.u32 %left, %left, 1;
+    bra FILL;
+}

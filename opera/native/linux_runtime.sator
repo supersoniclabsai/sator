@@ -1,0 +1,339 @@
+# Linux x86-64 process entry and file I/O. No dynamic loader or libc.
+# mmap supplies 128 MiB. The low 2 MiB hold the length-prefixed request,
+# followed by the heap, operand stack and a 16 MiB byte conversion area.
+# RBX is argv+1. EBP is argc-1 until the first call, then the plan pointer.
+# R10D counts files independently of the request cursor in R8D. All calls
+# to the generated method and all instruction displacements are relative.
+kernel def x_linux_start(s: Mut(U32), out: Mut(U32)): Unit
+  raw(out, 2, 0x31ff) # xor edi, edi
+  raw(out, 4, 0xbe000000) # mov esi, 0x8000000
+  elf_put(out, 0x08)
+  raw(out, 4, 0xba030000) # mov edx, 0x3
+  elf_put(out, 0x00)
+  raw(out, 4, 0x41ba2200) # mov r10d, 0x22
+  raw(out, 2, 0x0000)
+  raw(out, 4, 0x49c7c0ff) # mov r8, -0x1
+  raw(out, 3, 0xffffff)
+  raw(out, 3, 0x4531c9) # xor r9d, r9d
+  raw(out, 4, 0xb8090000) # mov eax, 0x9
+  elf_put(out, 0x00)
+  raw(out, 2, 0x0f05) # syscall
+  raw(out, 3, 0x4885c0) # test rax, rax
+  raw(out, 2, 0x790e) # jns Lready
+  raw(out, 4, 0xbf020000) # mov edi, 0x2
+  elf_put(out, 0x00)
+  raw(out, 4, 0xb83c0000) # mov eax, 0x3c
+  elf_put(out, 0x00)
+  raw(out, 2, 0x0f05) # syscall
+  raw(out, 2, 0x0f0b) # ud2
+  # Lready
+  raw(out, 3, 0x4989c7) # mov r15, rax
+  raw(out, 4, 0x41be0000) # mov r14d, 0x200000
+  raw(out, 2, 0x2000)
+  raw(out, 4, 0x4d8daf00) # lea r13, [r15 + 0x6000000]
+  raw(out, 3, 0x000006)
+  raw(out, 3, 0x8b2c24) # mov ebp, dword ptr [rsp]
+  raw(out, 2, 0xffcd) # dec ebp
+  raw(out, 4, 0x488d5c24) # lea rbx, [rsp + 0x10]
+  elf_put(out, 0x10)
+  raw(out, 4, 0x4883ec10) # sub rsp, 0x10
+  raw(out, 3, 0x892c24) # mov dword ptr [rsp], ebp
+end
+
+kernel def x_linux_program(s: Mut(U32), out: Mut(U32)): Unit
+  raw(out, 3, 0x4439d5) # cmp ebp, r10d
+  raw(out, 4, 0x0f859100) # jne Lfail
+  raw(out, 2, 0x0000)
+  raw(out, 3, 0x4489cd) # mov ebp, r9d
+  raw(out, 3, 0x4531c0) # xor r8d, r8d
+  # Larg
+  raw(out, 3, 0x4539d0) # cmp r8d, r10d
+  raw(out, 2, 0x7443) # je Lcall
+  raw(out, 4, 0x4a8b34c3) # mov rsi, qword ptr [rbx + 8*r8]
+  raw(out, 2, 0x31c0) # xor eax, eax
+  raw(out, 3, 0x0fb616) # movzx edx, byte ptr [rsi]
+  # Ldigit
+  raw(out, 3, 0x83ea30) # sub edx, 0x30
+  raw(out, 3, 0x83fa09) # cmp edx, 0x9
+  raw(out, 2, 0x7775) # ja Lfail
+  raw(out, 4, 0x486bc00a) # imul rax, rax, 0xa
+  raw(out, 3, 0x4801d0) # add rax, rdx
+  raw(out, 3, 0x4889c1) # mov rcx, rax
+  raw(out, 4, 0x48c1e920) # shr rcx, 0x20
+  raw(out, 2, 0x7565) # jne Lfail
+  raw(out, 3, 0x48ffc6) # inc rsi
+  raw(out, 3, 0x0fb616) # movzx edx, byte ptr [rsi]
+  raw(out, 2, 0x85d2) # test edx, edx
+  raw(out, 2, 0x75de) # jne Ldigit
+  raw(out, 4, 0x4d0fa3c3) # bt r11, r8
+  raw(out, 2, 0x7305) # jae Lsave
+  raw(out, 3, 0x83f801) # cmp eax, 0x1
+  raw(out, 2, 0x7750) # ja Lfail
+  # Lsave
+  raw(out, 4, 0x41894500) # mov dword ptr [r13], eax
+  raw(out, 4, 0x4983c504) # add r13, 0x4
+  raw(out, 3, 0x41ffc0) # inc r8d
+  raw(out, 2, 0xebb8) # jmp Larg
+  # Lcall
+  elf_put(out, 0xe8) # call entry
+  s[4] = out[0]
+  little(out, 0)
+  raw(out, 3, 0x83fd05) # cmp ebp, 0x5
+  raw(out, 2, 0x7435) # je Lok
+  raw(out, 4, 0x498d7510) # lea rsi, [r13 + 0x10]
+  raw(out, 3, 0xc6060a) # mov byte ptr [rsi], 0xa
+  raw(out, 4, 0xbf010000) # mov edi, 0x1
+  elf_put(out, 0x00)
+  raw(out, 4, 0xb90a0000) # mov ecx, 0xa
+  elf_put(out, 0x00)
+  # Lnumber
+  raw(out, 2, 0x31d2) # xor edx, edx
+  raw(out, 2, 0xf7f1) # div ecx
+  raw(out, 3, 0x80c230) # add dl, 0x30
+  raw(out, 3, 0x48ffce) # dec rsi
+  raw(out, 2, 0x8816) # mov byte ptr [rsi], dl
+  raw(out, 2, 0xffc7) # inc edi
+  raw(out, 2, 0x85c0) # test eax, eax
+  raw(out, 2, 0x75ee) # jne Lnumber
+  raw(out, 2, 0x89fa) # mov edx, edi
+  raw(out, 4, 0xbf010000) # mov edi, 0x1
+  elf_put(out, 0x00)
+  raw(out, 4, 0xb8010000) # mov eax, 0x1
+  elf_put(out, 0x00)
+  raw(out, 2, 0x0f05) # syscall
+  raw(out, 2, 0x39d0) # cmp eax, edx
+  raw(out, 2, 0x7504) # jne Lfail
+  # Lok
+  raw(out, 2, 0x31ff) # xor edi, edi
+  raw(out, 2, 0xeb05) # jmp Lexit
+  # Lfail
+  raw(out, 4, 0xbf020000) # mov edi, 0x2
+  elf_put(out, 0x00)
+  # Lexit
+  raw(out, 4, 0xb83c0000) # mov eax, 0x3c
+  elf_put(out, 0x00)
+  raw(out, 2, 0x0f05) # syscall
+  raw(out, 2, 0x0f0b) # ud2
+end
+
+kernel def x_linux_files(s: Mut(U32), out: Mut(U32)): Unit
+  raw(out, 2, 0x31d2) # xor edx, edx
+  raw(out, 3, 0x4531c0) # xor r8d, r8d
+  # Larg
+  raw(out, 3, 0x4139e8) # cmp r8d, ebp
+  raw(out, 2, 0x7426) # je Lplan
+  raw(out, 4, 0x4a8b34c3) # mov rsi, qword ptr [rbx + 8*r8]
+  # Lbyte
+  raw(out, 4, 0x81faffff) # cmp edx, 0xffff
+  raw(out, 2, 0x0000)
+  raw(out, 4, 0x0f830002) # jae Lfail
+  raw(out, 2, 0x0000)
+  raw(out, 3, 0x0fb606) # movzx eax, byte ptr [rsi]
+  raw(out, 3, 0x48ffc6) # inc rsi
+  raw(out, 4, 0x41894497) # mov dword ptr [r15 + 4*rdx + 0x8], eax
+  elf_put(out, 0x08)
+  raw(out, 2, 0xffc2) # inc edx
+  raw(out, 2, 0x85c0) # test eax, eax
+  raw(out, 2, 0x75e3) # jne Lbyte
+  raw(out, 3, 0x41ffc0) # inc r8d
+  raw(out, 2, 0xebd5) # jmp Larg
+  # Lplan
+  raw(out, 4, 0x41895704) # mov dword ptr [r15 + 0x4], edx
+  raw(out, 2, 0xffc2) # inc edx
+  raw(out, 3, 0x418917) # mov dword ptr [r15], edx
+  raw(out, 4, 0x41c74500) # mov dword ptr [r13], 0x0
+  raw(out, 4, 0x00000000)
+  raw(out, 4, 0x4983c504) # add r13, 0x4
+  elf_put(out, 0xe8) # call entry
+  s[4] = out[0]
+  little(out, 0)
+  raw(out, 4, 0x498d2c07) # lea rbp, [r15 + rax]
+  raw(out, 4, 0x817d00ca) # cmp dword ptr [rbp], 0xca
+  raw(out, 3, 0x000000)
+  raw(out, 4, 0x0f85bf01) # jne Lfail
+  raw(out, 2, 0x0000)
+  raw(out, 4, 0x448b8d28) # mov r9d, dword ptr [rbp + 0x228]
+  raw(out, 3, 0x020000)
+  raw(out, 4, 0x4183f940) # cmp r9d, 0x40
+  raw(out, 4, 0x0f87ae01) # ja Lfail
+  raw(out, 2, 0x0000)
+  raw(out, 3, 0x4531d2) # xor r10d, r10d
+  raw(out, 3, 0x458b07) # mov r8d, dword ptr [r15]
+  raw(out, 3, 0x4585c9) # test r9d, r9d
+  raw(out, 2, 0x7511) # jne Lfile
+  raw(out, 4, 0x43c74487) # mov dword ptr [r15 + 4*r8 + 0x4], 0xa
+  raw(out, 4, 0x040a0000)
+  elf_put(out, 0x00)
+  raw(out, 3, 0x41ffc0) # inc r8d
+  raw(out, 4, 0xe9b00000) # jmp Lcompile
+  elf_put(out, 0x00)
+  # Lfile
+  raw(out, 4, 0xb8000100) # mov eax, 0x100
+  elf_put(out, 0x00)
+  raw(out, 4, 0x837d040d) # cmp dword ptr [rbp + 0x4], 0xd
+  raw(out, 2, 0x740a) # je Lmark
+  raw(out, 3, 0x4585d2) # test r10d, r10d
+  raw(out, 2, 0x741a) # je Lopen
+  raw(out, 4, 0xb80a0000) # mov eax, 0xa
+  elf_put(out, 0x00)
+  # Lmark
+  raw(out, 4, 0x4181f8ff) # cmp r8d, 0x7ffff
+  raw(out, 3, 0xff0700)
+  raw(out, 4, 0x0f837001) # jae Lfail
+  raw(out, 2, 0x0000)
+  raw(out, 4, 0x43894487) # mov dword ptr [r15 + 4*r8 + 0x4], eax
+  elf_put(out, 0x04)
+  raw(out, 3, 0x41ffc0) # inc r8d
+  # Lopen
+  raw(out, 4, 0x428b8495) # mov eax, dword ptr [rbp + 4*r10 + 0x22c]
+  raw(out, 4, 0x2c020000)
+  raw(out, 3, 0x3b0424) # cmp eax, dword ptr [rsp]
+  raw(out, 4, 0x0f835701) # jae Lfail
+  raw(out, 2, 0x0000)
+  raw(out, 4, 0x488b3cc3) # mov rdi, qword ptr [rbx + 8*rax]
+  raw(out, 2, 0x31f6) # xor esi, esi
+  raw(out, 2, 0x31d2) # xor edx, edx
+  raw(out, 4, 0xb8020000) # mov eax, 0x2
+  elf_put(out, 0x00)
+  raw(out, 2, 0x0f05) # syscall
+  raw(out, 2, 0x85c0) # test eax, eax
+  raw(out, 4, 0x0f884001) # js Lfail
+  raw(out, 2, 0x0000)
+  raw(out, 2, 0x89c7) # mov edi, eax
+  raw(out, 4, 0x498db700) # lea rsi, [r15 + 0x7000000]
+  raw(out, 3, 0x000007)
+  # Lread
+  raw(out, 4, 0xba004000) # mov edx, 0x4000
+  elf_put(out, 0x00)
+  raw(out, 2, 0x31c0) # xor eax, eax
+  raw(out, 2, 0x0f05) # syscall
+  raw(out, 3, 0x4885c0) # test rax, rax
+  raw(out, 4, 0x0f882501) # js Lfail
+  raw(out, 2, 0x0000)
+  raw(out, 2, 0x7426) # je Lclose
+  raw(out, 4, 0x418d0c00) # lea ecx, [r8 + rax]
+  raw(out, 4, 0x81f90000) # cmp ecx, 0x80000
+  raw(out, 2, 0x0800)
+  raw(out, 4, 0x0f831301) # jae Lfail
+  raw(out, 2, 0x0000)
+  raw(out, 2, 0x31c9) # xor ecx, ecx
+  # Lcopy
+  raw(out, 4, 0x0fb6140e) # movzx edx, byte ptr [rsi + rcx]
+  raw(out, 4, 0x43895487) # mov dword ptr [r15 + 4*r8 + 0x4], edx
+  elf_put(out, 0x04)
+  raw(out, 3, 0x41ffc0) # inc r8d
+  raw(out, 2, 0xffc1) # inc ecx
+  raw(out, 2, 0x39c1) # cmp ecx, eax
+  raw(out, 2, 0x72ee) # jb Lcopy
+  raw(out, 2, 0xebc6) # jmp Lread
+  # Lclose
+  raw(out, 4, 0xb8030000) # mov eax, 0x3
+  elf_put(out, 0x00)
+  raw(out, 2, 0x0f05) # syscall
+  raw(out, 2, 0x85c0) # test eax, eax
+  raw(out, 4, 0x0f85ee00) # jne Lfail
+  raw(out, 2, 0x0000)
+  raw(out, 3, 0x41ffc2) # inc r10d
+  raw(out, 3, 0x4539ca) # cmp r10d, r9d
+  raw(out, 4, 0x0f8250ff) # jb Lfile
+  raw(out, 2, 0xffff)
+  # Lcompile
+  raw(out, 3, 0x453b07) # cmp r8d, dword ptr [r15]
+  raw(out, 4, 0x0f86d900) # jbe Lfail
+  raw(out, 2, 0x0000)
+  raw(out, 3, 0x458907) # mov dword ptr [r15], r8d
+  raw(out, 4, 0x41c74500) # mov dword ptr [r13], 0x0
+  raw(out, 4, 0x00000000)
+  raw(out, 4, 0x4983c504) # add r13, 0x4
+  elf_put(out, 0xe8) # call entry
+  s[5] = out[0]
+  little(out, 0)
+  raw(out, 4, 0x4d8d0c07) # lea r9, [r15 + rax]
+  raw(out, 3, 0x418b11) # mov edx, dword ptr [r9]
+  raw(out, 2, 0x85d2) # test edx, edx
+  raw(out, 4, 0x0f84b600) # je Lfail
+  raw(out, 2, 0x0000)
+  raw(out, 4, 0x837d0403) # cmp dword ptr [rbp + 0x4], 0x3
+  raw(out, 4, 0x0f84a800) # je Lok
+  raw(out, 2, 0x0000)
+  raw(out, 4, 0x837d040d) # cmp dword ptr [rbp + 0x4], 0xd
+  raw(out, 2, 0x7513) # jne Llength
+  raw(out, 3, 0x83fa01) # cmp edx, 0x1
+  raw(out, 2, 0x750e) # jne Llength
+  raw(out, 4, 0x41817904) # cmp dword ptr [r9 + 0x4], 0x100
+  raw(out, 4, 0x00010000)
+  raw(out, 4, 0x0f848f00) # je Lok
+  raw(out, 2, 0x0000)
+  # Llength
+  raw(out, 4, 0x81fa0000) # cmp edx, 0x1000000
+  raw(out, 2, 0x0001)
+  raw(out, 4, 0x0f878700) # ja Lfail
+  raw(out, 2, 0x0000)
+  raw(out, 2, 0x31c9) # xor ecx, ecx
+  raw(out, 4, 0x4d8d8700) # lea r8, [r15 + 0x7000000]
+  raw(out, 3, 0x000007)
+  # Lpack
+  raw(out, 4, 0x418b4489) # mov eax, dword ptr [r9 + 4*rcx + 0x4]
+  elf_put(out, 0x04)
+  raw(out, 4, 0x3dff0000) # cmp eax, 0xff
+  elf_put(out, 0x00)
+  raw(out, 2, 0x7772) # ja Lfail
+  raw(out, 4, 0x41880408) # mov byte ptr [r8 + rcx], al
+  raw(out, 2, 0xffc1) # inc ecx
+  raw(out, 2, 0x39d1) # cmp ecx, edx
+  raw(out, 2, 0x72ea) # jb Lpack
+  raw(out, 3, 0x4189d2) # mov r10d, edx
+  raw(out, 3, 0x8b450c) # mov eax, dword ptr [rbp + 0xc]
+  raw(out, 4, 0xbf010000) # mov edi, 0x1
+  elf_put(out, 0x00)
+  raw(out, 2, 0x85c0) # test eax, eax
+  raw(out, 2, 0x742b) # je Loutput
+  raw(out, 3, 0x3b0424) # cmp eax, dword ptr [rsp]
+  raw(out, 2, 0x7354) # jae Lfail
+  raw(out, 4, 0x488b3cc3) # mov rdi, qword ptr [rbx + 8*rax]
+  raw(out, 4, 0xbec10000) # mov esi, 0xc1
+  elf_put(out, 0x00)
+  raw(out, 4, 0xbaa40100) # mov edx, 0x1a4
+  elf_put(out, 0x00)
+  raw(out, 4, 0x837d1c00) # cmp dword ptr [rbp + 0x1c], 0x0
+  raw(out, 2, 0x7405) # je Lcreate
+  raw(out, 4, 0xbaed0100) # mov edx, 0x1ed
+  elf_put(out, 0x00)
+  # Lcreate
+  raw(out, 4, 0xb8020000) # mov eax, 0x2
+  elf_put(out, 0x00)
+  raw(out, 2, 0x0f05) # syscall
+  raw(out, 2, 0x85c0) # test eax, eax
+  raw(out, 2, 0x7830) # js Lfail
+  raw(out, 2, 0x89c7) # mov edi, eax
+  # Loutput
+  raw(out, 3, 0x4c89c6) # mov rsi, r8
+  raw(out, 3, 0x4489d2) # mov edx, r10d
+  # Lwrite
+  raw(out, 4, 0xb8010000) # mov eax, 0x1
+  elf_put(out, 0x00)
+  raw(out, 2, 0x0f05) # syscall
+  raw(out, 3, 0x4885c0) # test rax, rax
+  raw(out, 2, 0x7e1c) # jle Lfail
+  raw(out, 3, 0x4801c6) # add rsi, rax
+  raw(out, 2, 0x29c2) # sub edx, eax
+  raw(out, 2, 0x75ed) # jne Lwrite
+  raw(out, 4, 0x837d0c00) # cmp dword ptr [rbp + 0xc], 0x0
+  raw(out, 2, 0x740b) # je Lok
+  raw(out, 4, 0xb8030000) # mov eax, 0x3
+  elf_put(out, 0x00)
+  raw(out, 2, 0x0f05) # syscall
+  raw(out, 2, 0x85c0) # test eax, eax
+  raw(out, 2, 0x7504) # jne Lfail
+  # Lok
+  raw(out, 2, 0x31ff) # xor edi, edi
+  raw(out, 2, 0xeb05) # jmp Lexit
+  # Lfail
+  raw(out, 4, 0xbf020000) # mov edi, 0x2
+  elf_put(out, 0x00)
+  # Lexit
+  raw(out, 4, 0xb83c0000) # mov eax, 0x3c
+  elf_put(out, 0x00)
+  raw(out, 2, 0x0f05) # syscall
+  raw(out, 2, 0x0f0b) # ud2
+end

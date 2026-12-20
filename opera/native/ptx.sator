@@ -1,0 +1,307 @@
+# Kernel PTX. The same grid and column layout as the scalar writer wrap
+# one direct call per live thread. k0 and k1 are index and allocation.
+# Other functions keep their checked call numbers, including back edges.
+kernel def gpu_signature(out: Mut(U32), id: U32, count: U32): Unit
+  triple(out, ".fun", "c (.", "reg ")
+  triple(out, ".b32", " %r)", " k")
+  decimal(out, id + 2)
+  triple(out, "(.re", "g .b", "64 %")
+  text(out, "mem")
+  for i in 0...count
+    triple(out, ", .r", "eg .", "b32 ")
+    text(out, "%a")
+    decimal(out, i)
+  end
+  text(out, ")")
+end
+
+kernel def gpu_call(out: Mut(U32), arg: U32, start: U32, count: U32, grid: Bool): Unit
+  triple(out, "call", " (", select(grid, "%w", "%rv"))
+  text(out, "), k")
+  decimal(out, arg)
+  pair(out, ", (%", select(grid, "size", "mem"))
+  for i in 0...count
+    operand(out, start + i)
+  end
+  text(out, ")")
+  terminate(out)
+end
+
+kernel def gpu_zero(out: Mut(U32), id: U32, equal: Bool): Unit
+  triple(out, "setp", select(equal, ".eq", ".ne"), ".u32")
+  text(out, " %p")
+  operand(out, id)
+  text(out, ", 0")
+  terminate(out)
+end
+
+kernel def gpu_mov(out: Mut(U32), dst: U32): Unit
+  pair(out, "mov.", "b32 ")
+  reg(out, dst)
+  text(out, ", ")
+end
+
+kernel def gpu_compare(op: U32): U32
+  if op < 0x49
+    return select(op == 0x46, 9, 10)
+  end
+  if op < 0x4d
+    return select(op == 0x49, 11, 13)
+  end
+  return select(op == 0x4d, 12, 14)
+end
+
+kernel def gpu_alu(op: U32): U32
+  if op == 0x6a || op == 0x6b
+    return select(op == 0x6a, "add", "sub")
+  end
+  if op == 0x6c || op == 0x6e
+    return select(op == 0x6c, "mul", "div")
+  end
+  if op == 0x70 || op == 0x71
+    return select(op == 0x70, "rem", "and")
+  end
+  if op == 0x72 || op == 0x73
+    return select(op == 0x72, "or", "xor")
+  end
+  return select(op == 0x74, "shl", "shr")
+end
+
+kernel def gpu_value(out: Mut(U32), top: U32, op: U32, arg: U32): U32
+  if op == 0x20 || op == 0x41
+    gpu_mov(out, top)
+    if op == 0x20
+      reg(out, arg)
+    else
+      decimal(out, arg)
+    end
+    terminate(out)
+    return top + 1
+  end
+  if op == 0x21
+    gpu_mov(out, arg)
+    reg(out, top - 1)
+    terminate(out)
+    return top - 1
+  end
+  if op == 0x28 || op == 0x36
+    pos = top - select(op == 0x28, 1, 2)
+    triple(out, "mad.", "wide", ".u32")
+    pair(out, " %ad", "dr")
+    operand(out, pos)
+    triple(out, ", 4,", " %me", "m")
+    terminate(out)
+    if op == 0x36
+      triple(out, "st.u", "32 [", "%add")
+      text(out, "r]")
+      operand(out, top - 1)
+      terminate(out)
+      return top - 2
+    end
+    pair(out, "ld.u", "32 ")
+    reg(out, pos)
+    pair(out, ", [%", "addr")
+    text(out, "]")
+    terminate(out)
+    return top
+  end
+  if op <= 0x4f
+    pos = top - 2
+    if op == 0x1b || op == 0x45
+      gpu_zero(out, top - 1, op == 0x45)
+      pos = top - select(op == 0x45, 1, 3)
+    else
+      ptx_predicate(out, gpu_compare(op), pos, pos + 1)
+    end
+    triple(out, "selp", ".b32", " ")
+    reg(out, pos)
+    if op == 0x1b
+      operand(out, pos)
+      operand(out, pos + 1)
+    else
+      pair(out, ", 1,", " 0")
+    end
+    text(out, ", %p")
+    terminate(out)
+    return pos + 1
+  end
+  if op == 0x6e || op == 0x70
+    gpu_zero(out, top - 1, true)
+    pair(out, "@%p ", "trap")
+    terminate(out)
+  end
+  if op >= 0x74
+    # PTX saturates variable shifts. SATOR uses the low five bits.
+    triple(out, "and.", "b32 ", "%rv")
+    operand(out, top - 1)
+    text(out, ", 31")
+    terminate(out)
+  end
+  text(out, gpu_alu(op))
+  if op == 0x6c
+    text(out, ".lo")
+  end
+  pair(out, select(op >= 0x71 && op <= 0x74, ".b32", ".u32"), " ")
+  reg(out, top - 2)
+  operand(out, top - 2)
+  if op >= 0x74
+    pair(out, ", %r", "v")
+  else
+    operand(out, top - 1)
+  end
+  terminate(out)
+  return top - 1
+end
+
+kernel def gpu_method(out: Mut(U32), p: Array(U32), code: Array(U32), stack: Mut(U32), id: U32): Unit
+  f = signature(id)
+  meta = nx_meta(id)
+  n = p[f + 1]
+  top = p[meta + 2]
+  pc = p[meta]
+  last = p[meta + 1]
+  gpu_signature(out, id, n)
+  text(out, " {")
+  line(out)
+  triple(out, ".reg", " .b3", "2 %v")
+  text(out, "<")
+  decimal(out, top + ((last - pc) >> 1))
+  pair(out, ">, %", "rv")
+  terminate(out)
+  triple(out, ".reg", " .b6", "4 %a")
+  text(out, "ddr")
+  terminate(out)
+  triple(out, ".reg", " .pr", "ed %")
+  text(out, "p")
+  terminate(out)
+  for i in 0...n
+    gpu_mov(out, i)
+    text(out, "%a")
+    decimal(out, i)
+    terminate(out)
+  end
+  depth = 0
+  while pc < last
+    op = code[pc]
+    arg = code[pc + 1]
+    text(out, "L")
+    decimal(out, pc)
+    text(out, ":")
+    line(out)
+    if op >= 2 && op <= 4
+      stack[depth] = top - select(op == 4, 1, 0)
+      depth = depth + 1
+    end
+    if op == 11
+      depth = depth - 1
+    end
+    if op == 5
+      top = stack[depth - 1]
+    end
+    if op == 4 || op == 0xd
+      top = top - 1
+      gpu_zero(out, top, op == 4)
+      text(out, "@%p ")
+    end
+    if op == 4 || op == 5 || op == 0xc || op == 0xd
+      pair(out, "bra ", "L")
+      decimal(out, nx_target(code, pc))
+      terminate(out)
+    end
+    if op == 0
+      text(out, "trap")
+      terminate(out)
+    end
+    if op == 0xf
+      triple(out, "mov.", "b32 ", "%r, ")
+      if p[f + 2] == 5 || pc + 2 == last
+        text(out, "0")
+      else
+        top = top - 1
+        reg(out, top)
+      end
+      terminate(out)
+      text(out, "ret")
+      terminate(out)
+    end
+    if op == 0x10
+      count = 2
+      value = true
+      if arg >= 2
+        callee = signature(arg - 2)
+        count = p[callee + 1]
+        value = p[callee + 2] != 5
+      end
+      top = top - count
+      gpu_call(out, arg, top, count, false)
+      if value
+        gpu_mov(out, top)
+        text(out, "%rv")
+        terminate(out)
+        top = top + 1
+      end
+    end
+    if op == 0x1a
+      top = top - 1
+    end
+    if op >= 0x1b
+      top = gpu_value(out, top, op, arg)
+    end
+    pc = pc + 2
+  end
+  text(out, "}")
+  line(out)
+end
+
+kernel def nx_ptx(src: Array(U32), p: Array(U32), code: Array(U32)): Array(U32)
+  f = signature(p[7])
+  n = p[f + 1]
+  name = buffer(5 + src[0], 0)
+  name[0] = src[0]
+  for i in 0...src[0]
+    name[5 + i] = src[1 + i]
+  end
+  kinds = buffer(n, 0)
+  live = buffer(n, 1)
+  for i in 0...n
+    kinds[i] = p[f + 5 + 2 * i]
+  end
+  out = buffer(1572864, 0)
+  stack = buffer(256, 0)
+  ptx_preamble(out)
+  arena = false
+  for i in 0...p[2]
+    meta = nx_meta(i)
+    if p[meta + 3] != 0
+      gpu_signature(out, i, p[signature(i) + 1])
+      terminate(out)
+      at = p[meta]
+      while at < p[meta + 1] && !arena
+        arena = code[at] == 0x10 && code[at + 1] < 2
+        at = at + 2
+      end
+    end
+  end
+  if arena
+    nx_ptx_memory(out)
+  end
+  for i in 0...p[2]
+    if p[nx_meta(i) + 3] != 0
+      gpu_method(out, p, code, stack, i)
+    end
+  end
+  ptx_grid(out, name, n + 1)
+  parameters(out, kinds, live, n)
+  if arena
+    nx_ptx_arena(out)
+  end
+  gpu_call(out, p[7] + 2, 0, n, true)
+  triple(out, "st.g", "loba", "l.u3")
+  triple(out, "2 [%", "out]", ", %w")
+  terminate(out)
+  triple(out, "DONE", ": ", "ret")
+  terminate(out)
+  text(out, "}")
+  line(out)
+  return finish(out)
+end

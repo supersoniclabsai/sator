@@ -1,5 +1,10 @@
 # Scalar PTX 7.0. One thread per column, unsigned 64-bit lane bounds.
 kernel def header(out: Mut(U32), input: Array(U32), slots: U32): Unit
+  ptx_preamble(out)
+  ptx_grid(out, input, slots)
+end
+
+kernel def ptx_preamble(out: Mut(U32)): Unit
   triple(out, ".ver", "sion", " 7.0")
   line(out)
   triple(out, ".tar", "get ", "sm_7")
@@ -8,6 +13,9 @@ kernel def header(out: Mut(U32), input: Array(U32), slots: U32): Unit
   triple(out, ".add", "ress", "_siz")
   text(out, "e 64")
   line(out)
+end
+
+kernel def ptx_grid(out: Mut(U32), input: Array(U32), slots: U32): Unit
   triple(out, ".vis", "ible", " .en")
   text(out, "try ")
   symbol(out, input)

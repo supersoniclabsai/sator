@@ -1,0 +1,141 @@
+# Link an ordinary SATOR adapter. The typed user entry stays unchanged.
+# The file list, offsets and output mode come from the same 202-word ABI
+# as compiler images. Only the application signature controls each type.
+kernel def nx_has_files(p: Array(U32)): Bool
+  f = signature(p[7])
+  if p[f + 2] == 4
+    return true
+  end
+  for i in 0...p[f + 1]
+    if p[f + 5 + 2 * i] >= 2
+      return true
+    end
+  end
+  return false
+end
+
+kernel def nx_io_arg(out: Mut(U32), i: U32): Unit
+  text(out, "v[")
+  decimal(out, i)
+  text(out, "]")
+end
+
+kernel def nx_io_source(src: Array(U32), p: Array(U32)): Array(U32)
+  f = signature(p[7])
+  n = p[f + 1]
+  ret = p[f + 2]
+  out = buffer(len(src) + 16384, 0)
+  device_put(out, 10)
+  triple(out, "__io", "_ent", "ry")
+  for i in 1 + src[0]...len(src)
+    device_put(out, src[i])
+  end
+  line(out)
+  nx_io_runtime(out)
+  line(out)
+  triple(out, "kern", "el d", "ef _")
+  triple(out, "_io_", "entr", "y(a:")
+  triple(out, " Arr", "ay(U", "32))")
+  triple(out, ": Ar", "ray(", "U32)")
+  line(out)
+  triple(out, "  t ", "= bu", "ffer")
+  text(out, "(")
+  decimal(out, n)
+  text(out, ", 0)")
+  line(out)
+  for i in 0...n
+    kind = p[f + 5 + 2 * i]
+    if kind > 2
+      return buffer(0, 0)
+    end
+    text(out, "  t[")
+    decimal(out, i)
+    text(out, "] = ")
+    decimal(out, kind)
+    line(out)
+  end
+  triple(out, "  v ", "= bu", "ffer")
+  text(out, "(")
+  decimal(out, n + 1)
+  text(out, ", 0)")
+  line(out)
+  triple(out, "  p ", "= __", "io_p")
+  triple(out, "lan(", "a, t", ", ")
+  if ret == 4
+    text(out, "true")
+  else
+    pair(out, "fals", "e")
+  end
+  text(out, ", v)")
+  line(out)
+  triple(out, "  if", " len", "(p) ")
+  triple(out, "== 0", " || ", "len(")
+  triple(out, "a) =", "= a[", "0] +")
+  text(out, " 1")
+  line(out)
+  triple(out, "    ", "retu", "rn p")
+  line(out)
+  pair(out, "  en", "d")
+  line(out)
+  for i in 0...n
+    if p[f + 5 + 2 * i] == 2
+      text(out, "  x")
+      decimal(out, i)
+      triple(out, " = _", "_io_", "load")
+      text(out, "(a, ")
+      nx_io_arg(out, i)
+      text(out, ")")
+      line(out)
+    end
+  end
+  text(out, "  ")
+  if ret != 5
+    text(out, "r = ")
+  end
+  for i in 0...src[0]
+    device_put(out, src[1 + i])
+  end
+  text(out, "(")
+  for i in 0...n
+    if i != 0
+      text(out, ", ")
+    end
+    kind = p[f + 5 + 2 * i]
+    if kind == 2
+      text(out, "x")
+      decimal(out, i)
+    else
+      nx_io_arg(out, i)
+      if kind == 1
+        pair(out, " != ", "0")
+      end
+    end
+  end
+  text(out, ")")
+  line(out)
+  triple(out, "  re", "turn", " ")
+  if ret == 4
+    triple(out, "__io", "_out", "put(")
+    text(out, "r, ")
+    nx_io_arg(out, n)
+    text(out, ")")
+  end
+  if ret == 5
+    triple(out, "buff", "er(1", ", 25")
+    text(out, "6)")
+  end
+  if ret <= 1
+    triple(out, "__io", "_sho", "w(")
+    if ret == 1
+      triple(out, "sele", "ct(r", ", 1,")
+      text(out, " 0)")
+    else
+      text(out, "r")
+    end
+    text(out, ")")
+  end
+  line(out)
+  text(out, "end")
+  line(out)
+  return finish(out)
+end

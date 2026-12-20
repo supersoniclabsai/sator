@@ -1,0 +1,181 @@
+# Native file protocol. All hosts invoke this same entry twice. No verifier
+# flags are accepted here. Typechecking a law is separate from proving it.
+kernel def nx_info(command: U32): Array(U32)
+  msg = buffer(2048, 0)
+  triple(msg, "OPER", "A 0.", "1")
+  line(msg)
+  if command == 7
+    nx_usage(msg)
+  end
+  return finish(msg)
+end
+
+kernel def nx_fp(src: Array(U32), target: U32, check: Bool, library: Bool, input: Array(U32), start: U32): Array(U32)
+  wasm = lower64(src)
+  if len(wasm) == 0 || target == 3 || check
+    return wasm
+  end
+  if target == 0 || target == 2 || target == 6 || target == 7 || target == 8
+    cur = buffer(8, 0)
+    types = buffer(256, 0)
+    arity = buffer(256, 0)
+    methods = read_module(wasm, cur, arity, types)
+    code = buffer(60000, 0)
+    if methods == 0 || !flatten64(code, wasm, cur, arity, methods)
+      return buffer(0, 0)
+    end
+    entry = cur[6]
+    mask = buffer(2, 0)
+    for i in 0...arity[entry]
+      if wasm[types[entry] + i] == 127
+        mask[i >> 5] = mask[i >> 5] | (1 << (i & 31))
+      end
+    end
+    if target == 0
+      return sf_run(input, start, code, entry, arity[entry], mask)
+    end
+    if target == 2
+      return win_fp_image(code, cur[2], entry, arity[entry], mask)
+    end
+    if target == 8
+      return c_double(src, code, methods, entry, mask, library)
+    end
+    if target == 7
+      return sw_double(src, code, methods, entry, mask, library)
+    end
+    return arm_double(code, cur[2], entry, arity[entry], mask)
+  end
+  if target == 1
+    return executable(wasm)
+  end
+  if target == 4
+    return fp_ptx(wasm)
+  end
+  if target == 5
+    rom = fp_rtl(wasm)
+    if len(rom) == 0
+      return rom
+    end
+    rtl = buffer(len(rom) + 16385, 0)
+    for i in 0...len(rom)
+      device_put(rtl, rom[i])
+    end
+    nx_fpu64(rtl)
+    nx_rtl64(rtl)
+    return finish(rtl)
+  end
+  return buffer(0, 0)
+end
+
+kernel def nx_build(src: Array(U32), plan: Array(U32), input: Array(U32)): Array(U32)
+  kind = nx_kind(src)
+  command = plan[0]
+  target = plan[4]
+  checking = command == 3
+  compiler = command == 2
+  if (command == 4 || command == 6) && (kind != 1 || plan[5] != 0)
+    return buffer(0, 0)
+  end
+  if command != 1 && command != 4 && command != 6 && !compiler && !checking && command != 11 && command != 5
+    return buffer(0, 0)
+  end
+  if compiler && kind != 2
+    return buffer(0, 0)
+  end
+  if plan[5] == 1 || kind == 3
+    return nx_fp(src, select(command == 5, 0, target), checking, command == 11, input, plan[136])
+  end
+  if kind == 2 && target == 3 && !checking
+    return compile_large(src)
+  end
+  p = buffer(nx_meta(1024), 0)
+  code = buffer(1048576, 0)
+  if kind == 1
+    direct = plan[3] >= 2 && target != 4 && target != 5
+    mir = scalar_source(src, true, true, checking, direct)
+    if len(mir) == 0 || checking
+      return mir
+    end
+    if plan[3] != 0
+      mir = nx_optimize(mir, plan[3], direct)
+    end
+    if command == 4 || command == 6
+      if target == 6
+        return arm_object(mir, plan[3])
+      end
+      return x_object(mir, plan[3], target == 2, command == 6)
+    end
+    if target == 3
+      if direct
+        return nx_wasm(mir)
+      end
+      return scalar_wasm(mir)
+    end
+    if target == 4
+      return scalar_ptx(mir)
+    end
+    if target == 5
+      return scalar_rtl(mir)
+    end
+    nx_scalar(mir, p, code)
+  else
+    if !nx_read(src, p, code, checking)
+      return buffer(0, 0)
+    end
+    if checking
+      return buffer(1, 1)
+    end
+    if (target == 4 || target == 5) && nx_has_files(p)
+      return buffer(0, 0)
+    end
+    if command == 1 && nx_has_files(p)
+      wrapped = nx_io_source(src, p)
+      for i in 0...len(p)
+        p[i] = 0
+      end
+      if !nx_read(wrapped, p, code, false)
+        return buffer(0, 0)
+      end
+      compiler = true
+      command = 2
+    end
+    nx_reach(p, code, plan[3])
+  end
+  if command == 5
+    return nx_run(input, plan[136], p, code)
+  end
+  if target == 5
+    return nx_rtl(src, p, code)
+  end
+  if target == 4
+    return nx_ptx(src, p, code)
+  end
+  if target == 1 || target == 2
+    return x_image(p, code, plan[3], compiler, target == 2)
+  end
+  if target == 8
+    return c_source(src, p, code, command)
+  end
+  if target == 7
+    return sw_source(src, p, code, command)
+  end
+  if target == 6
+    return arm_image(p, code, plan[3], compiler)
+  end
+  return buffer(0, 0)
+end
+
+kernel def compile(input: Array(U32)): Array(U32)
+  plan = buffer(202, 0)
+  if len(input) >= 524288 || !nx_parse(input, plan)
+    return buffer(0, 0)
+  end
+  if len(input) == input[0] + 1
+    return plan
+  end
+  if plan[0] == 7 || plan[0] == 8
+    return nx_info(plan[0])
+  end
+  src = nx_source(input, plan)
+  return nx_build(src, plan, input)
+end

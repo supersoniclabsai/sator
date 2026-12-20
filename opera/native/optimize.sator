@@ -1,0 +1,235 @@
+# Linked scalar bodies are pure and total. Rewrites here cannot be applied
+# to the kernel stream, where an unused expression can still trap or mutate.
+kernel def nx_commutes(tag: U32): Bool
+  return tag == 3 || (tag >= 5 && tag <= 10)
+end
+
+# (x op y) op y, absorption and cancellation in modular arithmetic.
+kernel def nx_cancel(m: Array(U32), f: Array(U32), tag: U32, a: U32, b: U32): U32
+  first = f[4 * a + 3]
+  if first < 3 || first > 8
+    return 0
+  end
+  at = nx_at(m, a)
+  x = m[at + 1]
+  y = m[at + 2]
+  if first == 4 && tag == 3 && y == b
+    return x + 1
+  end
+  if x == b || y == b
+    if (first == 8 && tag == 8) || (first == 3 && tag == 4)
+      return select(x == b, y, x) + 1
+    end
+    if (first == 6 && tag == 7) || (first == 7 && tag == 6)
+      return b + 1
+    end
+    if first == tag && (tag == 6 || tag == 7)
+      return a + 1
+    end
+  end
+  return 0
+end
+
+kernel def nx_value(m: Mut(U32), f: Mut(U32), table: Mut(U32), tag: U32, a: U32, b: U32, c: U32, level: U32, direct: Bool): U32
+  if tag < 2 || tag >= 15
+    return nx_intern(m, f, table, tag, a, b, c)
+  end
+  if tag == 2
+    if b == c || f[a * 4 + 1] != 0
+      return b
+    end
+    if f[a * 4 + 2] == 0
+      return c
+    end
+    if f[b * 4] == 1 && f[b * 4 + 1] == 1 && f[c * 4 + 2] == 0
+      return a
+    end
+    return nx_intern(m, f, table, tag, a, b, c)
+  end
+  if nx_commutes(tag)
+    lit_a = f[a * 4 + 3] < 2
+    lit_b = f[b * 4 + 3] < 2
+    if (lit_a && !lit_b) || (lit_a == lit_b && a > b)
+      tmp = a
+      a = b
+      b = tmp
+    end
+  end
+  al = f[a * 4 + 1]
+  ah = f[a * 4 + 2]
+  bl = f[b * 4 + 1]
+  bh = f[b * 4 + 2]
+  if a == b
+    if tag == 4 || tag == 8
+      ty = f[a * 4]
+      return nx_intern(m, f, table, ty, 0, 0, 0)
+    end
+    if tag == 6 || tag == 7
+      return a
+    end
+  end
+  if bh == 0 && (tag == 3 || tag == 4 || tag == 7 || tag == 8)
+    return a
+  end
+  if bl == 1 && bh == 1 && tag == 5
+    return a
+  end
+  if tag == 6
+    if (ah & bl) == ah
+      return a
+    end
+    if (bh & al) == bh
+      return b
+    end
+  end
+  if tag == 7
+    if (ah | bl) == bl
+      return b
+    end
+    if (bh | al) == al
+      return a
+    end
+  end
+  if level >= 2
+    same = nx_cancel(m, f, tag, a, b)
+    if same == 0 && nx_commutes(tag)
+      same = nx_cancel(m, f, tag, b, a)
+    end
+    if same != 0
+      return same - 1
+    end
+    if direct && tag == 5 && bl == bh && bl > 1 && (bl & (bl - 1)) == 0
+      k = 0
+      while (bl >> k) != 1
+        k = k + 1
+      end
+      return nx_intern(m, f, table, 15, a, k, 0)
+    end
+  end
+  if level == 3
+    x = f[4 * a + 3]
+    y = f[4 * b + 3]
+    if direct && (tag == 7 || tag == 8) && ((x == 15 && y == 16) || (x == 16 && y == 15))
+      l = nx_at(m, select(x == 15, a, b))
+      r = nx_at(m, select(x == 15, b, a))
+      if m[l + 1] == m[r + 1] && m[l + 2] + m[r + 2] == 32
+        v = m[l + 1]
+        k = m[l + 2]
+        return nx_intern(m, f, table, 17, v, k, 0)
+      end
+    end
+    if (tag == 3 || tag == 4) && x == 5 && y == 5
+      l = nx_at(m, a)
+      r = nx_at(m, b)
+      for i in 1...3
+        for j in 1...3
+          factor = m[l + i]
+          if factor == m[r + j]
+            lhs = m[l + 3 - i]
+            rhs = m[r + 3 - j]
+            sum = nx_intern(m, f, table, tag, lhs, rhs, 0)
+            return nx_intern(m, f, table, 5, factor, sum, 0)
+          end
+        end
+      end
+    end
+  end
+  return nx_intern(m, f, table, tag, a, b, c)
+end
+
+# Remove dead records and renumber every use while retaining the public ABI.
+kernel def nx_prune(m: Array(U32)): Array(U32)
+  n = m[1]
+  total = n + m[2]
+  live = buffer(total, 0)
+  live[m[3]] = 1
+  count = 0
+  i = total
+  while i > n
+    i = i - 1
+    if live[i] != 0
+      count = count + 1
+      at = nx_at(m, i)
+      for j in 1...1 + nx_arity(m[at])
+        live[m[at + j]] = 1
+      end
+    end
+  end
+  base = 5 + m[0] + n
+  result = buffer(base + 4 * count, 0)
+  for j in 0...base
+    result[j] = m[j]
+  end
+  result[2] = count
+  for j in 0...n
+    live[j] = j
+  end
+  next = n
+  for j in n...total
+    if live[j] != 0
+      at = nx_at(m, j)
+      dest = base + (next - n) * 4
+      result[dest] = m[at]
+      uses = nx_arity(m[at])
+      for k in 1...4
+        arg = m[at + k]
+        result[dest + k] = select(k <= uses, live[arg], arg)
+      end
+      live[j] = next
+      next = next + 1
+    end
+  end
+  result[3] = live[m[3]]
+  return result
+end
+
+kernel def nx_optimize(mir: Array(U32), level: U32, direct: Bool): Array(U32)
+  n = mir[1]
+  base = 5 + mir[0] + n
+  total = n + mir[2]
+  ids = buffer(total, 0)
+  f = buffer(total * 8, 0)
+  table = buffer(16384, 0)
+  m = buffer(base + 8 * mir[2], 0)
+  for i in 0...base
+    m[i] = mir[i]
+  end
+  m[2] = 0
+  for i in 0...n
+    ids[i] = i
+    ty = mir[5 + mir[0] + i]
+    f[4 * i] = ty
+    f[4 * i + 2] = select(ty == 0, 0xffffffff, 1)
+    f[4 * i + 3] = 255
+  end
+  for i in n...total
+    at = nx_at(mir, i)
+    tag = mir[at]
+    arity = nx_arity(tag)
+    a = mir[at + 1]
+    b = mir[at + 2]
+    c = mir[at + 3]
+    if arity > 0
+      a = ids[a]
+    end
+    if arity > 1
+      b = ids[b]
+    end
+    if arity > 2
+      c = ids[c]
+    end
+    ids[i] = nx_value(m, f, table, tag, a, b, c, level, direct)
+  end
+  m[3] = ids[mir[3]]
+  result = nx_prune(m)
+  if result[2] > 4096
+    return nx_prune(mir)
+  end
+  if level == 3 && direct
+    shorter = nx_affine(result)
+    if len(shorter) > 0
+      return shorter
+    end
+  end
+  return result
+end

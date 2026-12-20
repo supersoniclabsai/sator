@@ -1,0 +1,321 @@
+# ARM64 kernel calling convention. x19 is the arena, w20 the allocation
+# cursor, x21 the next operand and x22 the current activation. Frame records
+# and saved return addresses live on the system stack. Vectors are 32-bit
+# byte offsets from x19, exactly as in the kernel Wasm ABI.
+# s holds the code cursor, level, pending W0 flag and failure flag.
+kernel def arm_emit(s: Mut(U32), out: Mut(U32), inst: U32): Unit
+  if s[0] >= len(out)
+    s[3] = 1
+    return
+  end
+  out[s[0]] = inst
+  s[0] = s[0] + 1
+end
+
+kernel def arm_number(s: Mut(U32), out: Mut(U32), rd: U32, n: U32): Unit
+  arm_emit(s, out, arm_mov_low(rd, n))
+  if n > 65535
+    arm_emit(s, out, arm_mov_high(rd, n))
+  end
+end
+
+kernel def arm_flush(s: Mut(U32), out: Mut(U32)): Unit
+  if s[2] != 0
+    arm_emit(s, out, 0xb80046a0) # str w0,[x21],#4
+    s[2] = 0
+  end
+end
+
+kernel def arm_produce(s: Mut(U32), out: Mut(U32)): Unit
+  s[2] = 1
+  if s[1] == 0
+    arm_flush(s, out)
+  end
+end
+
+kernel def arm_take(s: Mut(U32), out: Mut(U32)): Unit
+  if s[2] == 0
+    arm_emit(s, out, 0xb85fcea0) # ldr w0,[x21,#-4]!
+  end
+  s[2] = 0
+end
+
+kernel def arm_alloc(s: Mut(U32), out: Mut(U32)): Unit
+  arm_emit(s, out, 0x52a0c002) # mov w2,#0x6000000
+  arm_emit(s, out, 0x4b140042) # sub w2,w2,w20
+  arm_emit(s, out, 0x53027c42) # lsr w2,w2,#2
+  arm_emit(s, out, 0x6b02003f) # cmp w1,w2
+  arm_emit(s, out, 0x54000043) # b.lo 8
+  arm_emit(s, out, 0xd4200040) # brk #2
+  arm_emit(s, out, 0x2a0003e3) # mov w3,w0
+  arm_emit(s, out, 0x2a1403e0) # mov w0,w20
+  arm_emit(s, out, 0xb8344a61) # str w1,[x19,w20,uxtw]
+  arm_emit(s, out, 0x11001294) # add w20,w20,#4
+  arm_emit(s, out, 0x8b344262) # add x2,x19,w20,uxtw
+  arm_emit(s, out, 0x0b010a94) # add w20,w20,w1,lsl #2
+  arm_emit(s, out, 0x340000a3) # cbz w3,Lend
+  arm_emit(s, out, 0x34000081) # cbz w1,Lend
+  arm_emit(s, out, 0xb8004443) # str w3,[x2],#4
+  arm_emit(s, out, 0x71000421) # subs w1,w1,#1
+  arm_emit(s, out, 0x54ffffc1) # b.ne Lfill
+  arm_emit(s, out, 0xd65f03c0) # ret
+end
+
+kernel def arm_frame(s: Mut(U32), out: Mut(U32), args: U32, locals: U32): Unit
+  arm_emit(s, out, 0xa9bf7bf6) # stp x22,x30,[sp,#-16]!
+  arm_emit(s, out, 0xd10002b6 | (args << 12))
+  size = (locals - args) << 2
+  if size >= 4096
+    arm_emit(s, out, 0x914002b5 | ((size >> 12) << 10))
+  end
+  if (size & 4095) != 0
+    arm_emit(s, out, 0x910002b5 | ((size & 4095) << 10))
+  end
+  arm_emit(s, out, 0xcb1302a9) # sub x9,x21,x19
+  arm_emit(s, out, 0xd354fd29) # lsr x9,x9,#20
+  arm_emit(s, out, 0x7101c13f) # cmp w9,#112
+  arm_emit(s, out, 0x54000043) # b.lo +8
+  arm_emit(s, out, 0xd4200020)
+end
+
+kernel def arm_condition(op: U32): U32
+  if op == 0x46
+    return 0
+  end
+  if op == 0x47
+    return 1
+  end
+  if op == 0x49
+    return 3
+  end
+  if op == 0x4b
+    return 8
+  end
+  return select(op == 0x4d, 9, 2)
+end
+
+kernel def arm_math(op: U32): U32
+  if op == 0x6a
+    return 0x0b000000
+  end
+  if op == 0x6b
+    return 0x4b000000
+  end
+  if op == 0x6c
+    return 0x1b007c00
+  end
+  if op == 0x71
+    return 0x0a000000
+  end
+  if op == 0x72
+    return 0x2a000000
+  end
+  if op == 0x73
+    return 0x4a000000
+  end
+  if op == 0x74
+    return 0x1ac02000
+  end
+  if op == 0x76
+    return 0x1ac02400
+  end
+  return 0
+end
+
+kernel def arm_binary(s: Mut(U32), out: Mut(U32), op: U32): Unit
+  if op >= 0x46 && op <= 0x4f
+    arm_emit(s, out, arm_cmp(1, 0))
+    arm_emit(s, out, arm_cset(0, arm_condition(op)))
+    return
+  end
+  if op == 0x6e || op == 0x70
+    arm_emit(s, out, 0x35000040) # cbnz w0,+8
+    arm_emit(s, out, 0xd4200060)
+    if op == 0x6e
+      arm_emit(s, out, 0x1ac00820) # udiv w0,w1,w0
+    else
+      arm_emit(s, out, 0x1ac00822)
+      arm_emit(s, out, arm_remainder(0, 1, 0, 2))
+    end
+    return
+  end
+  if op == 0x77
+    arm_emit(s, out, 0x4b0003e0)
+    arm_emit(s, out, 0x1ac02c20)
+    return
+  end
+  inst = arm_math(op)
+  if inst == 0
+    s[3] = 1
+  end
+  arm_emit(s, out, arm_rrr(inst, 0, 1, 0))
+end
+
+kernel def arm_local(s: Mut(U32), out: Mut(U32), id: U32, store: Bool): Unit
+  rn = 22
+  if id >= 4096
+    arm_emit(s, out, 0x914012c9) # add x9,x22,#4,lsl #12
+    rn = 9
+  end
+  if store
+    arm_emit(s, out, arm_store32(0, rn, id & 4095))
+  else
+    arm_emit(s, out, arm_load32(0, rn, id & 4095))
+  end
+end
+
+kernel def arm_call(p: Array(U32), s: Mut(U32), out: Mut(U32), arg: U32): Unit
+  if arg < 2
+    arm_take(s, out)
+    arm_emit(s, out, 0xb85fcea1) # pop earlier argument into w1
+    if arg == 0
+      arm_emit(s, out, 0xb8614a62) # ldr w2,[x19,w1,uxtw]
+      arm_emit(s, out, arm_cmp(0, 2))
+      arm_emit(s, out, 0x54000043)
+      arm_emit(s, out, 0xd4200080)
+      arm_emit(s, out, 0x0b000820) # add w0,w1,w0,lsl #2
+      arm_emit(s, out, 0x11001000)
+    else
+      arm_emit(s, out, 0x94000000) # buffer allocator at label 0
+    end
+    arm_produce(s, out)
+    return
+  end
+  arm_flush(s, out)
+  arm_emit(s, out, 0x94000000 | p[nx_meta(arg - 2)])
+  if p[signature(arg - 2) + 2] != 5
+    arm_produce(s, out)
+  end
+end
+
+kernel def arm_inst(p: Array(U32), s: Mut(U32), out: Mut(U32), op: U32, arg: U32, ret: U32): Unit
+  if op == 0x20 || op == 0x41
+    arm_flush(s, out)
+    if op == 0x20
+      arm_local(s, out, arg, false)
+    else
+      arm_number(s, out, 0, arg)
+    end
+    arm_produce(s, out)
+    return
+  end
+  if op == 0x10
+    arm_call(p, s, out, arg)
+    return
+  end
+  if op == 0xf
+    if ret != 5
+      arm_take(s, out)
+    end
+    arm_emit(s, out, 0xaa1603f5) # mov x21,x22
+    arm_emit(s, out, 0xa8c17bf6)
+    arm_emit(s, out, 0xd65f03c0)
+    return
+  end
+  if op == 0
+    arm_emit(s, out, 0xd42000a0)
+    return
+  end
+  if op == 2 || op == 3 || op == 11
+    arm_flush(s, out)
+    return
+  end
+  if op == 4 || op == 5 || op == 0xc || op == 0xd
+    if op == 4 || op == 0xd
+      arm_take(s, out)
+      arm_emit(s, out, select(op == 4, 0x35000040, 0x34000040))
+    else
+      arm_flush(s, out)
+    end
+    arm_emit(s, out, 0x14000000 | arg)
+    return
+  end
+  arm_take(s, out)
+  if op == 0x21
+    arm_local(s, out, arg, true)
+    return
+  end
+  if op == 0x1a
+    return
+  end
+  if op == 0x1b
+    arm_emit(s, out, 0x7100001f) # cmp w0,#0
+    arm_emit(s, out, 0xb85fcea1)
+    arm_emit(s, out, 0xb85fcea2)
+    arm_emit(s, out, arm_select(0, 2, 1, 1))
+    arm_produce(s, out)
+    return
+  end
+  if op == 0x45
+    arm_emit(s, out, 0x7100001f)
+    arm_emit(s, out, arm_cset(0, 0))
+  else
+    if op == 0x28
+      arm_emit(s, out, 0xb8604a60) # ldr w0,[x19,w0,uxtw]
+    else
+      arm_emit(s, out, 0xb85fcea1)
+      if op == 0x36
+        arm_emit(s, out, 0xb8214a60) # str w0,[x19,w1,uxtw]
+        return
+      end
+      arm_binary(s, out, op)
+    end
+  end
+  arm_produce(s, out)
+end
+
+# B and BL reserve their low 26 bits for an instruction position while
+# methods are being emitted. No literals are embedded in the text range.
+kernel def arm_resolve(out: Mut(U32), labels: Array(U32), first: U32, last: U32): Bool
+  for i in first...last
+    inst = out[i]
+    if (inst & 0x7c000000) == 0x14000000
+      id = (inst & 0x3ffffff) >> 1
+      if id >= len(labels) || labels[id] == 0 || !arm_reachable(i, labels[id])
+        return false
+      end
+      out[i] = arm_branch(inst & 0xfc000000, i, labels[id])
+    end
+  end
+  return true
+end
+
+kernel def arm_methods(p: Array(U32), code: Array(U32), s: Mut(U32), out: Mut(U32)): U32
+  labels = buffer((code[0] >> 1) + 1, 0)
+  labels[0] = s[0]
+  arm_alloc(s, out)
+  first = s[0]
+  for i in 0...p[2]
+    meta = nx_meta(i)
+    f = signature(i)
+    if p[meta + 3] != 0
+      pc = p[meta]
+      s[2] = 0
+      labels[pc >> 1] = s[0]
+      arm_frame(s, out, p[f + 1], p[meta + 2])
+      while pc < p[meta + 1]
+        if pc != p[meta]
+          labels[pc >> 1] = s[0]
+        end
+        used = 0
+        if s[1] >= 2 && pc + 2 < p[meta + 1]
+          if s[1] == 3
+            used = arm_predicate(code, s, out, pc)
+          end
+          if used == 0 && arm_pair(s, out, code[pc], code[pc + 1], code[pc + 2])
+            used = 4
+          end
+        end
+        if used == 0
+          arm_inst(p, s, out, code[pc], nx_target(code, pc), p[f + 2])
+          used = 2
+        end
+        pc = pc + used
+      end
+    end
+  end
+  if s[3] != 0 || !arm_resolve(out, labels, first, s[0])
+    return 0
+  end
+  return labels[p[nx_meta(p[7])] >> 1]
+end

@@ -1,0 +1,191 @@
+# Darwin arm64 leaf functions. W0..W7 contain the first eight arguments.
+# Subsequent 32-bit arguments are packed on the stack at four-byte intervals.
+# W14..W16 are scratch operands, X17 extends large frame offsets, X18 is
+# reserved on Apple platforms. SP remains aligned to sixteen bytes.
+kernel def arm_stack(s: Mut(U32), out: Mut(U32), size: U32, enter: Bool): Unit
+  op = select(enter, 0xd10003ff, 0x910003ff)
+  if size >= 4096
+    arm_emit(s, out, op | 0x400000 | ((size >> 12) << 10))
+  end
+  if (size & 4095) != 0
+    arm_emit(s, out, op | ((size & 4095) << 10))
+  end
+end
+
+kernel def arm_stack_base(s: Mut(U32), out: Mut(U32), index: U32): U32
+  if index < 4096
+    return 31
+  end
+  arm_emit(s, out, 0x914013f1)
+  return 17
+end
+
+kernel def arm_operand(s: Mut(U32), out: Mut(U32), loc: U32, scratch: U32): U32
+  if loc < 32
+    return loc
+  end
+  slot = loc - 32
+  rn = arm_stack_base(s, out, slot)
+  arm_emit(s, out, arm_load32(scratch, rn, slot & 4095))
+  return scratch
+end
+
+kernel def arm_write(s: Mut(U32), out: Mut(U32), loc: U32, rd: U32): Unit
+  if loc >= 32
+    slot = loc - 32
+    rn = arm_stack_base(s, out, slot)
+    arm_emit(s, out, arm_store32(rd, rn, slot & 4095))
+  end
+end
+
+kernel def arm_leaf_op(mir: Array(U32), loc: Array(U32), s: Mut(U32), out: Mut(U32), at: U32, rd: U32): Unit
+  tag = mir[at]
+  if tag < 2
+    arm_number(s, out, rd, mir[at + 1])
+    return
+  end
+  a = arm_operand(s, out, loc[mir[at + 1]], 14)
+  if tag == 23
+    if rd != a
+      arm_emit(s, out, arm_rrr(0x2a000000, rd, 31, a))
+    end
+    arm_emit(s, out, mir[at + 2] | (rd << 5) | rd)
+    a = rd
+  end
+  if tag == 18 || tag == 23
+    arm_emit(s, out, mir[at + 3] | (a << 5) | rd)
+    return
+  end
+  if tag >= 15 && tag <= 17
+    k = mir[at + 2]
+    arm_emit(s, out, arm_shift(rd, a, nx_opcode(tag), k))
+    return
+  end
+  b = arm_operand(s, out, loc[mir[at + 2]], 15)
+  if tag == 19
+    arm_emit(s, out, arm_rrr(mir[at + 3], rd, a, b))
+    return
+  end
+  if tag == 20
+    c = arm_operand(s, out, loc[mir[at + 3]], 16)
+    arm_emit(s, out, arm_rrr(0x1b000000 | (c << 10), rd, a, b))
+    return
+  end
+  if tag == 22
+    arm_emit(s, out, arm_cmp(b, 31))
+    arm_emit(s, out, arm_rrr(0x1a800400, rd, a, a)) # cinc rd,a,ne
+    return
+  end
+  if tag == 21
+    arm_emit(s, out, arm_rrr(0x2b000000, rd, a, b)) # adds
+    arm_emit(s, out, arm_rrr(0x5a803000, rd, rd, 31)) # csinv rd,rd,wzr,lo
+    return
+  end
+  if tag == 2
+    c = arm_operand(s, out, loc[mir[at + 3]], 16)
+    arm_emit(s, out, arm_cmp(a, 31))
+    arm_emit(s, out, arm_select(rd, b, c, 1))
+    return
+  end
+  op = nx_opcode(tag)
+  if tag >= 9
+    arm_emit(s, out, arm_cmp(a, b))
+    arm_emit(s, out, arm_cset(rd, arm_condition(op)))
+    return
+  end
+  arm_emit(s, out, arm_rrr(arm_math(op), rd, a, b))
+end
+
+kernel def arm_leaf(mir: Array(U32), s: Mut(U32), out: Mut(U32)): Unit
+  n = mir[1]
+  total = n + mir[2]
+  loc = nx_locations(mir, s[1], 8, 14)
+  arg = 5 + mir[0]
+  # A parameter used only as a condition is compared directly to zero.
+  normal = buffer(n, 0)
+  if mir[3] < n
+    normal[mir[3]] = 1
+  end
+  for i in n...total
+    if loc[i] != 31
+      at = nx_at(mir, i)
+      tag = mir[at]
+      for j in 1...1 + nx_arity(tag)
+        id = mir[at + j]
+        if id < n && !(tag == 2 && j == 1) && !(tag == 22 && j == 2)
+          normal[id] = 1
+        end
+      end
+    end
+  end
+  size = ((loc[total] + 3) & 0xfffffffc) << 2
+  arm_stack(s, out, size, true)
+  for i in 0...total
+    if loc[i] != 31
+      rd = select(loc[i] < 32, loc[i], 14)
+      if i < n
+        if i < 8
+          rd = i
+        else
+          slot = (size >> 2) + i - 8
+          rn = arm_stack_base(s, out, slot)
+          arm_emit(s, out, arm_load32(rd, rn, slot & 4095))
+        end
+        if mir[arg + i] != 0 && (s[1] < 2 || normal[i] != 0)
+          arm_emit(s, out, arm_cmp(rd, 31))
+          arm_emit(s, out, arm_cset(rd, 1))
+        end
+      else
+        arm_leaf_op(mir, loc, s, out, arg + n + (i - n) * 4, rd)
+      end
+      arm_write(s, out, loc[i], rd)
+    end
+  end
+  result = arm_operand(s, out, loc[mir[3]], 0)
+  if result != 0
+    arm_emit(s, out, arm_rrr(0x2a000000, 0, 31, result))
+  end
+  arm_stack(s, out, size, false)
+  arm_emit(s, out, 0xd65f03c0)
+end
+
+# MH_OBJECT with __TEXT,__text and two N_SECT aliases at offset zero.
+# The body is position-independent and needs no relocations.
+kernel def arm_object(mir: Array(U32), level: U32): Array(U32)
+  out = buffer(65536, 0)
+  s = buffer(4, 0)
+  s[0] = 78
+  s[1] = level
+  selected = nx_selected(mir, level, true)
+  arm_leaf(selected, s, out)
+  sym = (s[0] + 1) & 0xfffffffe
+  if s[3] != 0 || sym + 264 > len(out)
+    return buffer(0, 0)
+  end
+  size = (s[0] - 78) << 2
+  out[0] = 0xfeedfacf
+  out[1] = 0x100000c
+  out[3] = 1
+  out[4] = 4
+  out[5] = 280
+  apple_segment(out, 8, 0, size, 312, size, 7)
+  out[15] = 0
+  apple_text(out, 8, 0, 0, 312, size)
+  apple_platform(out, 46)
+  names = buffer(1024, 0)
+  device_put(names, 0)
+  nx_symbol(names, mir, false, true)
+  device_put(names, 0)
+  second = names[0]
+  nx_symbol(names, mir, true, true)
+  device_put(names, 0)
+  strings = (names[0] + 7) & 0xfffffff8
+  apple_symtab(out, 52, sym << 2, 2, strings)
+  apple_symbol(out, sym, 1, 0, 0)
+  apple_symbol(out, sym + 4, second, 0, 0)
+  for i in 0...names[0]
+    pos = sym + 8 + (i >> 2)
+    out[pos] = out[pos] | (names[i + 1] << ((i & 3) * 8))
+  end
+  return apple_bytes(out, ((sym + 8) << 2) + strings)
+end

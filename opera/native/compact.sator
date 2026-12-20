@@ -1,0 +1,107 @@
+# Emit a pure MIR expression on the Wasm operand stack. A value with more
+# than one consumer has a local, except for inexpensive literal constants.
+# Cut long paths at fixed depth so host recursion is bounded even on long
+# linear chains. The original writer still owns the module header and ABI.
+kernel def nx_expr(mir: Array(U32), loc: Array(U32), body: Mut(U32), id: U32, pos: U32): U32
+  if loc[id] != 0
+    return get_local(body, pos, loc[id] - 1)
+  end
+  at = 5 + mir[0] + mir[1] + (id - mir[1]) * 4
+  tag = mir[at]
+  a = mir[at + 1]
+  b = mir[at + 2]
+  if tag < 2
+    body[pos] = 0x41
+    return signed(body, pos + 1, a)
+  end
+  if tag == 2
+    pos = nx_expr(mir, loc, body, b, pos)
+    pos = nx_expr(mir, loc, body, mir[at + 3], pos)
+    pos = nx_expr(mir, loc, body, a, pos)
+    body[pos] = 0x1b
+    return pos + 1
+  end
+  pos = nx_expr(mir, loc, body, a, pos)
+  if tag >= 15
+    body[pos] = 0x41
+    pos = signed(body, pos + 1, b)
+  else
+    pos = nx_expr(mir, loc, body, b, pos)
+  end
+  body[pos] = nx_opcode(tag)
+  return pos + 1
+end
+
+kernel def nx_wasm(mir: Array(U32)): Array(U32)
+  n = mir[1]
+  total = n + mir[2]
+  base = 5 + mir[0] + n
+  uses = buffer(total, 0)
+  loc = buffer(total, 0)
+  depth = buffer(total, 0)
+  uses[mir[3]] = 1
+  i = total
+  while i > n
+    i = i - 1
+    if uses[i] != 0
+      at = base + (i - n) * 4
+      for j in 0...nx_arity(mir[at])
+        x = mir[at + 1 + j]
+        uses[x] = uses[x] + 1
+      end
+    end
+  end
+  # At most three six-byte literal loads per instruction, one opcode
+  # and one local.set. The first four bytes reserve room for locals.
+  body = buffer(16 + n * 11 + mir[2] * 24, 0)
+  pos = 4
+  for j in 0...n
+    loc[j] = j + 1
+    if mir[5 + mir[0] + j] != 0
+      pos = get_local(body, pos, j)
+      body[pos] = 0x41
+      body[pos + 1] = 1
+      body[pos + 2] = 0x4b
+      body[pos + 3] = 4
+      body[pos + 4] = 0x40
+      body[pos + 5] = 0
+      body[pos + 6] = 11
+      pos = pos + 7
+    end
+  end
+  locals = 0
+  for j in n...total
+    if uses[j] != 0
+      at = base + (j - n) * 4
+      deep = 0
+      for k in 0...nx_arity(mir[at])
+        d = depth[mir[at + 1 + k]]
+        if d > deep
+          deep = d
+        end
+      end
+      if deep >= 32 || (uses[j] > 1 && (mir[at] >= 2 || mir[at + 1] >= 64))
+        pos = nx_expr(mir, loc, body, j, pos)
+        body[pos] = 0x21
+        pos = unsigned(body, pos + 1, n + locals)
+        locals = locals + 1
+        loc[j] = n + locals
+      else
+        depth[j] = deep + 1
+      end
+    end
+  end
+  pos = nx_expr(mir, loc, body, mir[3], pos)
+  body[pos] = 11
+  size = 1
+  if locals > 0
+    body[0] = 1
+    size = unsigned(body, 1, locals)
+    body[size] = 127
+    size = size + 1
+  end
+  for j in 4...pos + 1
+    body[size + j - 4] = body[j]
+  end
+  return wasm_file(mir, body, pos + size - 3)
+end

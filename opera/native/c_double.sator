@@ -1,0 +1,171 @@
+# Direct C for the same flattened, typed binary64 operations as the Swift
+# and machine-code backends. A call shares the caller's remaining slots.
+kernel def c_fp_signature(out: Mut(U32), id: U32): Unit
+  triple(out, "stat", "ic Q", " ")
+  sw_name(out, id)
+  triple(out, "(F*h", ",Q*v", ")")
+end
+
+kernel def c_fp_guard(out: Mut(U32), n: U32): Unit
+  triple(out, "guar", "d(h,", "v,")
+  decimal(out, n)
+  text(out, ");")
+  line(out)
+end
+
+kernel def c_fp_unary(out: Mut(U32), slot: U32, op: U32): Unit
+  if op == 0xad || op == 0xbd || op == 0xbf
+    return
+  end
+  sw_set(out, slot)
+  if op == 0x99 || op == 0x9a
+    sw_slot(out, slot)
+    text(out, select(op == 0x99, "&", "^"))
+    sw_fp_const(out, select(op == 0x99, 0xffffffff, 0), select(op == 0x99, 0x7fffffff, 0x80000000))
+    return
+  end
+  if op == 0x9f
+    triple(out, "rep(", "sqrt", "(fp(")
+    sw_slot(out, slot)
+    text(out, ")))")
+    return
+  end
+  if op == 0xb8
+    triple(out, "rep(", "(dou", "ble)")
+  end
+  if op == 0x45
+    text(out, "(!")
+  end
+  if op == 0xa7
+    text(out, "(W)(")
+  end
+  if op == 0xfc
+    text(out, "sat(")
+  end
+  sw_slot(out, slot)
+  text(out, ")")
+end
+
+kernel def c_fp_pair(out: Mut(U32), slot: U32, op: U32): Unit
+  if op == 0x6e || op == 0x70
+    text(out, "if(!")
+    sw_slot(out, slot + 1)
+    triple(out, ")exi", "t(2)", ";")
+    line(out)
+  end
+  sw_set(out, slot)
+  if op >= 0x61 && op <= 0x66 || op >= 0xa0
+    if op >= 0xa0
+      text(out, "rep(")
+    end
+    text(out, "fp(")
+    sw_slot(out, slot)
+    triple(out, ")", sw_fp_operator(op), "fp(")
+    sw_slot(out, slot + 1)
+    text(out, select(op >= 0xa0, "))", ")"))
+    return
+  end
+  if op <= 0x76
+    text(out, "(W)(")
+  end
+  sw_slot(out, slot)
+  if op == 0x74 || op == 0x76 || op == 0x86 || op == 0x88
+    text(out, select(op == 0x74 || op == 0x86, "<<(", ">>("))
+    sw_slot(out, slot + 1)
+    text(out, select(op <= 0x76, "&31)", "&63)"))
+  else
+    text(out, sw_fp_operator(op) & select(op >= 0x6a, 255, 0xffff))
+    sw_slot(out, slot + 1)
+  end
+  if op <= 0x76
+    text(out, ")")
+  end
+end
+
+kernel def c_double(src: Array(U32), code: Array(U32), methods: U32, entry: U32, mask: Array(U32), library: Bool): Array(U32)
+  out = buffer(1572864, 0)
+  stack = buffer(512, 0)
+  c_binary64(out)
+  for i in 0...methods
+    c_fp_signature(out, i)
+    terminate(out)
+  end
+  for i in 0...methods
+    source_fp_method(code, out, stack, i, true)
+  end
+  n = code[3 * entry + 1] >> 24
+  text(out, "Q ")
+  sw_public(src, out)
+  text(out, "(")
+  if n == 0
+    text(out, "void")
+  end
+  for i in 0...n
+    if i != 0
+      text(out, ",")
+    end
+    text(out, "Q a")
+    decimal(out, i)
+  end
+  text(out, "){")
+  line(out)
+  triple(out, "(voi", "d)re", "p;")
+  triple(out, "(voi", "d)sa", "t;")
+  line(out)
+  for i in 0...methods
+    pair(out, "(voi", "d)")
+    sw_name(out, i)
+    terminate(out)
+  end
+  triple(out, "Q v[", "1024", "]={0")
+  text(out, "};")
+  line(out)
+  triple(out, "F h=", "{v+1", "024,")
+  triple(out, "0,20", "0000", "0};")
+  line(out)
+  for i in 0...n
+    if (mask[i >> 5] & (1 << (i & 31))) != 0
+      text(out, "if(a")
+      decimal(out, i)
+      triple(out, ">UIN", "T32_", "MAX)")
+      pair(out, "exit", "(2);")
+      line(out)
+    end
+    sw_set(out, i)
+    text(out, "a")
+    decimal(out, i)
+    terminate(out)
+  end
+  pair(out, "retu", "rn ")
+  sw_name(out, entry)
+  pair(out, "(&h,", "v);}")
+  line(out)
+  if !library
+    c_input64(out)
+    triple(out, "int ", "main", "(int")
+    triple(out, " n,c", "har ", "**v)")
+    text(out, "{")
+    triple(out, "(voi", "d)v;", "(voi")
+    triple(out, "d)op", "_arg", ";")
+    line(out)
+    pair(out, "if(n", "!=")
+    decimal(out, n + 1)
+    triple(out, ")ret", "urn ", "2;")
+    line(out)
+    triple(out, "retu", "rn o", "p_pr")
+    text(out, "int(")
+    sw_public(src, out)
+    text(out, "(")
+    for i in 0...n
+      if i != 0
+        text(out, ",")
+      end
+      triple(out, "op_a", "rg(v", "[")
+      decimal(out, i + 1)
+      text(out, "])")
+    end
+    text(out, "));}")
+    line(out)
+  end
+  return finish(out)
+end

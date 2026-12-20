@@ -1,0 +1,227 @@
+# AMD64 instructions. out[0] is the byte cursor. File offsets and branch
+# displacements are zero based. The little-endian patch helpers preserve
+# the cursor, including while filling in executable and object headers.
+kernel def x_patch16(out: Mut(U32), at: U32, value: U32): Unit
+  out[at + 1] = value & 255
+  out[at + 2] = (value >> 8) & 255
+end
+
+kernel def x_patch(out: Mut(U32), at: U32, value: U32): Unit
+  x_patch16(out, at, value)
+  x_patch16(out, at + 2, value >> 16)
+end
+
+kernel def x_disp(out: Mut(U32), at: U32, target: U32): Unit
+  x_patch(out, at, target - at - 4)
+end
+
+kernel def x_mov(out: Mut(U32), reg: U32, x: U32): Unit
+  if reg > 7
+    elf_put(out, 0x41)
+  end
+  elf_put(out, 0xb8 | (reg & 7))
+  little(out, x)
+end
+
+# The r/m field denotes a register or a four-byte stack slot from 32 up.
+kernel def x_rm(out: Mut(U32), op: U32, reg: U32, rm: U32): Unit
+  rex = 0x40 | ((reg >> 3) << 2)
+  if rm >= 8 && rm < 32
+    rex = rex | 1
+  end
+  if rex != 0x40
+    elf_put(out, rex)
+  end
+  if op > 255
+    elf_put(out, op >> 8)
+  end
+  elf_put(out, op)
+  field = (reg & 7) << 3
+  if rm < 32
+    elf_put(out, 0xc0 | field | (rm & 7))
+    return
+  end
+  off = (rm - 32) << 2
+  if off < 128
+    elf_put(out, 0x44 | field)
+    elf_put(out, 0x24)
+    elf_put(out, off)
+  else
+    elf_put(out, 0x84 | field)
+    elf_put(out, 0x24)
+    little(out, off)
+  end
+end
+
+kernel def x_copy(out: Mut(U32), dst: U32, src: U32): Unit
+  if dst == src
+    return
+  end
+  if dst < 32
+    x_rm(out, 0x8b, dst, src)
+  else
+    if src < 32
+      x_rm(out, 0x89, src, dst)
+    else
+      x_rm(out, 0x8b, 0, src)
+      x_rm(out, 0x89, 0, dst)
+    end
+  end
+end
+
+kernel def x_set(out: Mut(U32), cc: U32): Unit
+  elf_put(out, 15)
+  elf_put(out, cc)
+  raw(out, 4, 0xc00fb6c0)
+end
+
+kernel def x_alu(tag: U32): U32
+  if tag == 3
+    return 3
+  end
+  if tag == 4
+    return 0x2b
+  end
+  if tag == 5
+    return 0xfaf
+  end
+  if tag == 6
+    return 0x23
+  end
+  return select(tag == 7, 0x0b, 0x33)
+end
+
+# Register order begins with the ABI argument registers. Never clobber
+# nonvolatile registers or RSP. EAX is a scratch operand and return value.
+kernel def x_abi(i: U32, windows: Bool): U32
+  if !windows
+    if i < 2
+      return 7 - i
+    end
+    if i < 4
+      return 4 - i
+    end
+    return i + 4
+  end
+  return select(i < 2, i + 1, i + 6)
+end
+
+kernel def x_leaf_op(mir: Array(U32), loc: Array(U32), out: Mut(U32), at: U32, dest: U32): Unit
+  tag = mir[at]
+  rd = select(dest < 32, dest, 0)
+  if tag < 2
+    x_mov(out, rd, mir[at + 1])
+    x_copy(out, dest, rd)
+    return
+  end
+  a = loc[mir[at + 1]]
+  if tag == 18
+    result = x_leaf_imm(out, mir[at + 3], rd, a, mir[at + 2])
+    x_copy(out, dest, result)
+    return
+  end
+  if tag == 21
+    x_saturated(out, rd, a, loc[mir[at + 2]])
+    x_copy(out, dest, rd)
+    return
+  end
+  if tag >= 15
+    x_copy(out, rd, a)
+    x_rm(out, 0xc1, select(tag == 15, 4, select(tag == 16, 5, 0)), rd)
+    elf_put(out, mir[at + 2])
+    x_copy(out, dest, rd)
+    return
+  end
+  b = loc[mir[at + 2]]
+  if tag == 2
+    c = loc[mir[at + 3]]
+    x_rm(out, 0x83, 7, a) # cmp condition,0
+    elf_put(out, 0)
+    if rd == c
+      rd = 0
+    end
+    x_copy(out, rd, b)
+    x_rm(out, 0x0f44, rd, c)
+  else
+    if tag >= 9
+      if a >= 32
+        x_copy(out, 0, a)
+        a = 0
+      end
+      x_rm(out, 0x3b, a, b)
+      x_set(out, elf_condition(tag))
+      rd = 0
+    else
+      if rd == b && a != b
+        if tag == 4
+          rd = 0
+        else
+          tmp = a
+          a = b
+          b = tmp
+        end
+      end
+      x_copy(out, rd, a)
+      x_rm(out, x_alu(tag), rd, b)
+    end
+  end
+  x_copy(out, dest, rd)
+end
+
+# For x86 inspection the caller has prepared the parameter slots. A real
+# object instead enters through the public ABI and includes its own frame.
+kernel def x_leaf(mir: Array(U32), out: Mut(U32), level: U32, windows: Bool, body: Bool): U32
+  n = mir[1]
+  total = n + mir[2]
+  params = select(windows, 4, 6)
+  loc = nx_locations(mir, level, select(body, 0, params), params + 2)
+  for i in 0...total
+    if loc[i] < 31
+      loc[i] = x_abi(loc[i], windows)
+    end
+  end
+  size = (loc[total] * 4 + 15) & 0xfffffff0
+  if size != 0 && !body
+    size = size + 8
+    # Larger Windows prologues would require stack probing.
+    if windows && size > 4096
+      return 0xffffffff
+    end
+    raw(out, 3, 0x4881ec)
+    little(out, size)
+  end
+  arg = 5 + mir[0]
+  for i in 0...n
+    if loc[i] != 31
+      src = 32 + i
+      if !body
+        if i < params
+          src = x_abi(i, windows)
+        else
+          src = 32 + (size >> 2) + select(windows, 10, 2) + 2 * (i - params)
+        end
+        if mir[arg + i] == 1
+          x_rm(out, 0x83, 7, src)
+          elf_put(out, 0)
+          x_set(out, 0x95)
+          src = 0
+        end
+      end
+      x_copy(out, loc[i], src)
+    end
+  end
+  for i in 0...mir[2]
+    if loc[n + i] != 31
+      x_leaf_op(mir, loc, out, arg + n + i * 4, loc[n + i])
+    end
+  end
+  x_copy(out, 0, loc[mir[3]])
+  if !body
+    if size != 0
+      raw(out, 3, 0x4881c4)
+      little(out, size)
+    end
+    elf_put(out, 0xc3)
+  end
+  return size
+end

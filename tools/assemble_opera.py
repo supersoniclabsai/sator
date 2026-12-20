@@ -5,47 +5,52 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1] / "opera"
 
 
-# Keep standalone writer calls distinct from like-named bootstrap
-# helpers. Only the listed function names followed by "(" are renamed.
-WRITERS = [
-    ("linux", {"put": "elf_put", "digit": "elf_digit", "finish": "elf_finish",
-               "startup": "elf_startup", "condition": "elf_condition",
-               "instruction": "elf_instruction", "compile": "scalar_elf"}),
-    ("text", {}),
-    ("verilog", {"width": "rtl_width", "compile": "scalar_rtl"}),
-    ("ptx", {"header": "ptx_header", "opcode": "ptx_opcode",
-             "predicate": "ptx_predicate", "compile": "scalar_ptx"}),
-    ("rtl64", {"compile": "fp_rtl"}),
-    ("ptx64", {"signature": "ptx_signature", "compile": "fp_ptx"}),
-    ("elf64", {}),
-]
-
-
-def writers():
-    for name, renames in WRITERS:
-        src = (ROOT / (name + ".sator")).read_bytes()
-        if name != "linux":
-            renames = {"put": "device_put", **renames}
-        for old, new in renames.items():
-            src = src.replace((old + "(").encode(), (new + "(").encode())
-        yield src
-
-
-def assemble(portable=False):
-    # Both standalone modules export compile. Only rename their declarations.
-    # Fail if either starts calling compile or changes the export signature.
-    parts = []
-    for name, export in [("compiler", "kernel_wasm"), ("wasm", "scalar_wasm"),
-                         ("scalar", None), ("float", None)]:
+def modules(devices, native):
+    templates = []
+    for line in (ROOT / "modules").read_text(encoding="ascii").splitlines():
+        fields = line.partition("#")[0].split()
+        if not fields:
+            continue
+        profile, name, *renames = fields
+        if profile == "template":
+            if native:
+                path, = renames
+                templates.append(template(name, (ROOT / path).read_bytes()))
+            continue
+        if profile not in ("core", "device"):
+            raise ValueError(f"unknown OPERA module profile {profile}")
+        if profile == "device" and not devices:
+            continue
         source = (ROOT / (name + ".sator")).read_bytes()
-        if export:
-            signature = b"kernel def compile(input: Array(U32)): Array(U32)"
-            if source.count(signature) != 1 or source.count(b"compile(") != 1:
-                raise SystemExit(f"ambiguous compile declaration in {name}.sator")
-            source = source.replace(signature, signature.replace(b"compile", export.encode("ascii")))
-        parts.append(source)
-    if portable:
-        parts.extend(writers())
+        for rename in renames:
+            old, new = rename.split("=")
+            if old == "compile" and (source.count(b"compile(") != 1 or b"kernel def compile(" not in source):
+                raise ValueError(f"ambiguous compile declaration in {name}.sator")
+            source = source.replace((old + "(").encode(), (new + "(").encode())
+        yield source
+    if native:
+        for path in sorted((ROOT / "native").glob("*.sator")):
+            yield path.read_bytes()
+        yield from templates
+
+
+def template(name, source):
+    """Embed runtime text as ordinary SATOR calls so later stages need no files."""
+    if b"\0" in source:
+        raise ValueError(f"unexpected NUL in {name}")
+    body = [f"kernel def {name}(out: Mut(U32)): Unit"]
+    for start in range(0, len(source), 12):
+        chunk = source[start:start + 12]
+        words = ["0x" + chunk[i:i+4].hex() for i in range(0, len(chunk), 4)]
+        call = ("text", "pair", "triple")[len(words) - 1]
+        body.append(f"  {call}(out, {', '.join(words)})")
+    return ("\n".join(body) + "\nend\n").encode("ascii")
+
+
+def assemble(portable=False, native=False):
+    parts = list(modules(portable or native, native))
+    if native:
+        return b"\n".join(parts)
     parts.append((ROOT / ("portable.sator" if portable else "driver.sator")).read_bytes())
     return b"\n".join(parts)
 
@@ -53,11 +58,13 @@ def assemble(portable=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("-o", required=True, type=Path, dest="output")
-    parser.add_argument("--portable", action="store_true", help="embed the scalar and F64 device writers")
+    profiles = parser.add_mutually_exclusive_group()
+    profiles.add_argument("--native", action="store_true", help="include the native OPERA driver and writers")
+    profiles.add_argument("--portable", action="store_true", help="embed the scalar and F64 device writers")
     args = parser.parse_args()
     if args.output.suffix != ".sator":
         parser.error("expected a new .sator output")
-    source = assemble(args.portable)
+    source = assemble(args.portable, args.native)
     try:
         with args.output.open("xb") as f:
             f.write(source)

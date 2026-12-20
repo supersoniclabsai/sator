@@ -1,0 +1,142 @@
+# Mach-O arm64. Header fields are word offsets. The text starts at word 256.
+kernel def apple_segment(out: Mut(U32), pos: U32, vm: U32, size: U32, offset: U32, bytes: U32, prot: U32): Unit
+  out[pos] = 25
+  out[pos + 1] = 72
+  out[pos + 6] = vm
+  out[pos + 7] = 1
+  out[pos + 8] = size
+  out[pos + 10] = offset
+  out[pos + 12] = bytes
+  out[pos + 14] = prot
+  out[pos + 15] = prot
+end
+
+kernel def apple_text(out: Mut(U32), pos: U32, address: U32, high: U32, offset: U32, size: U32): Unit
+  out[pos + 1] = 152
+  out[pos + 16] = 1
+  out[pos + 18] = apple_be("__te")
+  out[pos + 19] = "tx"
+  out[pos + 22] = apple_be("__TE")
+  out[pos + 23] = "TX"
+  out[pos + 26] = address
+  out[pos + 27] = high
+  out[pos + 28] = size
+  out[pos + 30] = offset
+  out[pos + 31] = 2
+  out[pos + 34] = 0x80000400
+end
+
+kernel def apple_platform(out: Mut(U32), pos: U32): Unit
+  out[pos] = 50
+  out[pos + 1] = 24
+  out[pos + 2] = 1
+  out[pos + 3] = 0xd0000
+  out[pos + 4] = 0xd0000
+end
+
+kernel def apple_symtab(out: Mut(U32), pos: U32, offset: U32, count: U32, strings: U32): Unit
+  out[pos] = 2
+  out[pos + 1] = 24
+  out[pos + 2] = offset
+  out[pos + 3] = count
+  out[pos + 4] = offset + (count << 4)
+  out[pos + 5] = strings
+  out[pos + 6] = 11
+  out[pos + 7] = 80
+  out[pos + 11] = count
+  out[pos + 12] = count
+end
+
+kernel def apple_symbol(out: Mut(U32), pos: U32, name: U32, address: U32, high: U32): Unit
+  out[pos] = name
+  out[pos + 1] = 271
+  out[pos + 2] = address
+  out[pos + 3] = high
+end
+
+kernel def apple_loader(out: Mut(U32), entry: U32): Unit
+  out[138] = 14
+  out[139] = 32
+  out[140] = 12
+  out[141] = apple_be("/usr")
+  out[142] = apple_be("/lib")
+  out[143] = apple_be("/dyl")
+  out[144] = "d"
+  apple_platform(out, 146)
+  out[152] = 0x80000028
+  out[153] = 24
+  out[154] = entry
+  out[158] = 12
+  out[159] = 56
+  out[160] = 24
+  out[161] = 2
+  out[162] = 65536
+  out[163] = 65536
+  out[164] = apple_be("/usr")
+  out[165] = apple_be("/lib")
+  out[166] = apple_be("/lib")
+  out[167] = apple_be("Syst")
+  out[168] = apple_be("em.B")
+  out[169] = apple_be(".dyl")
+  out[170] = "bi"
+end
+
+kernel def apple_text_size(words: U32): U32
+  return ((words << 2) + 16383) & 0xffffc000
+end
+
+# m supplies 144 words of scratch storage after code generation.
+# __DATA reserves anonymous zero-filled memory for the freestanding runtime.
+kernel def apple_executable(out: Mut(U32), m: Mut(U32), words: U32, start: U32): U32
+  textsize = apple_text_size(words)
+  limit = textsize + 32
+  signature = apple_signature_size(limit)
+  linksize = 32 + signature
+  i = 0
+  while i < 256
+    out[i] = 0
+    i = i + 1
+  end
+  i = words
+  while i < ((textsize + linksize) >> 2)
+    out[i] = 0
+    i = i + 1
+  end
+  out[0] = 0xfeedfacf
+  out[1] = 0x100000c
+  out[3] = 2
+  out[4] = 12
+  out[5] = 672
+  out[6] = 0x200085
+  apple_segment(out, 8, 0, 0, 0, 0, 0)
+  out[10] = apple_be("__PA")
+  out[11] = apple_be("GEZE")
+  out[12] = "OR"
+  out[15] = 0
+  out[17] = 1
+  apple_segment(out, 26, 0, textsize, 0, textsize, 5)
+  out[28] = apple_be("__TE")
+  out[29] = "TX"
+  apple_text(out, 26, 1024, 1, 1024, (words - 256) << 2)
+  apple_segment(out, 64, textsize, 0x8000000, textsize, 0, 3)
+  out[66] = apple_be("__DA")
+  out[67] = "AT"
+  apple_segment(out, 82, textsize + 0x8000000, apple_text_size(linksize >> 2), textsize, linksize, 1)
+  out[84] = apple_be("__LI")
+  out[85] = apple_be("NKED")
+  out[86] = "TI"
+  out[100] = 0x80000022
+  out[101] = 48
+  apple_symtab(out, 112, textsize, 1, 16)
+  apple_loader(out, start << 2)
+  out[172] = 29
+  out[173] = 16
+  out[174] = limit
+  out[175] = signature
+  symbols = textsize >> 2
+  apple_symbol(out, symbols, 1, start << 2, 1)
+  out[symbols + 4] = "am_" << 8
+  out[symbols + 5] = "ni"
+  apple_sign(out, m, limit, textsize)
+  return limit + signature
+end

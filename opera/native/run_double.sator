@@ -1,0 +1,197 @@
+# Read and print the decimal representation of an unsigned 64-bit payload.
+# The raw ABI is independent of the host's locale and decimal FP parser.
+kernel def sf_args(input: Array(U32), at: U32, n: U32, mask: Array(U32), v: Mut(U32)): Bool
+  if at == 0
+    at = input[0] + 1
+  end
+  for i in 0...n
+    if at > input[0] || input[at] == 0
+      return false
+    end
+    lo = 0
+    hi = 0
+    while at <= input[0] && input[at] != 0
+      d = input[at] - 48
+      if d > 9 || sf_less(0x99999999, 0x19999999, lo, hi) || (hi == 0x19999999 && lo == 0x99999999 && d > 5)
+        return false
+      end
+      x = 10 * (lo & 65535) + d
+      y = 10 * (lo >> 16) + (x >> 16)
+      lo = (y << 16) | (x & 65535)
+      hi = hi * 10 + (y >> 16)
+      at = at + 1
+    end
+    if hi != 0 && (mask[i >> 5] & (1 << (i & 31))) != 0
+      return false
+    end
+    sf_put(v, 2 * i, lo, hi)
+    at = at + 1
+  end
+  return at == input[0] + 1
+end
+
+kernel def sf_decimal(lo: U32, hi: U32): Array(U32)
+  digits = buffer(20, 0)
+  count = 0
+  while count == 0 || (lo | hi) != 0
+    x = ((hi % 10) << 16) | (lo >> 16)
+    y = ((x % 10) << 16) | (lo & 65535)
+    digits[count] = 48 + y % 10
+    count = count + 1
+    hi = hi / 10
+    lo = ((x / 10) << 16) | (y / 10)
+  end
+  out = buffer(count + 1, 10)
+  for i in 0...count
+    out[i] = digits[count - 1 - i]
+  end
+  return out
+end
+
+kernel def sf_operation(v: Mut(U32), at: U32, op: U32, a: U32, ah: U32, b: U32, bh: U32): Bool
+  if op == 0x45
+    sf_put(v, at, select(a == 0, 1, 0), 0)
+  end
+  if op >= 0x61 && op <= 0x66
+    sf_put(v, at, sf_compare(op, a, ah, b, bh), 0)
+  else
+    if op >= 0x46 && op <= 0x76
+      if (op == 0x6e || op == 0x70) && b == 0
+        return false
+      end
+      sf_put(v, at, nx_binary(op, a, b), 0)
+    end
+  end
+  if op == 0x84
+    sf_put(v, at, a | b, ah | bh)
+  end
+  if op == 0x86 || op == 0x88
+    if b != 32 || bh != 0
+      return false
+    end
+    sf_put(v, at, select(op == 0x86, 0, ah), select(op == 0x86, a, 0))
+  end
+  if op == 0x99 || op == 0x9a
+    sf_put(v, at, a, select(op == 0x99, ah & 0x7fffffff, ah ^ 0x80000000))
+  end
+  if op == 0x9f || op == 0xa2 || op == 0xa3
+    sf_product(v, at, op, a, ah, b, bh)
+  end
+  if op == 0xa0 || op == 0xa1
+    sf_sum(v, at, a, ah, b, bh ^ select(op == 0xa1, 0x80000000, 0))
+  end
+  if op == 0xa7
+    sf_put(v, at, a, 0)
+  end
+  if op == 0xb8
+    sf_round(v, at, 0, 5171, a << 3, a >> 29)
+  end
+  if op == 0xfc
+    sf_put(v, at, sf_word(a, ah), 0)
+  end
+  # Extend and reinterpret operations need no change of representation.
+  return true
+end
+
+# All slots are pairs, indexed by the offset of their low word. Use the
+# same fuel, frame depth and data stack bounds as the native FP runtimes.
+kernel def sf_run(input: Array(U32), start: U32, code: Array(U32), entry: U32, n: U32, mask: Array(U32)): Array(U32)
+  v = buffer(2048, 0)
+  if !sf_args(input, start, n, mask, v)
+    return buffer(0, 0)
+  end
+  calls = buffer(126, 0)
+  depth = 0
+  base = 0
+  top = 2 * n
+  pc = entry
+  steps = 0
+  while steps < 2000000
+    steps = steps + 1
+    op = code[3 * pc]
+    arg = code[3 * pc + 1]
+    pc = pc + 1
+    if op == 0
+      return buffer(0, 0)
+    end
+    if op == 0xf0
+      base = top - (arg >> 24) * 2
+      endpos = top + ((arg >> 16) & 255) * 2
+      if endpos > len(v)
+        return buffer(0, 0)
+      end
+      for i in top...endpos
+        v[i] = 0
+      end
+      top = endpos
+      pc = arg & 65535
+    end
+    if op == 0x20 || op == 0x41
+      if top >= len(v)
+        return buffer(0, 0)
+      end
+      if op == 0x20
+        v[top] = v[base + 2 * arg]
+        v[top + 1] = v[base + 2 * arg + 1]
+      else
+        v[top] = arg
+        v[top + 1] = code[3 * pc - 1]
+      end
+      top = top + 2
+    end
+    if op == 0x21
+      top = top - 2
+      v[base + 2 * arg] = v[top]
+      v[base + 2 * arg + 1] = v[top + 1]
+    end
+    if op == 0x10
+      if depth >= len(calls)
+        return buffer(0, 0)
+      end
+      calls[depth] = base
+      calls[depth + 1] = pc
+      depth = depth + 2
+      pc = arg
+    end
+    if op == 11
+      if depth == 0
+        return sf_decimal(v[top - 2], v[top - 1])
+      end
+      v[base] = v[top - 2]
+      v[base + 1] = v[top - 1]
+      top = base + 2
+      depth = depth - 2
+      base = calls[depth]
+      pc = calls[depth + 1]
+    end
+    if op == 4
+      top = top - 2
+      if v[top] == 0
+        pc = arg
+      end
+    end
+    if op == 5
+      pc = arg
+    end
+    if op == 0x1b
+      top = top - 4
+      if v[top + 2] == 0
+        v[top - 2] = v[top]
+        v[top - 1] = v[top + 1]
+      end
+    end
+    arity = fanin(op)
+    if arity == 1 || arity == 2
+      at = top - 2 * arity
+      a = v[at]
+      ah = v[at + 1]
+      b = v[top - 2]
+      bh = v[top - 1]
+      if !sf_operation(v, at, op, a, ah, b, bh)
+        return buffer(0, 0)
+      end
+      top = at + 2
+    end
+  end
+  return buffer(0, 0)
+end

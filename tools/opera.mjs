@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-function invoke(module, entry, words) {
+export function invoke(module, entry, words) {
   const { memory, [entry]: compile } = new WebAssembly.Instance(module, {}).exports;
   if (!(memory instanceof WebAssembly.Memory) || typeof compile !== 'function') {
     throw new Error(`expected exports memory and ${entry}`);

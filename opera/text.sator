@@ -2,6 +2,10 @@
 # Element zero holds the byte count. Packed words emit high byte first.
 kernel def put(out: Mut(U32), ch: U32): Unit
   next = out[0] + 1
+  if next >= len(out)
+    out[0] = len(out)
+    return
+  end
   out[next] = ch & 255
   out[0] = next
 end
@@ -59,6 +63,9 @@ kernel def symbol(out: Mut(U32), input: Array(U32)): Unit
 end
 
 kernel def finish(out: Array(U32)): Array(U32)
+  if out[0] >= len(out)
+    return buffer(0, 0)
+  end
   file = buffer(out[0], 0)
   for i in 0...len(file)
     file[i] = out[i + 1]

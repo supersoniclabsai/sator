@@ -1,0 +1,327 @@
+# Structured Swift for the binary64 instruction stream. Each function has
+# statically named slots. Calls, if/else joins and floating-point operations
+# become Swift expressions. The CLI matches the native raw bit-pattern ABI.
+kernel def sw_fp_const(out: Mut(U32), lo: U32, hi: U32): Unit
+  text(out, "0x")
+  hexword(out, hi)
+  hexword(out, lo)
+end
+
+kernel def sw_fp_operator(op: U32): U32
+  if op == 0x61 || op == 0x62
+    return select(op == 0x61, "==", "!=")
+  end
+  if op == 0x63 || op == 0x64
+    return select(op == 0x63, "<", ">")
+  end
+  if op == 0x65 || op == 0x66
+    return select(op == 0x65, "<=", ">=")
+  end
+  if op == 0xa0 || op == 0xa1
+    return select(op == 0xa0, "+", "-")
+  end
+  if op == 0xa2 || op == 0xa3
+    return select(op == 0xa2, "*", "/")
+  end
+  if op == 0x84
+    return "|"
+  end
+  if op == 0x86 || op == 0x88
+    return select(op == 0x86, "&<<", "&>>")
+  end
+  return sw_op(op)
+end
+
+kernel def sw_fp_unary(out: Mut(U32), slot: U32, op: U32): Unit
+  if op == 0xad || op == 0xbd || op == 0xbf
+    return
+  end
+  sw_set(out, slot)
+  if op == 0x45
+    sw_slot(out, slot)
+    triple(out, " == ", "0 ? ", "1 : ")
+    text(out, "0")
+    return
+  end
+  if op == 0x99 || op == 0x9a
+    sw_slot(out, slot)
+    text(out, select(op == 0x99, " & ", " ^ "))
+    sw_fp_const(out, select(op == 0x99, 0xffffffff, 0), select(op == 0x99, 0x7fffffff, 0x80000000))
+    return
+  end
+  if op == 0x9f
+    text(out, "fp(")
+    sw_slot(out, slot)
+    triple(out, ").sq", "uare", "Root")
+    triple(out, "().b", "itPa", "tter")
+    text(out, "n")
+    return
+  end
+  if op == 0xb8
+    pair(out, "Doub", "le(")
+    sw_slot(out, slot)
+    triple(out, ").bi", "tPat", "tern")
+    return
+  end
+  if op == 0xa7
+    text(out, "u32(")
+  else
+    triple(out, "satu", "rate", "(")
+  end
+  sw_slot(out, slot)
+  text(out, ")")
+end
+
+kernel def sw_fp_pair(out: Mut(U32), slot: U32, op: U32): Unit
+  if op == 0x6e || op == 0x70
+    text(out, "if ")
+    sw_slot(out, slot + 1)
+    triple(out, " == ", "0 { ", "exit")
+    pair(out, "(2) ", "}")
+    line(out)
+  end
+  sw_set(out, slot)
+  floating = (op >= 0x61 && op <= 0x66) || op >= 0xa0
+  narrow = op >= 0x6a && op <= 0x76
+  if narrow
+    text(out, "u32(")
+  end
+  if floating
+    pair(out, "(", "fp(")
+  end
+  sw_slot(out, slot)
+  if floating
+    text(out, ")")
+  end
+  triple(out, " ", sw_fp_operator(op), " ")
+  if floating
+    text(out, "fp(")
+  end
+  if op == 0x74 || op == 0x76
+    text(out, "(")
+  end
+  sw_slot(out, slot + 1)
+  if op == 0x74 || op == 0x76
+    pair(out, " & 3", "1)")
+  end
+  if floating
+    text(out, "))")
+    if op >= 0xa0
+      triple(out, ".bit", "Patt", "ern")
+    end
+  end
+  if narrow
+    text(out, ")")
+  end
+  if op <= 0x66
+    pair(out, " ? 1", " : 0")
+  end
+end
+
+kernel def source_tick(out: Mut(U32), c: Bool): Unit
+  pair(out, "tick", select(c, "(h);", "()"))
+  line(out)
+end
+
+kernel def source_fp_method(code: Array(U32), out: Mut(U32), stack: Mut(U32), id: U32, c: Bool): Unit
+  desc = code[3 * id + 1]
+  n = desc >> 24
+  top = n + ((desc >> 16) & 255)
+  pc = desc & 65535
+  if c
+    c_fp_signature(out, id)
+    text(out, "{")
+    line(out)
+    triple(out, "ente", "r(h,", "v,")
+    decimal(out, n)
+    text(out, ",")
+    decimal(out, top)
+    text(out, ");")
+    line(out)
+  else
+    pair(out, "func", " ")
+    sw_name(out, id)
+    sw_args(out, n, 0, 4)
+    triple(out, " -> ", "UInt", "64 {")
+    line(out)
+    pair(out, "ente", "r()")
+    line(out)
+    triple(out, "defe", "r { ", "dept")
+    pair(out, "h -=", " 1 }")
+    line(out)
+    triple(out, "var ", "v = ", "[UIn")
+    triple(out, "t64]", "(rep", "eati")
+    triple(out, "ng: ", "0, c", "ount")
+    pair(out, ": 10", "24)")
+    line(out)
+    for i in 0...n
+      sw_set(out, i)
+      text(out, "a")
+      decimal(out, i)
+      line(out)
+    end
+  end
+  depth = 0
+  while pc < 20000
+    while depth != 0 && stack[depth - 1] == pc
+      depth = depth - 1
+      text(out, "}")
+      line(out)
+    end
+    op = code[3 * pc]
+    a = code[3 * pc + 1]
+    b = code[3 * pc + 2]
+    if op != 5
+      source_tick(out, c)
+    end
+    if op == 11
+      if c
+        triple(out, "--h-", ">dep", "th;")
+      end
+      pair(out, "retu", "rn ")
+      sw_slot(out, top - 1)
+      if c
+        text(out, ";")
+      end
+      line(out)
+      text(out, "}")
+      line(out)
+      return
+    end
+    if op == 4
+      top = top - 1
+      text(out, select(c, "if(", "if "))
+      sw_slot(out, top)
+      if c
+        text(out, "){")
+      else
+        pair(out, " != ", "0 {")
+      end
+      stack[256 + depth] = top
+      stack[depth] = 0
+      depth = depth + 1
+    end
+    if op == 5
+      if code[3 * pc - 3] != 0
+        source_tick(out, c)
+      end
+      pair(out, "} el", "se {")
+      top = stack[256 + depth - 1]
+      stack[depth - 1] = a
+    end
+    if op == 0
+      pair(out, "exit", "(2)")
+    end
+    if op == 0x41 || op == 0x20
+      if c
+        c_fp_guard(out, top + 1)
+      end
+      sw_set(out, top)
+      if op == 0x20
+        sw_slot(out, a)
+      else
+        sw_fp_const(out, a, b)
+      end
+      top = top + 1
+    end
+    if op == 0x21
+      top = top - 1
+      sw_set(out, a)
+      sw_slot(out, top)
+    end
+    if op == 0x10
+      args = code[3 * a + 1] >> 24
+      top = top - args
+      if c
+        c_fp_guard(out, top + 1)
+      end
+      sw_set(out, top)
+      sw_name(out, a)
+      if c
+        pair(out, "(h,v", "+")
+        decimal(out, top)
+        text(out, ")")
+      else
+        sw_args(out, args, top, 1)
+      end
+      top = top + 1
+    end
+    if op == 0x1b
+      top = sw_value(out, top, op, a, false)
+    end
+    if fanin(op) == 1
+      if c
+        c_fp_unary(out, top - 1, op)
+      else
+        sw_fp_unary(out, top - 1, op)
+      end
+    end
+    if fanin(op) == 2
+      top = top - 1
+      if c
+        c_fp_pair(out, top - 1, op)
+      else
+        sw_fp_pair(out, top - 1, op)
+      end
+    end
+    if c && op != 4 && op != 5
+      text(out, ";")
+    end
+    line(out)
+    pc = pc + 1
+  end
+end
+
+kernel def sw_double(src: Array(U32), code: Array(U32), methods: U32, entry: U32, mask: Array(U32), library: Bool): Array(U32)
+  out = buffer(1310720, 0)
+  stack = buffer(512, 0)
+  sw_binary64(out)
+  for i in 0...methods
+    source_fp_method(code, out, stack, i, false)
+  end
+  text(out, "}")
+  line(out)
+  n = code[3 * entry + 1] >> 24
+  pair(out, "@_cd", "ecl(")
+  device_put(out, 34)
+  sw_public(src, out)
+  device_put(out, 34)
+  text(out, ")")
+  line(out)
+  triple(out, "publ", "ic f", "unc ")
+  sw_public(src, out)
+  sw_args(out, n, 0, 4)
+  triple(out, " -> ", "UInt", "64 {")
+  line(out)
+  for i in 0...n
+    if (mask[i >> 5] & (1 << (i & 31))) != 0
+      triple(out, "prec", "ondi", "tion")
+      text(out, "(a")
+      decimal(out, i)
+      triple(out, " <= ", "0xff", "ffff")
+      text(out, "ff)")
+      line(out)
+    end
+  end
+  triple(out, "retu", "rn F", "P().")
+  sw_name(out, entry)
+  sw_args(out, n, 0, 2)
+  line(out)
+  text(out, "}")
+  line(out)
+  if !library
+    triple(out, "let ", "args", " = f")
+    triple(out, "pArg", "umen", "ts(")
+    decimal(out, n)
+    text(out, ", ")
+    sw_fp_const(out, mask[0], mask[1])
+    text(out, ")")
+    line(out)
+    pair(out, "prin", "t(")
+    sw_public(src, out)
+    sw_args(out, n, 0, 3)
+    text(out, ")")
+    line(out)
+  end
+  return finish(out)
+end

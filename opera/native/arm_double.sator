@@ -1,0 +1,249 @@
+# Native binary64: the same 64-bit unsigned decimal bit-pattern ABI,
+# 1024 slots, 63 nested calls and two million steps as the portable ELF.
+# x19 saves SP on entry, x20 limits the stack, x21 is the next operand,
+# x22 is the current frame and x28 preserves FPCR. Use nearest-even with
+# gradual underflow for arithmetic. The front end canonicalizes observed NaNs.
+kernel def arm_fp_start(s: Mut(U32), out: Mut(U32), count: U32, mask: Array(U32)): Unit
+  arm_start(s, out)
+  arm_number(s, out, 26, count)
+  arm_number(s, out, 27, mask[0])
+  arm_emit(s, out, 0xf2c0001b | ((mask[1] & 65535) << 5))
+  arm_emit(s, out, 0xf2e0001b | ((mask[1] >> 16) << 5))
+  arm_emit(s, out, 0x910003f3) # mov x19,sp
+  arm_emit(s, out, 0xd53b441c) # mrs x28,fpcr
+  arm_emit(s, out, 0xd51b441f) # msr fpcr,xzr
+  arm_emit(s, out, 0x91400ab4) # add x20,x21,#2,lsl #12
+  arm_emit(s, out, 0x6b1a02ff) # cmp w23,w26
+  arm_emit(s, out, 0x54000641) # b.ne Lfail
+  arm_emit(s, out, 0x52800019) # mov w25,#0
+  arm_emit(s, out, 0x5280014a) # mov w10,#10
+  arm_emit(s, out, 0x6b1a033f) # cmp w25,w26
+  arm_emit(s, out, 0x540002a0) # b.eq Lcall
+  arm_emit(s, out, 0xf8797b0b) # ldr x11,[x24,x25,lsl #3]
+  arm_emit(s, out, 0xd2800009) # mov x9,#0
+  arm_emit(s, out, 0x38401561) # ldrb w1,[x11],#1
+  arm_emit(s, out, 0x5100c021) # sub w1,w1,#48
+  arm_emit(s, out, 0x7100243f) # cmp w1,#9
+  arm_emit(s, out, 0x54000508) # b.hi Lfail
+  arm_emit(s, out, 0x9bca7d22) # umulh x2,x9,x10
+  arm_emit(s, out, 0xb50004c2) # cbnz x2,Lfail
+  arm_emit(s, out, 0x9b0a7d29) # mul x9,x9,x10
+  arm_emit(s, out, 0xab010129) # adds x9,x9,x1
+  arm_emit(s, out, 0x54000462) # b.cs Lfail
+  arm_emit(s, out, 0x38401561) # ldrb w1,[x11],#1
+  arm_emit(s, out, 0x35fffee1) # cbnz w1,Ldigit
+  arm_emit(s, out, 0x9ad9276c) # lsr x12,x27,x25
+  arm_emit(s, out, 0x3600006c) # tbz x12,#0,Lpush
+  arm_emit(s, out, 0xd360fd22) # lsr x2,x9,#32
+  arm_emit(s, out, 0xb50003a2) # cbnz x2,Lfail
+  arm_emit(s, out, 0xf80086a9) # str x9,[x21],#8
+  arm_emit(s, out, 0x11000739) # add w25,w25,#1
+  arm_emit(s, out, 0x17ffffeb) # b Larg
+  arm_emit(s, out, 0x528007f9) # mov w25,#63
+  arm_emit(s, out, 0x5290901a) # mov w26,#0x8480
+  arm_emit(s, out, 0x72a003da) # movk w26,#0x1e,lsl #16
+  s[4] = s[0]
+  arm_emit(s, out, 0) # bl entry
+  arm_emit(s, out, 0xf85f82a0) # ldr x0,[x21,#-8]
+  arm_emit(s, out, 0x5280014a) # mov w10,#10
+  arm_emit(s, out, 0x910082a1) # add x1,x21,#32
+  arm_emit(s, out, 0x381ffc2a) # strb w10,[x1,#-1]!
+  arm_emit(s, out, 0x52800022) # mov w2,#1
+  arm_emit(s, out, 0x9aca0809) # udiv x9,x0,x10
+  arm_emit(s, out, 0x9b0a812b) # msub x11,x9,x10,x0
+  arm_emit(s, out, 0x1100c16b) # add w11,w11,#48
+  arm_emit(s, out, 0x381ffc2b) # strb w11,[x1,#-1]!
+  arm_emit(s, out, 0xaa0903e0) # mov x0,x9
+  arm_emit(s, out, 0x11000442) # add w2,w2,#1
+  arm_emit(s, out, 0xb5ffff40) # cbnz x0,Ldecimal
+  arm_emit(s, out, 0x2a0203e9) # mov w9,w2
+  arm_emit(s, out, 0x52800020) # mov w0,#1
+  arm_emit(s, out, 0xd2800090) # mov x16,#4
+  arm_emit(s, out, 0xd4001001) # svc #0x80
+  arm_emit(s, out, 0x540000a2) # b.cs Lfail
+  arm_emit(s, out, 0x6b09001f) # cmp w0,w9
+  arm_emit(s, out, 0x54000061) # b.ne Lfail
+  arm_emit(s, out, 0x52800000) # mov w0,#0
+  arm_emit(s, out, 0x14000002) # b Ldone
+  s[7] = s[0]
+  arm_emit(s, out, 0x52800040) # mov w0,#2
+  arm_emit(s, out, 0x9100027f) # mov sp,x19
+  arm_emit(s, out, 0xd51b441c) # msr fpcr,x28
+  arm_finish(s, out)
+end
+
+kernel def arm_fp_unary(s: Mut(U32), out: Mut(U32), op: U32): Unit
+  if op == 0xad || op == 0xbd || op == 0xbf
+    return
+  end
+  if op == 0x45
+    arm_emit(s, out, 0x7100001f)
+    arm_emit(s, out, arm_cset(0, 0))
+    return
+  end
+  if op == 0xa7
+    arm_emit(s, out, 0x2a0003e0)
+    return
+  end
+  if op == 0x99 || op == 0x9a
+    arm_emit(s, out, select(op == 0x99, 0x9240f800, 0xd2410000))
+    return
+  end
+  if op == 0xb8
+    arm_emit(s, out, 0x1e630000) # ucvtf d0,w0
+  else
+    arm_emit(s, out, 0x9e670000)
+    if op == 0xfc
+      arm_emit(s, out, 0x1e790000) # fcvtzu w0,d0 saturates and maps NaN to 0
+      return
+    end
+    arm_emit(s, out, 0x1e61c000) # fsqrt d0,d0
+  end
+  arm_emit(s, out, 0x9e660000)
+end
+
+kernel def arm_fp_cond(op: U32): U32
+  if op <= 0x62
+    return op - 0x61
+  end
+  # Unordered sets V and C. Use MI/GT/LS/GE for ordered relations.
+  if op <= 0x64
+    return select(op == 0x63, 4, 12)
+  end
+  return select(op == 0x65, 9, 10)
+end
+
+kernel def arm_fp_binary(s: Mut(U32), out: Mut(U32), op: U32, fail: U32): Unit
+  if (op >= 0x61 && op <= 0x66) || (op >= 0xa0 && op <= 0xa3)
+    arm_emit(s, out, 0x9e670000) # fmov d0,x0
+    arm_emit(s, out, 0x9e670021) # fmov d1,x1
+    if op <= 0x66
+      arm_emit(s, out, 0x1e602020) # fcmp d1,d0
+      arm_emit(s, out, arm_cset(0, arm_fp_cond(op)))
+      return
+    end
+    if op <= 0xa1
+      arm_emit(s, out, select(op == 0xa0, 0x1e602820, 0x1e603820))
+    else
+      arm_emit(s, out, select(op == 0xa2, 0x1e600820, 0x1e601820))
+    end
+    arm_emit(s, out, 0x9e660000)
+    return
+  end
+  if op == 0x84
+    arm_emit(s, out, 0xaa000020)
+    return
+  end
+  if op == 0x86 || op == 0x88
+    arm_emit(s, out, 0xf100801f)
+    arm_emit(s, out, 0x54000040)
+    arm_emit(s, out, fail)
+    arm_emit(s, out, select(op == 0x86, 0xd3607c20, 0xd360fc20))
+    return
+  end
+  if op == 0x6e || op == 0x70
+    arm_emit(s, out, 0x35000040)
+    arm_emit(s, out, fail)
+  end
+  arm_binary(s, out, op)
+end
+
+kernel def arm_fp_step(s: Mut(U32), out: Mut(U32), op: U32, a: U32, b: U32, fail: U32): Unit
+  arm_emit(s, out, 0x7100075a) # subs w26,w26,#1
+  arm_emit(s, out, 0x54000045)
+  arm_emit(s, out, fail)
+  if op == 0xf0
+    n = (a >> 16) & 255
+    arm_emit(s, out, 0xa9bf7bf6)
+    arm_emit(s, out, 0xd10002b6 | ((a >> 24) << 13))
+    arm_emit(s, out, 0x910002a9 | (n << 13))
+    arm_emit(s, out, 0xeb14013f)
+    arm_emit(s, out, 0x54000049)
+    arm_emit(s, out, fail)
+    arm_number(s, out, 10, n)
+    arm_emit(s, out, 0xf80086bf)
+    arm_emit(s, out, 0x7100054a)
+    arm_emit(s, out, 0x54ffffc1)
+    arm_emit(s, out, 0x14000000 | ((a & 65535) << 1))
+    return
+  end
+  if op == 0x10
+    arm_emit(s, out, 0x35000059)
+    arm_emit(s, out, fail)
+    arm_emit(s, out, 0x51000739)
+    arm_emit(s, out, 0x94000000 | (a << 1))
+    arm_emit(s, out, 0x11000739)
+    return
+  end
+  if op == 11
+    arm_emit(s, out, 0xf85f82a0)
+    arm_emit(s, out, 0xf90002c0)
+    arm_emit(s, out, 0x910022d5)
+    arm_emit(s, out, 0xa8c17bf6)
+    arm_emit(s, out, 0xd65f03c0)
+    return
+  end
+  if op == 0
+    arm_emit(s, out, fail)
+    return
+  end
+  if op == 4 || op == 5
+    if op == 4
+      arm_emit(s, out, 0xf85f8ea0)
+      arm_emit(s, out, 0xb5000040)
+    end
+    arm_emit(s, out, 0x14000000 | (a << 1))
+    return
+  end
+  if op == 0x20 || op == 0x41
+    arm_emit(s, out, 0xeb1402bf)
+    arm_emit(s, out, 0x54000043)
+    arm_emit(s, out, fail)
+    if op == 0x20
+      arm_emit(s, out, 0xf94002c0 | (a << 10))
+    else
+      arm_number(s, out, 0, a)
+      if b != 0
+        arm_emit(s, out, 0xf2c00000 | ((b & 65535) << 5))
+        arm_emit(s, out, 0xf2e00000 | ((b >> 16) << 5))
+      end
+    end
+  else
+    arm_emit(s, out, 0xf85f8ea0)
+    if op == 0x21
+      arm_emit(s, out, 0xf90002c0 | (a << 10))
+      return
+    end
+    if fanin(op) == 1
+      arm_fp_unary(s, out, op)
+    else
+      arm_emit(s, out, 0xf85f8ea1)
+      if op == 0x1b
+        arm_emit(s, out, 0xf85f8ea2)
+        arm_emit(s, out, 0x7100001f)
+        arm_emit(s, out, 0x9a811040)
+      else
+        arm_fp_binary(s, out, op, fail)
+      end
+    end
+  end
+  arm_emit(s, out, 0xf80086a0)
+end
+
+kernel def arm_double(code: Array(U32), limit: U32, entry: U32, count: U32, mask: Array(U32)): Array(U32)
+  out = buffer(393216, 0)
+  s = buffer(256, 0)
+  s[0] = 256
+  arm_fp_start(s, out, count, mask)
+  labels = buffer(limit + 1, 0)
+  labels[limit] = s[7]
+  first = s[0]
+  for i in 0...limit
+    labels[i] = s[0]
+    arm_fp_step(s, out, code[3 * i], code[3 * i + 1], code[3 * i + 2], 0x14000000 | (limit << 1))
+  end
+  if s[3] != 0 || !arm_resolve(out, labels, first, s[0])
+    return buffer(0, 0)
+  end
+  return arm_package(s, out, labels[entry])
+end

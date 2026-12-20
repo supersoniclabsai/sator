@@ -1,0 +1,144 @@
+# Relocatable ELF and COFF objects share the x86 leaf selector.
+kernel def x_section(out: Mut(U32), at: U32, name: U32, ty: U32, flags: U32, off: U32, size: U32, align: U32): Unit
+  x_patch(out, at, name)
+  x_patch(out, at + 4, ty)
+  x_patch(out, at + 8, flags)
+  x_patch(out, at + 24, off)
+  x_patch(out, at + 32, size)
+  x_patch(out, at + 48, align)
+end
+
+kernel def x_elf_object(mir: Array(U32), out: Mut(U32)): Unit
+  size = out[0] - 64
+  sym = (out[0] + 7) & 0xfffffff8
+  strings = sym + 72
+  out[0] = strings + 1
+  for i in 0...2
+    pos = sym + 24 + i * 24
+    offset = out[0] - strings
+    x_patch(out, pos, offset)
+    x_patch(out, pos + 4, 0x10012)
+    x_patch(out, pos + 16, size)
+    nx_symbol(out, mir, i != 0, false)
+    elf_put(out, 0)
+  end
+  names = out[0]
+  elf_put(out, 0)
+  pair(out, ".tex", "t")
+  elf_put(out, 0)
+  pair(out, ".sym", "tab")
+  elf_put(out, 0)
+  pair(out, ".str", "tab")
+  elf_put(out, 0)
+  triple(out, ".shs", "trta", "b")
+  elf_put(out, 0)
+  triple(out, ".not", "e.GN", "U-st")
+  text(out, "ack")
+  elf_put(out, 0)
+  length = out[0] - names
+  sh = (out[0] + 7) & 0xfffffff8
+  x_section(out, sh + 64, 1, 1, 6, 64, size, 16)
+  x_section(out, sh + 128, 7, 2, 0, sym, 72, 8)
+  x_patch(out, sh + 168, 3)
+  x_patch(out, sh + 172, 1)
+  x_patch(out, sh + 184, 24)
+  x_section(out, sh + 192, 15, 3, 0, strings, names - strings, 1)
+  x_section(out, sh + 256, 23, 3, 0, names, length, 1)
+  x_section(out, sh + 320, 33, 1, 0, sh, 0, 1)
+  x_patch(out, 0, 0x464c457f)
+  x_patch(out, 4, 0x10102)
+  x_patch(out, 16, 0x3e0001)
+  x_patch(out, 20, 1)
+  x_patch(out, 40, sh)
+  x_patch16(out, 52, 64)
+  x_patch16(out, 58, 64)
+  x_patch(out, 60, 0x40006)
+  out[0] = sh + 384
+end
+
+kernel def x_coff_section(out: Mut(U32), at: U32, first: U32, tail: U32, offset: U32, size: U32, flags: U32): Unit
+  out[0] = at
+  pair(out, first, tail)
+  x_patch(out, at + 16, size)
+  x_patch(out, at + 20, offset)
+  x_patch(out, at + 36, flags)
+end
+
+kernel def x_coff_object(mir: Array(U32), out: Mut(U32), frame: U32): Unit
+  xdata = out[0]
+  size = xdata - 140
+  pdata = xdata + 8
+  rel = pdata + 12
+  table = rel + 30
+  names = table + 54
+  x_patch(out, 0, 0x38664)
+  x_patch(out, 8, table)
+  x_patch(out, 12, 3)
+  x_coff_section(out, 20, ".tex", "t", 140, size, 0x60500020)
+  x_coff_section(out, 60, ".xda", "ta", xdata, 8, 0x40300040)
+  x_coff_section(out, 100, ".pda", "ta", pdata, 12, 0x40300040)
+  x_patch(out, 124, rel)
+  x_patch16(out, 132, 3)
+  # UNWIND_INFO version 1. A nonempty prologue is sub rsp,imm32.
+  x_patch(out, xdata, 1)
+  if frame != 0
+    if frame <= 128
+      x_patch(out, xdata, 0x10701)
+      x_patch(out, xdata + 4, 7 | ((((frame >> 3) - 1) * 16 + 2) << 8))
+    else
+      x_patch(out, xdata, 0x20701)
+      x_patch(out, xdata + 4, 0x107 | ((frame >> 3) << 16))
+    end
+  end
+  x_patch(out, pdata + 4, size)
+  for i in 0...3
+    x_patch(out, rel + i * 10, 4 * i)
+    x_patch(out, rel + i * 10 + 4, select(i == 2, 1, 0))
+    x_patch16(out, rel + i * 10 + 8, 3)
+  end
+  out[0] = table + 18
+  pair(out, ".xda", "ta")
+  x_patch16(out, table + 30, 2)
+  out[table + 35] = 3
+  out[0] = names + 4
+  for i in 0...2
+    pos = table + i * 36
+    size = mir[0] + select(i == 0, 3, 6 + mir[1])
+    if size > 8
+      off = out[0] - names
+      x_patch(out, pos + 4, off)
+      nx_symbol(out, mir, i == 1, false)
+      elf_put(out, 0)
+    else
+      save = out[0]
+      out[0] = pos
+      nx_symbol(out, mir, i == 1, false)
+      out[0] = save
+    end
+    x_patch(out, pos + 12, 0x200001)
+    out[pos + 17] = 2
+  end
+  length = out[0] - names
+  x_patch(out, names, length)
+end
+
+kernel def x_object(mir: Array(U32), level: U32, windows: Bool, body: Bool): Array(U32)
+  # A linked scalar has at most 4096 records and 64 arguments.
+  out = buffer(262144, 0)
+  if !body
+    out[0] = select(windows, 140, 64)
+  end
+  selected = nx_selected(mir, level, false)
+  frame = x_leaf(selected, out, level, windows, body)
+  if frame == 0xffffffff
+    return buffer(0, 0)
+  end
+  if !body
+    if windows
+      x_coff_object(mir, out, frame)
+    else
+      x_elf_object(mir, out)
+    end
+  end
+  return finish(out)
+end

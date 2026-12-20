@@ -1,0 +1,74 @@
+# Thirty-two operand bits and eight opcode bits. Method descriptors
+# precede the code. Removing a dead method need not renumber its callers.
+kernel def rtl_record(out: Mut(U32), pc: U32, op: U32, arg: U32): Unit
+  text(out, "15'd")
+  decimal(out, pc)
+  triple(out, ": in", "s=40", "'h")
+  nibble(out, op >> 4)
+  nibble(out, op & 15)
+  hexword(out, arg)
+  terminate(out)
+end
+
+kernel def nx_rtl(src: Array(U32), p: Array(U32), code: Array(U32)): Array(U32)
+  offset = p[2] - 1
+  if offset + (code[0] >> 1) > 32768
+    return buffer(0, 0)
+  end
+  out = buffer(16384 + 36 * (offset + (code[0] >> 1)), 0)
+  pair(out, "modu", "le ")
+  sw_public(src, out)
+  nx_rtl_ports(out)
+  triple(out, "loca", "lpar", "am ")
+  pair(out, "ENTR", "Y=")
+  decimal(out, p[7])
+  terminate(out)
+  mask = buffer(2, 0)
+  entry = signature(p[7])
+  for i in 0...p[entry + 1]
+    if p[entry + 5 + 2 * i] == 1
+      mask[i >> 5] = mask[i >> 5] | (1 << (i & 31))
+    end
+  end
+  triple(out, "loca", "lpar", "am [")
+  triple(out, "63:0", "] BO", "OLS=")
+  text(out, "64'h")
+  hexword(out, mask[1])
+  hexword(out, mask[0])
+  terminate(out)
+  triple(out, "alwa", "ys @", "* ca")
+  pair(out, "se(p", "c)")
+  line(out)
+  for i in 0...p[2]
+    meta = nx_meta(i)
+    if p[meta + 3] != 0
+      f = signature(i)
+      pc = p[meta]
+      locals = p[meta + 2]
+      if locals >= 1024
+        return buffer(0, 0)
+      end
+      desc = (p[f + 1] << 25) | (locals << 15) | (offset + (pc >> 1))
+      rtl_record(out, i, 0xf0, desc)
+      while pc < p[meta + 1]
+        op = code[pc]
+        arg = code[pc + 1]
+        if op == 4 || op == 5 || op == 0xc || op == 0xd
+          arg = offset + (nx_target(code, pc) >> 1)
+        end
+        if op == 0xf
+          arg = select(p[f + 2] == 5, 0, 1)
+        end
+        rtl_record(out, offset + (pc >> 1), op, arg)
+        pc = pc + 2
+      end
+    end
+  end
+  triple(out, "defa", "ult:", " ins")
+  text(out, "=0;")
+  line(out)
+  pair(out, "endc", "ase")
+  line(out)
+  nx_rtl_kernel(out)
+  return finish(out)
+end

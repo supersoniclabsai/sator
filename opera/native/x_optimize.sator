@@ -1,0 +1,143 @@
+# Combine adjacent producers and consumers in the same basic block.
+# A zero divisor always follows the ordinary trapping DIV path.
+kernel def x_immediate(out: Mut(U32), op: U32, n: U32): Bool
+  if (op == 0x6c || op == 0x6e || op == 0x70) && n != 0 && (n & (n - 1)) == 0
+    if op == 0x70
+      op = 0x71
+      n = n - 1
+    else
+      k = 0
+      while (n >> k) != 1
+        k = k + 1
+      end
+      n = k
+      op = select(op == 0x6c, 0x74, 0x76)
+    end
+  end
+  if op == 0x77
+    raw(out, 2, 0xc1c0)
+    elf_put(out, n & 31)
+    return true
+  end
+  if op == 0x74 || op == 0x76
+    if (n & 31) != 0
+      raw(out, 2, select(op == 0x74, 0xc1e0, 0xc1e8))
+      elf_put(out, n & 31)
+    end
+    return true
+  end
+  if op == 0x6c
+    raw(out, 2, 0x69c0)
+    little(out, n)
+    return true
+  end
+  if op >= 0x46 && op <= 0x4f
+    elf_put(out, 0x3d)
+    little(out, n)
+    x_set(out, x_cc(op))
+    return true
+  end
+  if op == 0x6a || op == 0x6b
+    elf_put(out, select(op == 0x6a, 0x05, 0x2d))
+    little(out, n)
+    return true
+  end
+  if op >= 0x71 && op <= 0x73
+    elf_put(out, select(op == 0x71, 0x25, select(op == 0x72, 0x0d, 0x35)))
+    little(out, n)
+    return true
+  end
+  return false
+end
+
+kernel def x_combine(code: Array(U32), s: Mut(U32), out: Mut(U32), refs: Mut(U32), pc: U32, last: U32): U32
+  op = code[pc]
+  arg = code[pc + 1]
+  next = code[pc + 2]
+  if s[2] != 0 && op == 0x41 && x_immediate(out, next, arg)
+    return 4
+  end
+  if s[1] != 3
+    return 0
+  end
+  if op >= 0x46 && op <= 0x4f
+    branch = pc + 2
+    if next == 0x45 && branch + 2 < last && code[branch + 2] == 0xd
+      branch = branch + 2
+    end
+    if next == 4 || branch == pc + 4
+      x_take(s, out)
+      x_pop(out, 1)
+      raw(out, 3, 0x39c10f)
+      elf_put(out, x_cc(op) ^ 17)
+      x_reference(out, refs, pc, nx_target(code, branch))
+      return branch - pc + 2
+    end
+  end
+  if s[2] != 0 && op == 0x20
+    if next == 0x6a || next == 0x6b
+      x_local(s, out, select(next == 0x6a, 3, 0x2b), arg)
+      return 4
+    end
+    if next >= 0x71 && next <= 0x73
+      x_local(s, out, x_alu(next - 0x71 + 6), arg)
+      return 4
+    end
+    if next >= 0x46 && next <= 0x4f
+      x_local(s, out, 0x3b, arg)
+      x_set(out, x_cc(next))
+      return 4
+    end
+  end
+  return 0
+end
+
+# The immediate sign-extends only when the short form denotes the same
+# unsigned 32-bit value. Byte sources SIL and DIL require a REX prefix.
+kernel def x_leaf_imm(out: Mut(U32), tag: U32, rd: U32, a: U32, value: U32): U32
+  short = value + 128 < 256
+  if tag == 6 && (value == 255 || value == 65535)
+    if value == 255 && rd < 8 && a >= 4 && a < 8
+      elf_put(out, 0x40)
+    end
+    x_rm(out, select(value == 255, 0x0fb6, 0x0fb7), rd, a)
+    return rd
+  end
+  if tag == 5
+    x_rm(out, select(short, 0x6b, 0x69), rd, a)
+  else
+    field = 7
+    if tag < 9
+      field = select(tag == 3, 0, select(tag == 4, 5, select(tag == 6, 4, select(tag == 7, 1, 6))))
+      x_copy(out, rd, a)
+      a = rd
+    end
+    x_rm(out, select(short, 0x83, 0x81), field, a)
+  end
+  if short
+    elf_put(out, value)
+  else
+    little(out, value)
+  end
+  if tag >= 9
+    x_set(out, elf_condition(tag))
+    return 0
+  end
+  return rd
+end
+
+kernel def x_saturated(out: Mut(U32), rd: U32, a: U32, b: U32): Unit
+  if rd == b
+    x_rm(out, 3, rd, a)
+  else
+    x_copy(out, rd, a)
+    x_rm(out, 3, rd, b)
+  end
+  if rd == 0
+    raw(out, 2, 0x7305)
+    x_mov(out, 0, 0xffffffff)
+  else
+    raw(out, 2, 0x19c0) # sbb eax,eax
+    x_rm(out, 0x0b, rd, 0)
+  end
+end

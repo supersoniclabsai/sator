@@ -1,0 +1,317 @@
+# Private x86-64 calling convention shared by ELF and PE. R15 points to
+# the arena, R14D is the next free byte, R13 points just past the operand
+# stack and R12 is the current local frame. RAX carries the result. The
+# system stack holds the return address and saved R12 of each activation.
+kernel def x_allocator(out: Mut(U32)): Unit
+  x_mov(out, 2, 0x6000000)
+  raw(out, 3, 0x4429f2) # sub edx,r14d
+  raw(out, 3, 0xc1ea02)
+  raw(out, 2, 0x39d1) # unsigned length < remaining slots
+  raw(out, 4, 0x72020f0b)
+  raw(out, 3, 0x4489f2)
+  raw(out, 4, 0x43890c37) # mov [r15+r14],ecx
+  raw(out, 4, 0x4b8d7c37)
+  raw(out, 2, 0x0445)
+  raw(out, 4, 0x8d748e04) # lea r14d,[r14+4*rcx+4]
+  raw(out, 4, 0x85c07402)
+  raw(out, 2, 0xf3ab) # rep stosd, skipped for zero in a fresh arena
+  raw(out, 3, 0x89d0c3)
+end
+
+kernel def x_flush(s: Mut(U32), out: Mut(U32)): Unit
+  if s[2] != 0
+    raw(out, 4, 0x41894500)
+    raw(out, 4, 0x4983c504)
+    s[2] = 0
+  end
+end
+
+kernel def x_produce(s: Mut(U32), out: Mut(U32)): Unit
+  s[2] = 1
+  if s[1] == 0
+    x_flush(s, out)
+  end
+end
+
+kernel def x_pop(out: Mut(U32), reg: U32): Unit
+  raw(out, 4, 0x4983ed04)
+  raw(out, 4, 0x418b4500 | (reg << 11))
+end
+
+kernel def x_take(s: Mut(U32), out: Mut(U32)): Unit
+  if s[2] == 0
+    x_pop(out, 0)
+  end
+  s[2] = 0
+end
+
+kernel def x_slot(out: Mut(U32), op: U32, id: U32, reg: U32): Unit
+  elf_put(out, select(reg < 8, 0x41, 0x45))
+  elf_put(out, op)
+  field = (reg & 7) << 3
+  if id < 32
+    elf_put(out, 0x44 | field)
+    elf_put(out, 0x24)
+    elf_put(out, id * 4)
+  else
+    elf_put(out, 0x84 | field)
+    elf_put(out, 0x24)
+    little(out, id * 4)
+  end
+end
+
+kernel def x_local(s: Array(U32), out: Mut(U32), op: U32, id: U32): Unit
+  if id < s[7]
+    x_rm(out, op, 0, 8 + id)
+  else
+    x_slot(out, op, id, 0)
+  end
+end
+
+kernel def x_frame(p: Array(U32), code: Array(U32), s: Mut(U32), out: Mut(U32), id: U32): Unit
+  meta = nx_meta(id)
+  args = p[signature(id) + 1]
+  locals = p[meta + 2]
+  raw(out, 2, 0x4154) # push r12
+  raw(out, 3, 0x4d8da5)
+  little(out, 0 - args * 4)
+  if locals > args
+    raw(out, 3, 0x4981c5)
+    little(out, (locals - args) * 4)
+  end
+  raw(out, 3, 0x498d87)
+  little(out, 0x6fff000)
+  raw(out, 3, 0x4939c5)
+  raw(out, 4, 0x72020f0b)
+  s[2] = 0
+  # R8D..R11D survive both intrinsics but not arbitrary calls.
+  leaf = s[1] != 0
+  at = p[meta]
+  while leaf && at < p[meta + 1]
+    if code[at] == 0x10 && code[at + 1] >= 2
+      leaf = false
+    end
+    at = at + 2
+  end
+  regs = select(leaf, select(locals < 4, locals, 4), 0)
+  s[7] = regs
+  for i in 0...regs
+    if i < args
+      x_slot(out, 0x8b, i, 8 + i)
+    end
+  end
+end
+
+kernel def x_cc(op: U32): U32
+  if op == 0x46 || op == 0x47
+    return op - 0x46 + 0x94
+  end
+  if op == 0x49
+    return 0x92
+  end
+  if op == 0x4b
+    return 0x97
+  end
+  return select(op == 0x4d, 0x96, 0x93)
+end
+
+# Noncommutative operations have the left side in ECX, right side in EAX.
+kernel def x_binary(s: Mut(U32), out: Mut(U32), op: U32): Unit
+  if op >= 0x46 && op <= 0x4f
+    raw(out, 2, 0x39c1)
+    x_set(out, x_cc(op))
+    return
+  end
+  if op == 0x6a
+    raw(out, 2, 0x01c8)
+    return
+  end
+  if op == 0x6b
+    raw(out, 4, 0x29c189c8)
+    return
+  end
+  if op == 0x6c
+    raw(out, 3, 0x0fafc1)
+    return
+  end
+  if op == 0x6e || op == 0x70
+    raw(out, 3, 0x9131d2)
+    raw(out, 2, 0xf7f1) # div ecx traps on zero
+    if op == 0x70
+      raw(out, 2, 0x89d0)
+    end
+    return
+  end
+  if op >= 0x71 && op <= 0x73
+    raw(out, 2, select(op == 0x71, 0x21c8, select(op == 0x72, 0x09c8, 0x31c8)))
+    return
+  end
+  if op == 0x77
+    raw(out, 3, 0x91d3c0)
+    return
+  end
+  if op == 0x74 || op == 0x76
+    raw(out, 3, select(op == 0x74, 0x91d3e0, 0x91d3e8))
+    return
+  end
+  s[3] = 1
+end
+
+# One rel32 per source instruction. During emission the operand holds
+# the absolute instruction index. Resolve it once all methods have labels.
+kernel def x_reference(out: Mut(U32), refs: Mut(U32), pc: U32, target: U32): Unit
+  refs[pc >> 1] = out[0]
+  little(out, target >> 1)
+end
+
+kernel def x_resolve(out: Mut(U32), labels: Array(U32), refs: Array(U32)): Bool
+  for i in 0...len(refs)
+    at = refs[i]
+    if at != 0
+      id = out[at + 1] | (out[at + 2] << 8) | (out[at + 3] << 16) | (out[at + 4] << 24)
+      if id >= len(labels) || labels[id] == 0
+        return false
+      end
+      x_disp(out, at, labels[id])
+    end
+  end
+  return true
+end
+
+kernel def x_call(p: Array(U32), s: Mut(U32), out: Mut(U32), refs: Mut(U32), pc: U32, arg: U32): Unit
+  if arg < 2
+    x_take(s, out)
+    x_pop(out, 1)
+    if arg == 0
+      raw(out, 4, 0x413b040f) # cmp eax,[r15+rcx]
+      raw(out, 4, 0x72020f0b)
+      raw(out, 4, 0x8d448104) # lea eax,[rcx+4*rax+4]
+    else
+      elf_put(out, 0xe8)
+      x_reference(out, refs, pc, 0)
+    end
+    x_produce(s, out)
+    return
+  end
+  x_flush(s, out)
+  elf_put(out, 0xe8)
+  x_reference(out, refs, pc, p[nx_meta(arg - 2)])
+  if p[signature(arg - 2) + 2] != 5
+    x_produce(s, out)
+  end
+end
+
+kernel def x_inst(p: Array(U32), code: Array(U32), s: Mut(U32), out: Mut(U32), refs: Mut(U32), pc: U32, ret: U32): Unit
+  op = code[pc]
+  arg = nx_target(code, pc)
+  if op == 0x20 || op == 0x41
+    x_flush(s, out)
+    if op == 0x20
+      x_local(s, out, 0x8b, arg)
+    else
+      x_mov(out, 0, arg)
+    end
+    x_produce(s, out)
+    return
+  end
+  if op == 0x10
+    x_call(p, s, out, refs, pc, arg)
+    return
+  end
+  if op == 0xf
+    if ret != 5
+      x_take(s, out)
+    end
+    raw(out, 3, 0x4d89e5) # mov r13,r12
+    raw(out, 3, 0x415cc3)
+    return
+  end
+  if op == 0
+    raw(out, 2, 0x0f0b)
+    return
+  end
+  if op == 2 || op == 3 || op == 11
+    x_flush(s, out)
+    return
+  end
+  if op == 4 || op == 5 || op == 0xc || op == 0xd
+    if op == 4 || op == 0xd
+      x_take(s, out)
+      raw(out, 4, select(op == 4, 0x85c00f84, 0x85c00f85))
+    else
+      x_flush(s, out)
+      elf_put(out, 0xe9)
+    end
+    x_reference(out, refs, pc, arg)
+    return
+  end
+  x_take(s, out)
+  if op == 0x21
+    x_local(s, out, 0x89, arg)
+    return
+  end
+  if op == 0x1a
+    return
+  end
+  if op == 0x45
+    raw(out, 2, 0x85c0)
+    x_set(out, 0x94)
+  else
+    if op == 0x28
+      raw(out, 4, 0x418b0407)
+    else
+      x_pop(out, 1)
+      if op == 0x36
+        raw(out, 4, 0x4189040f)
+        return
+      end
+      if op == 0x1b
+        x_pop(out, 2)
+        raw(out, 4, 0x85c089c8)
+        raw(out, 3, 0x0f45c2)
+      else
+        x_binary(s, out, op)
+      end
+    end
+  end
+  x_produce(s, out)
+end
+
+kernel def x_methods(p: Array(U32), code: Array(U32), s: Mut(U32), out: Mut(U32)): U32
+  labels = buffer((code[0] >> 1) + 1, 0)
+  refs = buffer(len(labels), 0)
+  labels[0] = out[0]
+  x_allocator(out)
+  for i in 0...p[2]
+    meta = nx_meta(i)
+    if p[meta + 3] != 0
+      pc = p[meta]
+      if out[0] + 128 >= len(out)
+        return 0
+      end
+      labels[pc >> 1] = out[0]
+      x_frame(p, code, s, out, i)
+      while pc < p[meta + 1]
+        if out[0] + 128 >= len(out)
+          return 0
+        end
+        if pc != p[meta]
+          labels[pc >> 1] = out[0]
+        end
+        used = 0
+        if s[1] >= 2 && pc + 2 < p[meta + 1]
+          used = x_combine(code, s, out, refs, pc, p[meta + 1])
+        end
+        if used == 0
+          x_inst(p, code, s, out, refs, pc, p[signature(i) + 2])
+          used = 2
+        end
+        pc = pc + used
+      end
+    end
+  end
+  if s[3] != 0 || !x_resolve(out, labels, refs)
+    return 0
+  end
+  return labels[p[nx_meta(p[7])] >> 1]
+end

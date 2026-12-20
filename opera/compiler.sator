@@ -210,7 +210,8 @@ kernel def pure_token(src: Array(U32), start: U32, n: U32, fallback: U32): U32
   return 400 + size
 end
 
-# Modes: integer kernels 0, pure definitions 1, binary64 trees 2.
+# Modes: integer kernels 0, pure definitions 1, binary64 trees 2,
+# native scalar modules including law declarations 3.
 kernel def scan(src: Array(U32), t: Mut(U32), mode: U32): Bool
   table = buffer(32768, 0)
   entry = intern(src, table, 1, src[0])
@@ -240,8 +241,11 @@ kernel def scan(src: Array(U32), t: Mut(U32), mode: U32): Bool
           return false
         end
         x = keyword(src, start, i - start)
-        if mode == 1
+        if mode == 1 || mode == 3
           x = pure_token(src, start, i - start, x)
+          if mode == 3 && i - start == 3 && src[start] == 108 && src[start + 1] == 97 && src[start + 2] == 119
+            x = 330
+          end
         end
         v = intern(src, table, start, i - start)
         if v == 0
@@ -284,7 +288,7 @@ kernel def scan(src: Array(U32), t: Mut(U32), mode: U32): Bool
           if x != 258 && x != 259
             base = 10
             i = start
-            if mode != 1 && x == 48 && (y == 120 || y == 88)
+            if mode != 1 && mode != 3 && x == 48 && (y == 120 || y == 88)
               base = 16
               i = i + 2
             end
@@ -395,7 +399,16 @@ kernel def annotation(t: Array(U32), p: Mut(U32)): U32
 end
 
 kernel def signature(id: U32): U32
+  # Keep the small signature, binding and borrow tables at their original
+  # addresses. Additional signatures follow the borrow table.
+  if id >= 256
+    return 48192 + (id - 256) * 132
+  end
   return 16 + id * 132
+end
+
+kernel def method_limit(p: Array(U32)): U32
+  return select(p[15] == 1, 1024, 256)
 end
 
 kernel def find_fn(p: Array(U32), sym: U32): U32
@@ -404,21 +417,21 @@ kernel def find_fn(p: Array(U32), sym: U32): U32
       return id
     end
   end
-  return 256
+  return method_limit(p)
 end
 
 # First pass supports calls in either order and recursion.
 kernel def declarations(t: Array(U32), p: Mut(U32)): Bool
   lines(t, p)
   while t[p[0]] != 0 && p[1] == 0
-    if p[2] >= 256
+    if p[2] >= method_limit(p)
       return false
     end
     expect(t, p, 300)
     expect(t, p, 301)
     f = signature(p[2])
     sym = t[p[0] + 1]
-    if find_fn(p, sym) != 256
+    if find_fn(p, sym) != method_limit(p)
       return false
     end
     p[f] = sym
@@ -708,7 +721,7 @@ end
 
 kernel def call_fn(t: Array(U32), p: Mut(U32), out: Mut(U32), depth: U32, sym: U32): U32
   id = find_fn(p, sym)
-  if id == 256
+  if id == method_limit(p)
     p[1] = 1
     return 5
   end
@@ -1118,20 +1131,21 @@ kernel def header(out: Mut(U32), part: Mut(U32), p: Array(U32), src: Array(U32),
   section(out, 7, part)
 end
 
-kernel def compile(input: Array(U32)): Array(U32)
-  if len(input) < 3 || len(input) > 131072 || input[0] == 0 || input[0] > 128 || input[0] + 1 >= len(input)
+kernel def kernel_module(input: Array(U32), large: Bool): Array(U32)
+  if len(input) < 3 || len(input) > select(large, 524287, 131072) || input[0] == 0 || input[0] > 128 || input[0] + 1 >= len(input)
     return buffer(0, 0)
   end
   if input[0] == 6 && input[1] == 109 && input[2] == 101 && input[3] == 109 && input[4] == 111 && input[5] == 114 && input[6] == 121
     return buffer(0, 0)
   end
   t = buffer(len(input) * 2 + 8, 0)
-  p = buffer(48192, 0)
+  p = buffer(select(large, signature(1024), 48192), 0)
+  p[15] = select(large, 1, 0)
   if !scan(input, t, 0) || !declarations(t, p)
     return buffer(0, 0)
   end
   entry = find_fn(p, 1)
-  if entry == 256
+  if entry == method_limit(p)
     return buffer(0, 0)
   end
   out = buffer(1048576, 0)
@@ -1156,4 +1170,12 @@ kernel def compile(input: Array(U32)): Array(U32)
     result[i] = out[i + 1]
   end
   return result
+end
+
+kernel def compile_large(input: Array(U32)): Array(U32)
+  return kernel_module(input, true)
+end
+
+kernel def compile(input: Array(U32)): Array(U32)
+  return kernel_module(input, false)
 end
