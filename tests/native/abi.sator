@@ -1,0 +1,19 @@
+def mix(a:U32,b:U32,c:U32,d:U32,e:U32,f:U32,g:U32,h:U32,q:Bool):U32
+  if q
+    a * b + c * d + e * f + g * h
+  else
+    h
+  end
+end
+
+def identity(x:Bool):Bool
+  x
+end
+
+def wide(a:U32,b:U32,c:U32,d:U32,e:U32,f:U32,g:U32,h:U32,i:U32,j:U32,k:U32,l:U32,m:U32,n:U32,o:U32,p:U32,q:U32,r:Bool):U32
+  if r
+    a+b+c+d+e+f+g+h+i+j+k+l+m+n+o+p+q
+  else
+    m*n + o*p - q
+  end
+end

@@ -1,0 +1,21 @@
+# Test-only adapter. Append this to the compiler and run many independent
+# binary64 operations in one process using the public byte-array driver.
+kernel def unpack_word(input: Array(U32), pos: U32): U32
+  return input[pos] | (input[pos + 1] << 8) | (input[pos + 2] << 16) | (input[pos + 3] << 24)
+end
+
+kernel def test_binary(input: Array(U32)): Array(U32)
+  n = len(input) / 17
+  result = buffer(2 * n, 0)
+  for i in 0...n
+    pos = 17 * i
+    a = unpack_word(input, pos + 1)
+    ah = unpack_word(input, pos + 5)
+    b = unpack_word(input, pos + 9)
+    bh = unpack_word(input, pos + 13)
+    if !sf_operation(result, 2 * i, input[pos], a, ah, b, bh)
+      return buffer(0, 0)
+    end
+  end
+  return result
+end

@@ -1,0 +1,10 @@
+kernel def shift(x: U32, amount: U32, left: Bool): U32
+  return select(left, x << amount, x >> amount)
+end
+
+kernel def nested(a: U32, b: U32, c: Bool): U32
+  if c
+    return shift(a, b, true) ^ shift(b, a, false)
+  end
+  return select(a == b, 0, (a * b) / (a - b))
+end
