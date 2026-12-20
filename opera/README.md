@@ -23,6 +23,12 @@ bash tools/rebuild_native.sh ./previous/opera target/rebuilt -O1
 PATH= target/rebuilt/opera run examples/soma.sator
 ```
 
+When upgrading from a compatible earlier compiler with a different code
+generator, use `bash tools/rebuild_native.sh --upgrade ./previous/opera target/upgraded -O1`.
+This first builds a compiler from the current sources with the previous
+generator. The new compiler then starts the three generations compared
+by the normal check. The original executable stays untouched.
+
 The [assembler](../tools/assemble.sator) is itself a SATOR program. It
 reads the manifest, applies function renames in order and sorts native
 modules by filename. It packs runtime text in a separate pass to stay
@@ -46,6 +52,43 @@ checks that the final executable runs the example and prints `42`.
 For an independent starting point use the Lean seed below. Equality of
 the artifacts checks reproducibility. TENET separately reviews the
 translations within its supported profiles.
+
+### Rebuild from SATOR files only
+
+Take a trusted native executable and `targets.sator` from the previous
+build. Keep the paths `tools/assemble.sator`, `opera/*.sator`,
+`opera/native/*.sator` and `opera/runtime/*.sator`. Run the commands
+below from that source tree on Apple Silicon. Here `bin/opera` is the
+trusted executable. On Linux x86-64 use the corresponding executable and
+`--target linux-x64`. The shell expands paths and `cmp` verifies the result.
+
+```sh
+PATH= bin/opera bootstrap opera/text.sator tools/assemble.sator --target macos-arm64 -o assemble
+PATH= ./assemble self targets.sator opera/*.sator opera/native/*.sator opera/runtime/*.sator -o joined.sator
+PATH= bin/opera bootstrap joined.sator --target macos-arm64 -o next
+PATH= ./next bootstrap joined.sator --target macos-arm64 -o again
+cmp next again
+PATH= ./again run examples/soma.sator
+```
+
+The example program is optional. A matching compiler built with the
+default `-O1` must also agree with `next`. When starting with an older
+generator, compare the second and third new generations instead.
+
+`targets.sator` holds the module list in comment lines and SATOR methods
+that write target syntax, including the C and Swift host adapters and
+device templates. The `self` command reads the current runtime sources
+separately, so edits to `heap.sator`, `words.sator` and `arrays.sator`
+take effect on the next build. To refresh the target templates after a
+manifest or foreign syntax change, use the full checkout and a fresh path.
+
+```sh
+PATH= ./assemble emit opera/modules opera/c/*.c opera/swift/*.swift opera/runtime/* opera/fpu64.v opera/rtl64.v -o targets.sator
+```
+
+The regular rebuild compares the source produced by `self` with the
+independent `pack` and `join` path. The isolated checkout test also
+rebuilds the native executable with only OPERA and `.sator` files present.
 
 ### From a Cargo build
 
@@ -92,7 +135,7 @@ cd ..
 ```
 
 The package contains `opera`, `opera-linux-x64`, `opera-windows-x64.exe`,
-`opera.swift`, `opera.c`, `opera.wasm`, `opera.sator` and `seed.wasm`.
+`opera.swift`, `opera.c`, `opera.wasm`, `opera.sator`, `targets.sator` and `seed.wasm`.
 The executable needs only the input files. It uses no external assembler,
 linker, compiler or language runtime to rebuild the Mach-O image.
 
@@ -162,16 +205,40 @@ a 100 million cycle bound. Both device interfaces require scalar entry
 arguments and scalar or Unit results. The scalar and binary64 device
 writers retain their separate interfaces.
 
+### Integer runtime
+
+The compiler uses the [arena allocator](runtime/heap.sator) and
+[decimal argument and output routines](runtime/words.sator) directly
+in its interpreter. The [native linker](native/runtime.sator) checks
+the same SATOR sources as private modules and emits their bodies through
+the selected backend. Applications can use the same method names. The
+CPU writers omit unused routines. Native images reserve two metadata
+words outside the 94 MiB available for array lengths and elements.
+Allocation checks the remaining capacity before adding a length and
+relies on fresh zero-filled pages for zero initializers.
+
+The [array file protocol](runtime/arrays.sator) handles byte files and
+array results. Operating-system adapters supply argument strings, storage,
+file operations and process exit. Generated C and Swift programs use
+the translated SATOR integer routines with target-specific storage and
+I/O. Binary64, PTX and RTL retain their own interfaces described above.
+
 ### Optimization and limits
 
 `-O1` is the default. `-O0` and `--no-opt` select the baseline. The last
-flag wins. Level one simplifies constants, propagates bit and range facts
-and eliminates dead scalar instructions. Level two also removes unused
-kernel methods and selects immediate operands and direct shifts where
-supported. Level three recognizes rotates, fused arithmetic and a bounded
+flag wins. Level one simplifies constants, propagates bit and range facts,
+eliminates dead scalar instructions and selects direct shifts and small
+immediates. The CPU emitters cache operands, branch on comparison flags
+and fold [repeated Unit calls](native/repeat.sator) into loops over literal
+tables. C and Swift share that run detector. ARM64 passes small argument
+lists in registers and preserves live locals across recursive calls.
+Level two also removes unused kernel methods, favors frequently accessed
+loop variables in saved registers and shortens local increments. Level
+three recognizes typed rotation helpers, fused arithmetic and a bounded
 class of affine scalar functions. [Specialization](native/domain.sator)
 checks each combination of the observed input bits within its budget.
 The [object benchmark](../benchmarks/native/README.md) reports each level.
+See also the [native rebuild and runtime measurements](../benchmarks/native/bootstrap.md).
 
 The native file request is limited to 524287 words including arguments,
 with fewer than 65536 argument bytes. The large kernel reader allows

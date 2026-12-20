@@ -1,5 +1,10 @@
 # OPERA and LLVM on Linux x86-64
 
+The [bootstrap and runtime comparison](bootstrap.md) measures the
+SATOR runtime revision against the preceding self-hosted compiler on
+Linux x86-64 and Apple Silicon. The earlier Linux runs below remain
+available with their original compiler hashes.
+
 Use the [self-hosted Linux compiler](../../opera/README.md#self-hosted-native-compiler)
 with Rust, a C compiler, GNU nm and Python 3. Choose an available logical CPU
 and a new output file. Run from the repository root.
