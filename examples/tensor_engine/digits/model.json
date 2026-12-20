@@ -1,0 +1,112 @@
+{
+  "threshold": 8,
+  "bank_count": 6,
+  "banks": [
+    [
+      "0x183c2c64642c3c18",
+      "0x10181c181c1c1818",
+      "0x7c1c181014141c0c",
+      "0x3c24603010303e3c",
+      "0x10103c7e2c0c1810",
+      "0x1c1810180c0c3c3c",
+      "0x386c6c3c040c0808",
+      "0x0808183c78303c3c",
+      "0x183c1c183c242c18",
+      "0x382020203c343c08"
+    ],
+    [
+      "0x3824644444243c18",
+      "0x307030303c3c3010",
+      "0x7838102060263c18",
+      "0x1c30203010303c38",
+      "0x0808183c3e2c4c08",
+      "0x183820203e0c0c3c",
+      "0x707c7c1c0c0c1818",
+      "0x0808183870207838",
+      "0x3824241c1c3c3418",
+      "0x081810303c3c2c38"
+    ],
+    [
+      "0x183c046624341c08",
+      "0xf87c10183c0c080c",
+      "0x3c7e0c0818180c1c",
+      "0x1c3870181830343c",
+      "0x1010307c7c2c1810",
+      "0x183020341c043c78",
+      "0x1c3c7e3604040400",
+      "0x1010301c70203e30",
+      "0x1834140c1c342c18",
+      "0x101030283c743870"
+    ],
+    [
+      "0x3038644402262818",
+      "0x383c183c38383818",
+      "0x7c3c0c1810203c38",
+      "0x3864703010303c18",
+      "0x103c3e342c180810",
+      "0x0c18180e06043e38",
+      "0x386c046c1c0c0c10",
+      "0x040c283c10303c3c",
+      "0x0c14140c383c3c1c",
+      "0x18302060787c2c38"
+    ],
+    [
+      "0x1834240444243c18",
+      "0x30181c1c1c1c1c19",
+      "0x787c181020301c18",
+      "0x3c20301808181c04",
+      "0x18183c34740c0818",
+      "0x1830300c0c041c3c",
+      "0x3c4c4c3e0604041b",
+      "0x0c08183c30303c38",
+      "0x38242c18382c3c18",
+      "0x38206078242c2c18"
+    ],
+    [
+      "0x183c262222642c29",
+      "0x7830101c1c1c1800",
+      "0x7c3c0c0818121c1c",
+      "0x1c2c603018101e1c",
+      "0x30303c7c6c081010",
+      "0x38344060341c0c38",
+      "0x387c3c04040c1c19",
+      "0x101c3c206040dcf8",
+      "0x38283c183c243418",
+      "0x1c7420607c26341c"
+    ]
+  ],
+  "encoding": "Bit 8*row+column is one for a cell >= threshold. Top left is bit 0.",
+  "rule": "Ten matching-bit counts in digit order per bank. Per-digit maximum over banks, then smallest digit attaining the largest score.",
+  "weights_bytes": 480,
+  "training_partition": "optdigits.tra",
+  "training_size": 3823,
+  "training_hits": 3580,
+  "selection": {
+    "bank_count": 6,
+    "threshold": 8,
+    "margin": 3,
+    "rounds": 6,
+    "hits": 3496,
+    "fold_hits": [
+      874,
+      867,
+      873,
+      882
+    ]
+  },
+  "dataset": {
+    "citation": "E. Alpaydin and C. Kaynak (1998). Optical Recognition of Handwritten Digits [Dataset]. UCI Machine Learning Repository.",
+    "doi": "https://doi.org/10.24432/C50P49",
+    "repository": "https://archive.ics.uci.edu/dataset/80/optical+recognition+of+handwritten+digits",
+    "archive": "https://archive.ics.uci.edu/static/public/80/optical+recognition+of+handwritten+digits.zip",
+    "license": "CC BY 4.0",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "changes": "Original row order and labels. Thresholded 8x8 inputs, fitted weights, scores, predictions, derived counts and selected images.",
+    "sha256": {
+      "optdigits.zip": "0d7b054fea010270e9b3f06411c654c5e59547732ad626381980baffe0a23fb0",
+      "optdigits.tra": "e1b683cc211604fe8fd8c4417e6a69f31380e0c61d4af22e93cc21e9257ffedd",
+      "optdigits.tes": "6ebb3d2fee246a4e99363262ddf8a00a3c41bee6014c373ed9d9216ba7f651b8",
+      "optdigits.names": "3e82f7202d72a2b7dbdbc324c8c90fe8853164f5d6ab978a071357ad3de89f02"
+    }
+  }
+}

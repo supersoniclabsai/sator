@@ -1,0 +1,23 @@
+law matches(x: U4, w: U4)
+  match4(x, w) == (if U1(x) == U1(w)
+    U3(1)
+  else
+    U3(0)
+  end) + (if U1(x >> 1) == U1(w >> 1)
+    U3(1)
+  else
+    U3(0)
+  end) + (if U1(x >> 2) == U1(w >> 2)
+    U3(1)
+  else
+    U3(0)
+  end) + (if U1(x >> 3) == U1(w >> 3)
+    U3(1)
+  else
+    U3(0)
+  end)
+end
+
+law carry(a: U6, b: U6)
+  merge(a, b) == U7(a) + U7(b)
+end

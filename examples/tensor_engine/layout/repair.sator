@@ -1,0 +1,109 @@
+require "timing"
+
+# Negative controls edit physical rectangles only. No logical node, terminal
+# identifier or checker input is changed to force a diagnostic.
+kernel def chOmit(rects: Array(U32), skip: U32): Array(U32)
+  result = buffer(len(rects) - 6, 0)
+  for i in 0...len(result)
+    result[i] = rects[select(i < skip, i, i + 6)]
+  end
+  return result
+end
+
+kernel def chSplit(rects: Array(U32), p: U32): Array(U32)
+  low = rects[p + 2] + 60
+  high = rects[p + 4] - 60
+  y = rects[p + 3] + 60
+  next = high
+  for j in 0...len(rects) / 6
+    i = 6 * j
+    if rects[i] == 3 && rects[i + 3] + 30 == y && rects[i + 2] + 30 > low
+      next = min(next, rects[i + 2] + 30)
+    end
+  end
+  result = buffer(len(rects) + 6, 0)
+  for i in 0...len(rects)
+    result[i] = rects[i]
+  end
+  result[p + 4] = low + 60
+  chShape(result, len(rects) / 6, 2, 0, next - 60, y - 60, high + 60, y + 60)
+  return result
+end
+
+kernel def chBridge(rects: Array(U32), p: U32): Array(U32)
+  other = len(rects)
+  limit = 4294967295
+  for j in 0...len(rects) / 6
+    q = j * 6
+    if rects[q] == 2 && rects[q + 3] == rects[p + 3]
+      if rects[q + 2] > rects[p + 4] && rects[q + 2] < limit
+        limit = rects[q + 2]
+        other = q
+      end
+    end
+  end
+  if other == len(rects)
+    return buffer(0, 0)
+  end
+  result = chOmit(rects, other)
+  i = select(other < p, p - 6, p)
+  result[i + 4] = rects[other + 4]
+  return result
+end
+
+kernel def chFault(rects: Array(U32), fault: U32, seed: U32): Array(U32)
+  count = len(rects) / 6
+  for j in 0...count
+    p = 6 * ((j + seed % count) % count)
+    if rects[p] == 3 && fault == 5
+      return chOmit(rects, p)
+    end
+    if rects[p] == 2 && fault == 14 && rects[p + 4] - rects[p + 2] > 120
+      return chSplit(rects, p)
+    end
+    if rects[p] == 2 && fault == 15
+      result = chBridge(rects, p)
+      if len(result) > 0
+        return result
+      end
+    end
+  end
+  return buffer(0, 0)
+end
+
+kernel def chRule(net: Array(U32), pos: Array(U32), rects: Array(U32)): U32
+  code = drc(rects)
+  if code != 0
+    return code
+  end
+  return lvs(net, pos, rects)
+end
+
+# Repair by rebuilding the canonical timed channel from the trusted
+# netlist. Check the recovered GDS geometry, including its timing witness.
+kernel def chRepair(net: Array(U32), pos: Array(U32), stream: Array(U32), budget: U32): Array(U32)
+  received = gds_read(stream)
+  if len(received) == 0
+    return buffer(0, 0)
+  end
+  rule = chRule(net, pos, received)
+  times = buffer(len(pos), 0)
+  pred = buffer(len(pos), 0)
+  info = buffer(5, 0)
+  target = chChecked(net, pos, times, pred, info)
+  if len(target) == 0 || (budget > 0 && info[0] > budget)
+    return buffer(0, 0)
+  end
+  if rule == 0 && chEqual(received, target)
+    return gds_write(received)
+  end
+  repaired = gds_write(target)
+  actual = gds_read(repaired)
+  if !chEqual(actual, target) || chRule(net, pos, actual) != 0
+    return buffer(0, 0)
+  end
+  if !chVerifyTime(net, pos, actual, times, pred, info)
+    return buffer(0, 0)
+  end
+  return repaired
+end

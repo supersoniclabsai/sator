@@ -1,0 +1,31 @@
+# One instruction per physical arithmetic cell. The slot numbers are
+# independent of the register cuts. Each group of 31 cells forms one row.
+kernel def instruction(i: Fin(310), cuts: Fin(16)): U32
+  row = i / 31
+  slot = i % 31
+  level = 0
+  start = 0
+  groups = 16
+  while slot >= start + groups
+    start = start + groups
+    groups = groups >> 1
+    level = level + 1
+  end
+
+  left = slot * 4
+  right = left
+  if level > 0
+    left = 2 * (slot - 16)
+    right = left + 1
+  end
+  width = 3 + level
+  latch = select(level == 4, 1, (cuts >> level) & 1)
+
+  address = row | (level << 4) | (slot << 7)
+  inputs = (left << 12) | (right << 18)
+  return address | inputs | (width << 24) | (latch << 27)
+end
+
+kernel def main(cuts: Fin(16)): Vec(U32, 310)
+  return par_map(310, instruction, cuts)
+end

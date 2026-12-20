@@ -1,0 +1,152 @@
+# Canonical GDSII 600 profile. Each word in a stream holds one byte.
+# The codec accepts faulty routing for inspection. Run drc and lvs separately.
+
+kernel def gdsPut(out: Mut(U32), at: U32, value: U32): Unit
+  out[at] = value >> 24
+  out[at + 1] = (value >> 16) & 255
+  out[at + 2] = (value >> 8) & 255
+  out[at + 3] = value & 255
+end
+
+kernel def gdsGet(src: Array(U32), at: U32): U32
+  return (src[at] << 24) | (src[at + 1] << 16) | (src[at + 2] << 8) | src[at + 3]
+end
+
+# Fixed dates (2026-01-01, UTC midnight) keep repeated exports identical.
+kernel def gdsDates(out: Mut(U32), at: U32): Unit
+  for i in 0...2
+    p = at + 12 * i
+    gdsPut(out, p, 0x007e0001)
+    gdsPut(out, p + 4, 0x00010000)
+    gdsPut(out, p + 8, 0)
+  end
+end
+
+kernel def gdsHeader(out: Mut(U32)): Unit
+  gdsPut(out, 0, 0x00060002)
+  out[4] = 2
+  out[5] = 88
+  gdsPut(out, 6, 0x001c0102)
+  gdsDates(out, 10)
+  gdsPut(out, 34, 0x000a0206)
+  gdsPut(out, 38, "SATO")
+  out[42] = "R"
+  out[43] = 0
+  # Database unit 1 nm, user unit 1 micrometer. GDSII real8, radix 16.
+  gdsPut(out, 44, 0x00140305)
+  gdsPut(out, 48, 0x3e418937)
+  gdsPut(out, 52, 0x4bc6a7f0)
+  gdsPut(out, 56, 0x3944b82f)
+  gdsPut(out, 60, 0xa09b5a53)
+  gdsPut(out, 64, 0x001c0502)
+  gdsDates(out, 68)
+  gdsPut(out, 92, 0x00080606)
+  gdsPut(out, 96, "TOP" << 8)
+end
+
+kernel def gdsValid(rects: Array(U32), i: U32): Bool
+  if rects[i] > 255 || rects[i + 1] > 255
+    return false
+  end
+  if rects[i + 4] > 2147483647 || rects[i + 5] > 2147483647
+    return false
+  end
+  return rects[i + 2] < rects[i + 4] && rects[i + 3] < rects[i + 5]
+end
+
+kernel def gds_write(rects: Array(U32)): Array(U32)
+  if len(rects) == 0 || len(rects) > 6 * 32768 || len(rects) % 6 != 0
+    return buffer(0, 0)
+  end
+  count = len(rects) / 6
+  tail = 100 + 64 * count
+  out = buffer(tail + 8, 0)
+  gdsHeader(out)
+  for r in 0...count
+    i = 6 * r
+    if !gdsValid(rects, i)
+      return buffer(0, 0)
+    end
+    p = 100 + 64 * r
+    gdsPut(out, p, 0x00040800)
+    gdsPut(out, p + 4, 0x00060d02)
+    out[p + 9] = rects[i]
+    gdsPut(out, p + 10, 0x00060e02)
+    out[p + 15] = rects[i + 1]
+    gdsPut(out, p + 16, 0x002c1003)
+    x = rects[i + 2]
+    y = rects[i + 3]
+    right = rects[i + 4]
+    top = rects[i + 5]
+    gdsPut(out, p + 20, x)
+    gdsPut(out, p + 24, y)
+    gdsPut(out, p + 28, right)
+    gdsPut(out, p + 32, y)
+    gdsPut(out, p + 36, right)
+    gdsPut(out, p + 40, top)
+    gdsPut(out, p + 44, x)
+    gdsPut(out, p + 48, top)
+    gdsPut(out, p + 52, x)
+    gdsPut(out, p + 56, y)
+    gdsPut(out, p + 60, 0x00041100)
+  end
+  gdsPut(out, tail, 0x00040700)
+  gdsPut(out, tail + 4, 0x00040400)
+  return out
+end
+
+kernel def gds_read(src: Array(U32)): Array(U32)
+  size = len(src)
+  if size < 172 || size > 2097260 || (size - 108) % 64 != 0
+    return buffer(0, 0)
+  end
+  for i in 0...size
+    if src[i] > 255
+      return buffer(0, 0)
+    end
+  end
+  header = buffer(100, 0)
+  gdsHeader(header)
+  for i in 0...100
+    if src[i] != header[i]
+      return buffer(0, 0)
+    end
+  end
+  if gdsGet(src, size - 8) != 0x00040700 || gdsGet(src, size - 4) != 0x00040400
+    return buffer(0, 0)
+  end
+  count = (size - 108) / 64
+  rects = buffer(6 * count, 0)
+  for r in 0...count
+    p = 100 + 64 * r
+    if gdsGet(src, p) != 0x00040800 || gdsGet(src, p + 60) != 0x00041100
+      return buffer(0, 0)
+    end
+    if gdsGet(src, p + 4) != 0x00060d02 || src[p + 8] != 0
+      return buffer(0, 0)
+    end
+    if gdsGet(src, p + 10) != 0x00060e02 || src[p + 14] != 0 || gdsGet(src, p + 16) != 0x002c1003
+      return buffer(0, 0)
+    end
+    i = r * 6
+    rects[i] = src[p + 9]
+    rects[i + 1] = src[p + 15]
+    rects[i + 2] = gdsGet(src, p + 20)
+    rects[i + 3] = gdsGet(src, p + 24)
+    rects[i + 4] = gdsGet(src, p + 28)
+    rects[i + 5] = gdsGet(src, p + 40)
+    if !gdsValid(rects, i)
+      return buffer(0, 0)
+    end
+    if gdsGet(src, p + 32) != rects[i + 3] || gdsGet(src, p + 36) != rects[i + 4]
+      return buffer(0, 0)
+    end
+    if gdsGet(src, p + 44) != rects[i + 2] || gdsGet(src, p + 48) != rects[i + 5]
+      return buffer(0, 0)
+    end
+    if gdsGet(src, p + 52) != rects[i + 2] || gdsGet(src, p + 56) != rects[i + 3]
+      return buffer(0, 0)
+    end
+  end
+  return rects
+end

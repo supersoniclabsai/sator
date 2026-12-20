@@ -1,6 +1,8 @@
 //! Synthesize the Verilog bytes checked by TENET. Read the resulting
 //! netlist back from disk before comparing it to the original circuit.
 //! Neither an HDL path nor a synthesis script is supplied by the source.
+//! Defer device library elaboration until hierarchy selects the used cells.
+//! The unused SPRAM model has a 16,384-iteration initialization loop.
 use super::{fs, Command, Result, Stage};
 use crate::cli::write_file;
 
@@ -21,7 +23,7 @@ read_verilog input.v
 synth_ice40 -top st_{entry}
 write_verilog -noattr gates.v
 design -reset
-read_verilog -DNO_ICE40_DEFAULT_ASSIGNMENTS +/ice40/cells_sim.v
+read_verilog -defer -DNO_ICE40_DEFAULT_ASSIGNMENTS +/ice40/cells_sim.v
 read_verilog gates.v
 prep -top st_{entry} -flatten
 check -assert
@@ -83,6 +85,10 @@ mod tests {
         }
         let s = script("f_2").unwrap();
         assert!(s.contains("synth_ice40 -top st_f_2"));
+        assert!(
+            s.contains("read_verilog -defer -DNO_ICE40_DEFAULT_ASSIGNMENTS +/ice40/cells_sim.v")
+        );
+        assert!(s.contains("read_verilog gates.v\nprep -top st_f_2 -flatten"));
         assert!(s.contains("sat -verify -prove trigger 0"));
     }
 }

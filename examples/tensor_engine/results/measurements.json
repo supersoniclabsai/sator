@@ -1,0 +1,498 @@
+[
+  {
+    "mask": 0,
+    "cycles": 1,
+    "runs": [
+      {
+        "seed": 1,
+        "khz": 71679,
+        "cells": 3019,
+        "dffs": 786,
+        "bitstream_sha256": "f4fa0e496b91121b1e22fcd5f4fb7cdaa668b134b93be3f2767753e0d55f00fc"
+      },
+      {
+        "seed": 2,
+        "khz": 72004,
+        "cells": 3019,
+        "dffs": 786,
+        "bitstream_sha256": "38bcc57ea9bdcd8a925950a42889f8bbac5eb6a9dae2c1282fdddce8f2efb3b2"
+      },
+      {
+        "seed": 3,
+        "khz": 70028,
+        "cells": 3019,
+        "dffs": 786,
+        "bitstream_sha256": "f87c6479589ad8bc397bf2821572f754bf3f859fd8e9974cc67161daf9424547"
+      }
+    ],
+    "cells": 3019,
+    "khz": 70028,
+    "plan_sha256": "1d0d63ecd02ffbbbaf286d9af1913bc3307318bdc2b78c9ac4b51d63a2eee524",
+    "rtl_sha256": "f990e0927c02a98dc680904f7a678ffc1d8263776a05a7fddefa66ff69433f4b"
+  },
+  {
+    "mask": 1,
+    "cycles": 2,
+    "runs": [
+      {
+        "seed": 1,
+        "khz": 108885,
+        "cells": 3110,
+        "dffs": 1267,
+        "bitstream_sha256": "200ff602c9fa16db7716cf2556452cfe695e523751471d37a319c7ed9eff7d64"
+      },
+      {
+        "seed": 2,
+        "khz": 106769,
+        "cells": 3110,
+        "dffs": 1267,
+        "bitstream_sha256": "891a1869a4998cf6b66acf7ec3847bc217815ac0e801b0c540836663b97218d5"
+      },
+      {
+        "seed": 3,
+        "khz": 105507,
+        "cells": 3110,
+        "dffs": 1267,
+        "bitstream_sha256": "6b912e6bfb7102e20a226d912821a4003036836a1c277e9f043c42f472a91ef0"
+      }
+    ],
+    "cells": 3110,
+    "khz": 105507,
+    "plan_sha256": "50eefc28516771dd3df7269c649c538cb246252b16db6108b1e37bdde6dcdd13",
+    "rtl_sha256": "f438e463795729965758c9412bb0ed843286e3aa3386155b711f4c94e8a6625c"
+  },
+  {
+    "mask": 2,
+    "cycles": 2,
+    "runs": [
+      {
+        "seed": 1,
+        "khz": 116238,
+        "cells": 2940,
+        "dffs": 1107,
+        "bitstream_sha256": "9dd7983c6acc24dbe643311bced474f6a43dd8db7acef8138ff0af1c08e6827b"
+      },
+      {
+        "seed": 2,
+        "khz": 110975,
+        "cells": 2940,
+        "dffs": 1107,
+        "bitstream_sha256": "c23090054b97e1a7eb20b08c914fa995c733a0c2fc1cd63df70197b5b79ece65"
+      },
+      {
+        "seed": 3,
+        "khz": 114012,
+        "cells": 2940,
+        "dffs": 1107,
+        "bitstream_sha256": "066bd8f27e2e69d275796c241c9b1a9d112ea6e13c74bb2d08c8252e77ca9a58"
+      }
+    ],
+    "cells": 2940,
+    "khz": 110975,
+    "plan_sha256": "83e73bf0b09a65a56d0c8f89e3143454c8f1e36bf8faa37c45522cb0238304c7",
+    "rtl_sha256": "c0fbbfdc46c890caddf34559cf1884b3262d379204de4449abdd05b8fe9fb9f7"
+  },
+  {
+    "mask": 3,
+    "cycles": 3,
+    "runs": [
+      {
+        "seed": 1,
+        "khz": 126871,
+        "cells": 3101,
+        "dffs": 1588,
+        "bitstream_sha256": "be1ef18dcc9b0501c8c6e3d6efa0b27d4b7595b98437ef2b250acda7f2d024e3"
+      },
+      {
+        "seed": 2,
+        "khz": 122729,
+        "cells": 3101,
+        "dffs": 1588,
+        "bitstream_sha256": "b3703072f1e89612b0b1957039f2abd8b241c54ff90761ba2100ad4e298f3d16"
+      },
+      {
+        "seed": 3,
+        "khz": 117288,
+        "cells": 3101,
+        "dffs": 1588,
+        "bitstream_sha256": "ce3dbe42b997a59796d988f5ea934fbc309bff14f3bd08f4369b4da736047370"
+      }
+    ],
+    "cells": 3101,
+    "khz": 117288,
+    "plan_sha256": "10e6e5f76270c9fa9233494bc08d905fc493789541319a17e7bb7b506862431f",
+    "rtl_sha256": "32a6527bd2b6c821cd10b685fdaa1ec884976afe3dc9bb90412eaf4d478e2af7"
+  },
+  {
+    "mask": 4,
+    "cycles": 2,
+    "runs": [
+      {
+        "seed": 1,
+        "khz": 96786,
+        "cells": 2930,
+        "dffs": 987,
+        "bitstream_sha256": "9e8bd68b5e5f03f9ee2fc1e92cb8327e882a12c70b9a0efbb597a9feb2ddc291"
+      },
+      {
+        "seed": 2,
+        "khz": 91869,
+        "cells": 2930,
+        "dffs": 987,
+        "bitstream_sha256": "2c47a56241bb286dcdeb540dc991320c806c45a5ee6ea51622870c092b85dca3"
+      },
+      {
+        "seed": 3,
+        "khz": 91224,
+        "cells": 2930,
+        "dffs": 987,
+        "bitstream_sha256": "0364dce41009ffe50561c3caac68c56b24a92d66d458923d3649fc4c367b44c9"
+      }
+    ],
+    "cells": 2930,
+    "khz": 91224,
+    "plan_sha256": "8f0e0e739b473c67f2c4e4e373c08f8c687d601d03ffb6f406f35fa1e779f2e8",
+    "rtl_sha256": "87bf26b5a06d9a9658607e90327223200f8728bb6167cb2eaf8f068c4c92e696"
+  },
+  {
+    "mask": 5,
+    "cycles": 3,
+    "runs": [
+      {
+        "seed": 1,
+        "khz": 141442,
+        "cells": 3091,
+        "dffs": 1468,
+        "bitstream_sha256": "4f85b66688b19b56ba462a775d22b2c308b43f4cc5294d7d5d6b0526b1c6d7d6"
+      },
+      {
+        "seed": 2,
+        "khz": 142572,
+        "cells": 3091,
+        "dffs": 1468,
+        "bitstream_sha256": "ebb113817416bd62d749b37cf188d7c98317728ee82f2a90ac0112d908528f06"
+      },
+      {
+        "seed": 3,
+        "khz": 139470,
+        "cells": 3091,
+        "dffs": 1468,
+        "bitstream_sha256": "cfcb9fe90553862ace1a2e5bf92e50384675a0da0107ff9e69404a48c2797bad"
+      }
+    ],
+    "cells": 3091,
+    "khz": 139470,
+    "plan_sha256": "d290e137190722b6336e7d87d6a7b1a699cb740b2b01f81b0ccc1814101e6d0f",
+    "rtl_sha256": "e32553ea3730fe671cdab097cf4e412ea8a5d9092900d3ca86a1b5845f460921"
+  },
+  {
+    "mask": 6,
+    "cycles": 3,
+    "runs": [
+      {
+        "seed": 1,
+        "khz": 119846,
+        "cells": 2931,
+        "dffs": 1308,
+        "bitstream_sha256": "f499925b502e667b17e98c684ccd32944958ec297c95eefd6a6ae456ce1e4eea"
+      },
+      {
+        "seed": 2,
+        "khz": 119545,
+        "cells": 2931,
+        "dffs": 1308,
+        "bitstream_sha256": "ad694674082730a39dd980f9431c26116de8cbb33b8a378b0007c0c205cf977b"
+      },
+      {
+        "seed": 3,
+        "khz": 117744,
+        "cells": 2931,
+        "dffs": 1308,
+        "bitstream_sha256": "ee7d14ef4c86730647f5f5fe450d8da0876a771bf518a9eff3c092873319794d"
+      }
+    ],
+    "cells": 2931,
+    "khz": 117744,
+    "plan_sha256": "cfb46a5fc74542cf008eb2ebc9a8935cb024e649ce2827dc1ab2ffb4ed7b5bca",
+    "rtl_sha256": "9d216f95c09f80fe7daf169d2193e42fd8a4b1287765cb48d9d0c1189717d1be"
+  },
+  {
+    "mask": 7,
+    "cycles": 4,
+    "runs": [
+      {
+        "seed": 1,
+        "khz": 140331,
+        "cells": 3092,
+        "dffs": 1789,
+        "bitstream_sha256": "31ed994633001972d228d70138f881b742b351ab38f211084e67dc4c6e65b9a3"
+      },
+      {
+        "seed": 2,
+        "khz": 148038,
+        "cells": 3092,
+        "dffs": 1789,
+        "bitstream_sha256": "6e220987fddedd5e6831e173f143d9a6dec24ef57cfdc87fc22e3375a9032acf"
+      },
+      {
+        "seed": 3,
+        "khz": 148038,
+        "cells": 3092,
+        "dffs": 1789,
+        "bitstream_sha256": "6728a78dba197caa42547cd837ac47a92e80af28dc6235d337f8aa47b879f576"
+      }
+    ],
+    "cells": 3092,
+    "khz": 140331,
+    "plan_sha256": "c3db39bb6ce77a06e8ce8999877203613f9d2c08d25e6a332b376a88835f83b3",
+    "rtl_sha256": "7585b06539e0404cff292e0fdd15f12a0c699cc81983a89c85ba5cedc18ee1e9"
+  },
+  {
+    "mask": 8,
+    "cycles": 2,
+    "runs": [
+      {
+        "seed": 1,
+        "khz": 78536,
+        "cells": 2910,
+        "dffs": 907,
+        "bitstream_sha256": "89284cc7e4f14e21c9b3438ffb949e036952c8b41f04b11229aa6b5eb068d75a"
+      },
+      {
+        "seed": 2,
+        "khz": 77555,
+        "cells": 2910,
+        "dffs": 907,
+        "bitstream_sha256": "0ec9ebe637e66ecf2e686e20a587b21d4b352d7150b29a0cbd772fd2dbb69e7f"
+      },
+      {
+        "seed": 3,
+        "khz": 78406,
+        "cells": 2910,
+        "dffs": 907,
+        "bitstream_sha256": "47ed1311a1aeb27b73217c707f3aa414d526cc77eac64d6121f7aadc62164a5b"
+      }
+    ],
+    "cells": 2910,
+    "khz": 77555,
+    "plan_sha256": "7b775b0063f2cde4c32c0c594ee789929ed5d8e5373037349a685c9462a5a808",
+    "rtl_sha256": "498dcb6abcb3d00eadd43d86d5b966773bed08fffdef68a8b3a6b608532df918"
+  },
+  {
+    "mask": 9,
+    "cycles": 3,
+    "runs": [
+      {
+        "seed": 1,
+        "khz": 123258,
+        "cells": 3031,
+        "dffs": 1388,
+        "bitstream_sha256": "024243e7f78e47ccfa21d32f3d50cb7f2381314a5a030b3f45b19d5f054edd09"
+      },
+      {
+        "seed": 2,
+        "khz": 125423,
+        "cells": 3031,
+        "dffs": 1388,
+        "bitstream_sha256": "bc014e1172c07d586630aa42b99ca8c98b20339c58f861e6154e251d0c98c36c"
+      },
+      {
+        "seed": 3,
+        "khz": 118455,
+        "cells": 3031,
+        "dffs": 1388,
+        "bitstream_sha256": "7ca509c0d91d5e3bb9202aabf411a07c2f3e6d5e307d63a084630ce3aef8cd75"
+      }
+    ],
+    "cells": 3031,
+    "khz": 118455,
+    "plan_sha256": "a15360ddbd05f54395d6dcbbd58ef5fc61079f04b0b1093101d12de8e2d9f932",
+    "rtl_sha256": "ac1eb04a59f82a05b37c7f120f54581b41fc78f2181d3e6730cb7d48efb476f9"
+  },
+  {
+    "mask": 10,
+    "cycles": 3,
+    "runs": [
+      {
+        "seed": 1,
+        "khz": 115647,
+        "cells": 2931,
+        "dffs": 1228,
+        "bitstream_sha256": "584eb9d4281173bdd36a8b29a34dd3fef5a8f4bd39ab9897ebfa07508de26ac3"
+      },
+      {
+        "seed": 2,
+        "khz": 121758,
+        "cells": 2931,
+        "dffs": 1228,
+        "bitstream_sha256": "3710d03c71961b2566ccbbd0afa6fa032c188545d9d1a171e331bb745a4b1603"
+      },
+      {
+        "seed": 3,
+        "khz": 116238,
+        "cells": 2931,
+        "dffs": 1228,
+        "bitstream_sha256": "41d1fd55be31d1bcad8fa7937694209ca831442439df5f469b42a50c65ec1baa"
+      }
+    ],
+    "cells": 2931,
+    "khz": 115647,
+    "plan_sha256": "bc1a968e1dd9522225902f29d111f8eea67fc7c1152613db13fc32165ca05dc5",
+    "rtl_sha256": "339c45d33d5f7c55cbe36cb9e2ad8f4fa846e6f121e810a6cafc2ce285fed62f"
+  },
+  {
+    "mask": 11,
+    "cycles": 4,
+    "runs": [
+      {
+        "seed": 1,
+        "khz": 141582,
+        "cells": 3092,
+        "dffs": 1709,
+        "bitstream_sha256": "6513d540e3db0b944ecfa53b99983390e545176816447e28ef28648c0581fd8a"
+      },
+      {
+        "seed": 2,
+        "khz": 146821,
+        "cells": 3092,
+        "dffs": 1709,
+        "bitstream_sha256": "5c6f8fcdfd1a4695700e1c3e8ab2892a82ae45154c4e651b0a13eace48fde047"
+      },
+      {
+        "seed": 3,
+        "khz": 146670,
+        "cells": 3092,
+        "dffs": 1709,
+        "bitstream_sha256": "1baca5a4d5ddc9b66b8fcb73fae0885c815e58814a7950c3ed4b879f36e30215"
+      }
+    ],
+    "cells": 3092,
+    "khz": 141582,
+    "plan_sha256": "835fbfba9a69354579eba6bffa6b53a28631324951359ad863de2ab3307c2bed",
+    "rtl_sha256": "2dd5242028476b072b28469e2776d544185aaf737ea08f62f85b506575ccf42d"
+  },
+  {
+    "mask": 12,
+    "cycles": 3,
+    "runs": [
+      {
+        "seed": 1,
+        "khz": 97513,
+        "cells": 2891,
+        "dffs": 1108,
+        "bitstream_sha256": "9a4e9969be2c2af88c1aa7f263a15978dee4e5b267f788ea199379f39e8e87de"
+      },
+      {
+        "seed": 2,
+        "khz": 96786,
+        "cells": 2891,
+        "dffs": 1108,
+        "bitstream_sha256": "d9465168dbfb959ce2ec9caa294f59f27df90c094c1751ff0dbd946beb0ca827"
+      },
+      {
+        "seed": 3,
+        "khz": 94108,
+        "cells": 2891,
+        "dffs": 1108,
+        "bitstream_sha256": "27a131083a739016c411d5478239a117f5b22de89f7786eefad743aba1e304f0"
+      }
+    ],
+    "cells": 2891,
+    "khz": 94108,
+    "plan_sha256": "eb7ab9b60976f90ddc567e704440fe6ba104e51a5483bc800f9d51515598c413",
+    "rtl_sha256": "582e469215a96db7e5300c27e552ca91f2d7b25598471d6288501f7076a54131"
+  },
+  {
+    "mask": 13,
+    "cycles": 4,
+    "runs": [
+      {
+        "seed": 1,
+        "khz": 149276,
+        "cells": 3052,
+        "dffs": 1589,
+        "bitstream_sha256": "44dd671b808ea95f086dbb715123ae67970785b7207834549df0aa20dbdf7598"
+      },
+      {
+        "seed": 2,
+        "khz": 146821,
+        "cells": 3052,
+        "dffs": 1589,
+        "bitstream_sha256": "5842391b506c287a1bfebc2ff0782cfba1db3fc54996baf641155356be660b60"
+      },
+      {
+        "seed": 3,
+        "khz": 148192,
+        "cells": 3052,
+        "dffs": 1589,
+        "bitstream_sha256": "2b7771c27475d374d412c598045ae3f84435b089cfd1575ca0e6e724f319c8c6"
+      }
+    ],
+    "cells": 3052,
+    "khz": 146821,
+    "plan_sha256": "7b2bf913ccd10c6ba0e27f3ead9365ed45e133dd869337a5c048e2c6fb8f4867",
+    "rtl_sha256": "1a3e3770c6af973703c24f3f547cd0016f7401a88a719790279faf95d0a8eab4"
+  },
+  {
+    "mask": 14,
+    "cycles": 4,
+    "runs": [
+      {
+        "seed": 1,
+        "khz": 122835,
+        "cells": 2892,
+        "dffs": 1429,
+        "bitstream_sha256": "c2124ec82222686e7a009cb7e3842902eb3538a622e4cdab1d07e2681eccfaea"
+      },
+      {
+        "seed": 2,
+        "khz": 121477,
+        "cells": 2892,
+        "dffs": 1429,
+        "bitstream_sha256": "1859cc2464df8cc515dab0bb461938865c1b380f54706c8512a1f3a8ed898c76"
+      },
+      {
+        "seed": 3,
+        "khz": 124548,
+        "cells": 2892,
+        "dffs": 1429,
+        "bitstream_sha256": "2cbe68e2e1a2c50989c6c85bb9fb228fd70f4feea650cb8bfbd0da05a2dce39f"
+      }
+    ],
+    "cells": 2892,
+    "khz": 121477,
+    "plan_sha256": "d954e3c6fc51d54db9d3ccdbfac266cdb66fd46e9b1195f3429cdfa4c73f5100",
+    "rtl_sha256": "45b6db8f3ea626a55ac3042842346564232db6c79ec039c9a6b08c2772199c97"
+  },
+  {
+    "mask": 15,
+    "cycles": 5,
+    "runs": [
+      {
+        "seed": 1,
+        "khz": 148038,
+        "cells": 3054,
+        "dffs": 1910,
+        "bitstream_sha256": "5acbd29e6c996b1932dee80a9db61b547d0842932951d7f85b4a135d39b26d85"
+      },
+      {
+        "seed": 2,
+        "khz": 149276,
+        "cells": 3054,
+        "dffs": 1910,
+        "bitstream_sha256": "61edfb1784a9c60171ccf80bc327bded73c89a2573374a147d3d4477f234ef52"
+      },
+      {
+        "seed": 3,
+        "khz": 144300,
+        "cells": 3054,
+        "dffs": 1910,
+        "bitstream_sha256": "51407f896c7ad3dbc787f72ce3bdea8ca5235d60fdd1b38da3daf14c39b7731f"
+      }
+    ],
+    "cells": 3054,
+    "khz": 144300,
+    "plan_sha256": "f0f41c7730e1895ca0b9fd6773820ec468f03871f0d611448db5a1964691f92d",
+    "rtl_sha256": "3a4a647493353e8b3ee5ecc7cde97605f0517afb490b8664e3f2a3dc3979e653"
+  }
+]

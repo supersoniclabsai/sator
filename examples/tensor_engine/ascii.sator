@@ -1,0 +1,63 @@
+# Packed ASCII words are big endian and hold one to four printable bytes.
+# Use index zero for the current length. Saturating at len(out) rejects the
+# entire result on overflow, even when the first bytes were already valid.
+kernel def wrapByte(out: Mut(U32), value: U32): Unit
+  n = out[0] + 1
+  if n < len(out)
+    out[n] = value
+    out[0] = n
+  else
+    out[0] = len(out)
+  end
+end
+
+kernel def wrapText(out: Mut(U32), text: U32): Unit
+  if text >= 16777216
+    wrapByte(out, text >> 24)
+  end
+  if text >= 65536
+    wrapByte(out, (text >> 16) & 255)
+  end
+  if text >= 256
+    wrapByte(out, (text >> 8) & 255)
+  end
+  if text > 0
+    wrapByte(out, text & 255)
+  end
+end
+
+kernel def wrapPart(out: Mut(U32), a: U32, b: U32, c: U32, d: U32): Unit
+  wrapText(out, a)
+  wrapText(out, b)
+  wrapText(out, c)
+  wrapText(out, d)
+end
+
+kernel def wrapLine(out: Mut(U32), a: U32, b: U32, c: U32, d: U32): Unit
+  wrapPart(out, a, b, c, d)
+  wrapByte(out, 10)
+end
+
+# The largest numeric label is bit 69 of the score bus.
+kernel def wrapNumber(out: Mut(U32), n: U32): Unit
+  if n >= 100
+    out[0] = len(out)
+  else
+    if n >= 10
+      wrapByte(out, "0" + n / 10)
+    end
+    wrapByte(out, "0" + n % 10)
+  end
+end
+
+kernel def wrapFinish(out: Array(U32)): Array(U32)
+  n = out[0]
+  if n >= len(out)
+    return buffer(0, 0)
+  end
+  result = buffer(n, 0)
+  for i in 0...n
+    result[i] = out[i + 1]
+  end
+  return result
+end

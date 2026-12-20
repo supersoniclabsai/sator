@@ -57,10 +57,21 @@ fn dimension(size: &Size, cli: Option<&Function>) -> Result<String> {
                 Ok(format!("a{i}"))
             }
         },
-        Size::Length(_) if cli.is_some() => Err("invalid entry bound".into()),
-        Size::Length(k) => Ok(format!(
-            "u32::try_from(v_{k}.len()).expect(\"dimension overflow\")"
-        )),
+        Size::Length(k) => match cli {
+            None => Ok(format!(
+                "u32::try_from(v_{k}.len()).expect(\"dimension overflow\")"
+            )),
+            Some(entry) => {
+                let i = entry
+                    .params
+                    .iter()
+                    .position(|(name, _)| name == k)
+                    .ok_or("invalid entry bound")?;
+                Ok(format!(
+                    "u32::try_from(a{i}.len()).map_err(|_| \"dimension overflow\")?"
+                ))
+            }
+        },
         Size::Add(a, b) | Size::Mul(a, b) => {
             let op = if matches!(size, Size::Add(..)) {
                 "checked_add"
@@ -555,13 +566,25 @@ fn word_array(ty: &Ty) -> bool {
 
 fn driver(out: &mut String, entry: &Function, id: usize) -> Result<()> {
     let words = word_array(&entry.ret);
+    let file = Ty::Array(Box::new(Ty::U32));
+    let bytes = entry.ret == file && entry.signature.result.is_none();
+    if entry.params.iter().any(|(_, t)| *t == file) {
+        out.push_str(include_str!("file_input.rs"));
+    }
     if words {
         out.push_str(include_str!("words.rs"));
+    }
+    if bytes {
+        out.push_str(include_str!("byte_output.rs"));
     }
     out.push_str(
         "fn run() -> Result<String,&'static str> {\nlet mut input = std::env::args_os().skip(1);\n",
     );
-    if words {
+    if bytes {
+        out.push_str(
+            "let mut input = input.peekable();\nlet output = Output::parse(&mut input)?;\n",
+        );
+    } else if words {
         out.push_str("if arg(&mut input)? != \"--raw\" {return Err(\"word array result requires --raw\");}\n");
     }
     for (i, (_, t)) in entry.params.iter().enumerate() {
@@ -574,7 +597,9 @@ fn driver(out: &mut String, entry: &Function, id: usize) -> Result<()> {
             Ty::F64 => "arg(&mut input)?.parse::<f64>().map_err(|_| \"invalid F64\")?",
             Ty::F32 => "arg(&mut input)?.parse::<f32>().map_err(|_| \"invalid F32\")?",
             Ty::Bool => "match arg(&mut input)?.as_str() { \"0\" => false, \"1\" => true, _ => return Err(\"expected 0 or 1\") }",
-            _=>return Err("kernel entry expects scalar parameters".into()),
+            _ if *t == file && entry.signature.params[i].is_none() =>
+                "read_input(input.next().ok_or(\"missing kernel input\")?)?",
+            _=>return Err("kernel entry expects scalar parameters or plain Array(U32) inputs".into()),
         };
         let _ = writeln!(out, "let a{i} = {arg};");
     }
@@ -591,11 +616,24 @@ fn driver(out: &mut String, entry: &Function, id: usize) -> Result<()> {
         );
     }
     out.push_str("if input.next().is_some() {return Err(\"extra kernel input\");}\nlet _=WORKERS.set(workers()?);\n");
-    let args = (0..entry.params.len())
-        .map(|i| format!("a{i}"))
+    let args = entry
+        .params
+        .iter()
+        .enumerate()
+        .map(|(i, (_, t))| {
+            if *t == file {
+                format!("&a{i}")
+            } else {
+                format!("a{i}")
+            }
+        })
         .collect::<Vec<_>>()
         .join(",");
     let _ = writeln!(out, "let v = f{id}({args});");
+    if bytes {
+        out.push_str("output.publish(&v)?;\nOk(String::new())\n}\n");
+        return Ok(());
+    }
     if words {
         out.push_str("write_words(&v, |x| x.to_le_bytes())?;\nOk(String::new())\n}\n");
         return Ok(());
