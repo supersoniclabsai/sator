@@ -43,6 +43,11 @@ def positive(output, expected):
         raise AssertionError(f"expected {expected}, got {output!r}")
 
 
+def opera_inputs(*patterns):
+    return sorted(p.relative_to(ROOT).as_posix() for pattern in patterns
+                  for p in (ROOT / "opera").glob(pattern) if p.is_file())
+
+
 def examples(tmp, exe, target, level):
     def call(*args, **kw):
         return run(exe, *args, isolated=True, **kw)
@@ -213,13 +218,9 @@ def assembly_checks(tmp, exe, seed, source, target, apple):
     run(exe, "bootstrap", "opera/compiler.sator", "--target", "wasm", "-o", recovered, isolated=True)
     identical(seed, recovered)
 
-    def inputs(*patterns):
-        return sorted((p.relative_to(ROOT).as_posix() for pat in patterns
-                       for p in (ROOT/"opera").glob(pat) if p.is_file()), reverse=True)
-
     manifest = "opera/modules"
-    texts = inputs("c/*.c", "swift/*.swift", "runtime/*", "*.v")
-    common, drivers = inputs("*.sator"), inputs("native/*.sator")
+    texts = opera_inputs("c/*.c", "swift/*.swift", "runtime/*", "*.v")[::-1]
+    common, drivers = opera_inputs("*.sator")[::-1], opera_inputs("native/*.sator")[::-1]
     packed = tmp / "packed-native"
     for name, launcher in [("native", [native]), ("wasm", host)]:
         templates = tmp / f"packed-{name}"
