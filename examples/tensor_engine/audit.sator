@@ -1,0 +1,224 @@
+require "chip"
+
+# From the project root, run
+# sator run examples/tensor_engine/audit.sator opera/compiler.sator opera/scalar.sator --entry audit -- --bytes examples/tensor_engine/cells.sator
+# For the first failing check, use --entry auditCode without --bytes.
+# CRCs pin the published fixture bytes. The arithmetic, physical and
+# timing checks below also run on the decoded data.
+
+# The two cells use the same input ports but have different specifications.
+# Check the entire output word for each of the 256 and 4096 input pairs.
+kernel def auditCell(rtl: Array(U32), leaf: Bool): Bool
+  ir = rtlParse(rtl)
+  if len(ir) == 0 || ir[0] != select(leaf, 67, 9) || ir[1] != ir[0] - 1
+    return false
+  end
+  gates = synthesize(rtl)
+  if !rtlCellLinks(gates, select(leaf, 4, 6))
+    return false
+  end
+  states = buffer(len(gates) / 3, 0)
+  n = select(leaf, 16, 64)
+  for a in 0...n
+    for b in 0...n
+      expected = a + b
+      if leaf
+        mask = a ^ b
+        expected = 4 - (mask & 1) - ((mask >> 1) & 1) - ((mask >> 2) & 1) - (mask >> 3)
+      end
+      if rtlInterpret(gates, U64(a), U64(b), 32, states) != U64(expected)
+        return false
+      end
+    end
+  end
+  return true
+end
+
+# A missing module terminator must fail parsing. Replacing the addition
+# with XOR must parse, synthesize and then fail the functional check.
+kernel def auditReject(leaf: Array(U32), merge: Array(U32)): Bool
+  short = buffer(len(leaf) - 2, 0)
+  for i in 0...len(short)
+    short[i] = leaf[i]
+  end
+  if len(rtlParse(short)) != 0 || len(synthesize(short)) != 0
+    return false
+  end
+  if len(fromRTL(short, merge, 64, 73, 2000)) != 0
+    return false
+  end
+  wrong = buffer(len(merge), 0)
+  for i in 0...len(merge)
+    wrong[i] = select(merge[i] == "+", "^", merge[i])
+  end
+  gates = synthesize(wrong)
+  if !rtlCellLinks(gates, 6) || rtlValidateCell(gates, false)
+    return false
+  end
+  return len(fromRTL(leaf, wrong, 64, 73, 2000)) == 0
+end
+
+# Visit all 65 scores in increasing order. Start with opposite inputs
+# and flip one new lane at a time, walking all 64 lanes with odd stride.
+kernel def auditScores(net: Array(U32)): Bool
+  if len(net) != 3 * 674 || !rowLinks(net, 16)
+    return false
+  end
+  x = 0xa596c33c6996a55au64
+  w = ~x
+  for i in 0...64
+    if rtlBitEval(net, x, w) != U64(i)
+      return false
+    end
+    w = w ^ (1u64 << ((i * 37) % 64))
+  end
+  return x == w && rtlBitEval(net, x, w) == 64u64
+end
+
+# The timing table holds five words per placement after the chosen ID.
+# Wire lengths are in 20 nm units. Only placement 17 meets 2000 ps.
+kernel def auditTable(table: Array(U32)): Bool
+  if len(table) != 126 || table[0] != 17
+    return false
+  end
+  for i in 0...25
+    p = 1 + 5 * i
+    if (table[p] <= 2000) != (i == 17) || table[p + 3] != 673 || table[p + 4] != 1021
+      return false
+    end
+  end
+  if table[1] != 2576 || table[2] != 1535912 || table[3] != 53
+    return false
+  end
+  best = 1 + 5 * table[0]
+  if table[best] != 1915 || table[best + 1] != 647472 || table[best + 2] != 23
+    return false
+  end
+  csv = chCsv(table, 64, 73, 2000)
+  return dsCrc(csv) == 0x5d87c2a1
+end
+
+# Read the physical edit back from bytes before checking its label.
+# Open and short faults pass geometry. Only the missing via fails DRC.
+kernel def auditFault(net: Array(U32), pos: Array(U32), rects: Array(U32), times: Array(U32), pred: Array(U32), file: Array(U32), rule: U32): Bool
+  edited = chFault(rects, rule, 73)
+  stream = gds_write(edited)
+  observed = gds_read(stream)
+  if len(observed) != 6 * select(rule == 14, 4718, 4716) || !chEqual(edited, observed)
+    return false
+  end
+  if drc(observed) != select(rule == 5, 5, 0) || chRule(net, pos, observed) != rule
+    return false
+  end
+  graph = layoutGraph(net, pos, observed, times, pred, 73, 0, rule, 64)
+  expected = select(rule == 5, 0xf022d6d6, select(rule == 14, 0x57e2c787, 0x125c333a))
+  if dsCrc(graph) != expected
+    return false
+  end
+  repaired = chRepair(net, pos, stream, 2000)
+  again = chRepair(net, pos, repaired, 2000)
+  return chEqual(repaired, file) && chEqual(again, repaired)
+end
+
+kernel def auditLayout(net: Array(U32), table: Array(U32), variant: U32): U32
+  pos = chPlace(net, 73, variant)
+  times = buffer(len(pos), 0)
+  pred = buffer(len(pos), 0)
+  info = buffer(5, 0)
+  rects = chChecked(net, pos, times, pred, info)
+  if len(rects) != 6 * 4717
+    return 20
+  end
+  for j in 0...5
+    if info[j] != table[1 + 5 * variant + j]
+      return 21
+    end
+  end
+  file = gds_write(rects)
+  observed = gds_read(file)
+  if len(file) != 301996 || !chEqual(observed, rects) || chRule(net, pos, observed) != 0
+    return 22
+  end
+  if !chVerifyTime(net, pos, observed, times, pred, info)
+    return 23
+  end
+  graph = layoutGraph(net, pos, observed, times, pred, 73, 1, 0, 64)
+  if dsCrc(graph) != select(variant == 0, 0x1078b97c, 0x2524e07f)
+    return 24
+  end
+  if len(layoutGraph(net, pos, observed, times, pred, 73, 1, 5, 64)) != 0
+    return 25
+  end
+  if variant == 0
+    return 0
+  end
+  stable = chRepair(net, pos, file, 2000)
+  if !chEqual(stable, file) || len(chRepair(net, pos, file, 1914)) != 0
+    return 26
+  end
+  for i in 0...3
+    rule = select(i == 0, 5, 13 + i)
+    if !auditFault(net, pos, rects, times, pred, file, rule)
+      return 30 + rule
+    end
+  end
+  # A damaged timing witness and a malformed file must both be rejected.
+  times[673] = times[673] - 1
+  if chVerifyTime(net, pos, observed, times, pred, info)
+    return 27
+  end
+  file[len(file) - 1] = 1
+  if len(gds_read(file)) != 0 || len(chRepair(net, pos, file, 2000)) != 0
+    return 28
+  end
+  return 0
+end
+
+kernel def auditCode(src: Array(U32)): U32
+  leaf = cellSource(src, true)
+  merge = cellSource(src, false)
+  if len(leaf) != 2923 || len(merge) != 407
+    return 1
+  end
+  if !auditCell(leaf, true) || !auditCell(merge, false)
+    return 2
+  end
+  if !auditReject(leaf, merge)
+    return 3
+  end
+  net = compose(leaf, merge, 16)
+  if !auditScores(net)
+    return 10
+  end
+  table = chSearch(net, 73, 2000)
+  if !auditTable(table)
+    return 11
+  end
+  tight = chSearch(net, 73, 1915)
+  if !chEqual(tight, table) || len(fromRTL(leaf, merge, 64, 73, 1914)) != 0
+    return 12
+  end
+  base = auditLayout(net, table, 0)
+  if base != 0
+    return base
+  end
+  best = auditLayout(net, table, table[0])
+  if best != 0
+    return best
+  end
+  # The public entry must also emit the entire deterministic ZIP.
+  archive = main(src)
+  if len(archive) != 20984291 || dsCrc(archive) != 0xe168a822
+    return 50
+  end
+  return 0
+end
+
+kernel def audit(src: Array(U32)): Array(U32)
+  if auditCode(src) != 0
+    return buffer(0, 0)
+  end
+  out = buffer(6, 0)
+  wrapLine(out, "PASS", 0, 0, 0)
+  return wrapFinish(out)
+end
