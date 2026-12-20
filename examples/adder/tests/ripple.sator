@@ -1,0 +1,3 @@
+test "carry into bit four" do
+  ripple(15, 1, 0) == 16
+end

@@ -1,0 +1,4 @@
+test "ordinary sum" do
+  soma_saturada(40, 2) == 42
+  main() == 42
+end

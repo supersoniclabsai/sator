@@ -2,7 +2,7 @@
 
 SATOR is an experimental language for software and digital circuits. A pure function can produce a native executable, a WebAssembly module and combinational Verilog. You can specify a law separately and ask TENET to check it with Lean.
 
-[Quick start](#quick-start) · [CPU benchmarks](#cpu-benchmarks) · [GPU benchmarks](#gpu-benchmarks) · [Interaction nets](#interaction-nets) · [Parallel recursion](#parallel-recursion) · [Bit masks](#bit-masks-and-comparisons) · [Proofs and circuits](#proofs-and-circuits) · [CPU and GPU kernels](#parallel-kernels) · [Dependent types](#dependent-types) · [Tensors](#tensors) · [Services and libraries](#services-and-libraries) · [Research](research/README.md)
+[Quick start](#quick-start) · [Tests and packages](#tests-and-packages) · [CPU benchmarks](#cpu-benchmarks) · [GPU benchmarks](#gpu-benchmarks) · [Interaction nets](#interaction-nets) · [Parallel recursion](#parallel-recursion) · [Bit masks](#bit-masks-and-comparisons) · [Proofs and circuits](#proofs-and-circuits) · [CPU and GPU kernels](#parallel-kernels) · [Dependent types](#dependent-types) · [Tensors](#tensors) · [Services and libraries](#services-and-libraries) · [Research](research/README.md)
 
 ## Quick start
 
@@ -13,6 +13,7 @@ git clone https://github.com/supersoniclabsai/sator.git
 cd sator
 cargo install --path . --locked
 opera check
+sator test
 sator run
 opera build
 ```
@@ -29,9 +30,83 @@ opera build
 
 A [standalone subset of OPERA](opera/README.md) can compile its own SATOR source to WebAssembly. Run `python3 tools/seed.py opera/compiler.sator -o compiler.wasm` with Lean 4.36.0 to build and check the first generation without Rust. Check that the compiler reproduces itself in Lean with `tenet verify opera/compiler.sator --self-host --wasm compiler.wasm`. Subsequent generations need only Node and the SATOR source. The [single-module compiler](opera/README.md#one-compiler-module-for-three-wasm-targets) can also emit linked scalar and binary64 Wasm without loading separate compiler stages. Python and Lean alone can [build and replay mutable kernels](opera/README.md#replay-a-mutable-kernel) and build [scalar and binary64 Wasm applications](opera/README.md#compiling-applications-directly-from-source) and Linux x86-64 executables for [scalar](opera/README.md#linux-x86-64-executables) and [binary64](opera/README.md#binary64-linux-x86-64) programs.
 
-Create a local package with `arepo new demo`. Run `arepo list demo` to see its resolved sources, then `arepo check demo` and `arepo build demo`. AREPO resolves local `require` declarations inside the package root. There is no remote registry yet.
+Create a package with `sator new demo`, run its unit tests with `sator test demo` and install its command with `sator install --path demo`. [AREPO](#tests-and-packages) handles these commands through either `sator` or `arepo`.
 
 On macOS, OPERA compiles ordinary scalar executables through Clang. For a verified executable choose `--target linux-x64` or `--target windows-x64`. The macOS toolchain falls outside the native proof.
+
+## Tests and packages
+
+Start in an empty directory. The library template defines `twice` and the application template includes a passing test. Use `sator init` to adopt an existing directory with `src/main.sator` or `main.sator`. Use `init --lib` for `src/lib.sator` or `lib.sator`.
+
+```sh
+sator new math --lib
+sator test math
+sator new answer
+cd answer
+sator add ../math
+sator tree
+```
+
+In `main.sator`, call the imported function.
+
+```ruby
+def main() : U32
+  twice(21)
+end
+```
+
+Add these cases to `tests/main.sator`. Each line calls one entry with concrete inputs. The second case checks that doubling a word wraps at 2³².
+
+```ruby
+test "double a word" do
+  twice(21) == 42
+  twice(0) == 0
+end
+
+test "wrap at the word boundary" do
+  twice(2147483648) == 0
+end
+```
+
+```sh
+sator check
+sator test --list
+sator test --filter wrap
+sator test
+sator run
+sator build
+```
+
+`sator test` reads `tests/*.sator` and files such as `math_test.sator` beside a loaded local `math.sator`. For a single file, run `sator test math.sator`. Use decimal arguments, `true` or `false`, and brackets for a row of values such as `relu_layer([-1, 2]) == [0, 2]`. Tests use the same entry drivers, net limits and proof settings as `sator run`. A failure identifies the test, source line and call. An empty selection fails too. Use `--fail-fast` to stop after the first failed test.
+
+Examples exercise specific inputs. To check a universal property, write a `law` and use TENET. Try [the adder test](examples/adder/tests/ripple.sator) with `sator test examples/adder` from the compiler checkout after [installing Lean](#proofs-and-circuits).
+
+### Reusing source packages
+
+`sator add` copies the resolved library sources into `vendor/` and records the name, exact version and SHA-256 checksum in `sator.sator`. Commit both. Builds work offline after the original library moves. Run `sator add ../math` again to update the snapshot, or `sator remove math` to drop the direct dependency. To edit a different project, pass `--project DIR`. Definitions share SATOR's existing namespace. Use `require "math"` for files that already belong to the project.
+
+### Installing commands
+
+From the `answer` directory, install the host executable into a private prefix.
+
+```sh
+sator install --path . --root ../tools
+sator install --list --root ../tools
+```
+
+Run `../tools/bin/answer` on Linux or macOS, or `..\tools\bin\answer.exe` on Windows. It prints **42**. Remove it with `sator uninstall answer --root ../tools`. Without `--root`, the install directory is `$SATOR_HOME/bin` or `~/.sator/bin`. Add that directory to your `PATH` to call installed commands by name.
+
+An installation checks all requested products and publishes only the host binary. Use `--force` to replace a previously installed, unmodified command. Installation and uninstall refuse to overwrite or delete an edited command. Use `sator clean` to remove the current project's unchanged build outputs.
+
+| Task | Command |
+| --- | --- |
+| Inspect resolved modules | `sator list` |
+| Inspect dependencies, including shared packages marked `(*)` | `sator tree` |
+| Read paths, checksums, proof settings and planned outputs as JSON | `sator metadata` |
+| Get a JSON report and a failing exit code on test failures | `sator test --json` |
+| Review syntax and options | `sator help test` and `sator help packages` |
+
+See [package resolution and test semantics](research/packages.md) for limits and failure behavior.
 
 ## CPU benchmarks
 
@@ -349,6 +424,7 @@ ensures xs[dst].x == old(xs[dst].x) + amount
 ```sh
 tenet prove examples/transfer.sator
 sator run examples/transfer.sator -- 2 10,0,20,1 0 1 3
+sator test examples/transfer.sator
 ```
 
 The two rows start at `(10, 0)` and `(20, 1)`. The program prints **`7,0,23,1`**. Before running or building a checked procedure, TENET asks Lean to prove the postconditions and show that every other field keeps its original value. Arithmetic on the `x` fields wraps at 64 bits. [shift.sator](examples/shift.sator) also reads a `Vec(U64, n)` and updates nested fields across all rows.
