@@ -19,6 +19,8 @@ mod thread_tests;
 
 fn ty(t: &Ty) -> String {
     match t {
+        Ty::File => "&std::sync::Mutex<std::fs::File>".into(),
+        Ty::U8 => "u8".into(),
         Ty::Bool => "bool".into(),
         Ty::U32 => "u32".into(),
         Ty::U64 => "u64".into(),
@@ -141,7 +143,10 @@ fn binary(op: &str, a: &Expr, x: String, y: String) -> String {
 
 fn builtin(name: &str, t: &Ty, args: &[String]) -> String {
     match (name, args) {
-        ("U32" | "F32" | "U64" | "F64" | "I32" | "I64", [v]) => format!("(({v}) as {})", ty(t)),
+        ("File.read_at", [f, off, n]) => format!("read_window({f}, u64::from({off}), {n})"),
+        ("U8" | "U32" | "F32" | "U64" | "F64" | "I32" | "I64", [v]) => {
+            format!("(({v}) as {})", ty(t))
+        }
         ("bits64", [v]) => format!("bits64({v})"),
         ("as_double", [v]) => format!("f64::from_bits({v})"),
         ("pack", _) => format!("({})", args.join(",")),
@@ -557,22 +562,30 @@ impl Module {
             out.push_str("}\n");
         }
         emitter.emit_packed(&mut out)?;
+        if self.functions[id].params.iter().any(|(_, t)| byte_input(t))
+            || self
+                .functions
+                .iter()
+                .any(|f| f.params.iter().any(|(_, t)| *t == Ty::File))
+        {
+            out.push_str(include_str!("file_input.rs"));
+        }
         driver(&mut out, &self.functions[id], id)?;
         Ok(emitter.order_workers(out, bodies))
     }
 }
 
+fn byte_input(ty: &Ty) -> bool {
+    matches!(ty, Ty::Array(t) if matches!(t.as_ref(), Ty::U8 | Ty::U32))
+}
+
 fn word_array(ty: &Ty) -> bool {
-    matches!(ty, Ty::Array(t) if matches!(t.as_ref(), Ty::U32 | Ty::U64 | Ty::I32 | Ty::I64))
+    matches!(ty, Ty::Array(t) if matches!(t.as_ref(), Ty::U8 | Ty::U32 | Ty::U64 | Ty::I32 | Ty::I64))
 }
 
 fn driver(out: &mut String, entry: &Function, id: usize) -> Result<()> {
     let words = word_array(&entry.ret);
-    let file = Ty::Array(Box::new(Ty::U32));
-    let bytes = entry.ret == file && entry.signature.result.is_none();
-    if entry.params.iter().any(|(_, t)| *t == file) {
-        out.push_str(include_str!("file_input.rs"));
-    }
+    let bytes = byte_input(&entry.ret) && entry.signature.result.is_none();
     if words {
         out.push_str(include_str!("words.rs"));
     }
@@ -591,6 +604,8 @@ fn driver(out: &mut String, entry: &Function, id: usize) -> Result<()> {
     }
     for (i, (_, t)) in entry.params.iter().enumerate() {
         let arg=match t{
+            Ty::File => "std::sync::Mutex::new(open_input(input.next().ok_or(\"missing kernel input\")?)?)",
+            Ty::U8 => "arg(&mut input)?.parse::<u8>().map_err(|_| \"invalid U8\")?",
             Ty::U32 => "arg(&mut input)?.parse::<u32>().map_err(|_| \"invalid U32\")?",
             Ty::U64 => "arg(&mut input)?.parse::<u64>().map_err(|_| \"invalid U64\")?",
             Ty::I32 => "arg(&mut input)?.parse::<i32>().map_err(|_| \"invalid I32\")?",
@@ -599,9 +614,9 @@ fn driver(out: &mut String, entry: &Function, id: usize) -> Result<()> {
             Ty::F64 => "arg(&mut input)?.parse::<f64>().map_err(|_| \"invalid F64\")?",
             Ty::F32 => "arg(&mut input)?.parse::<f32>().map_err(|_| \"invalid F32\")?",
             Ty::Bool => "match arg(&mut input)?.as_str() { \"0\" => false, \"1\" => true, _ => return Err(\"expected 0 or 1\") }",
-            _ if *t == file && entry.signature.params[i].is_none() =>
+            _ if byte_input(t) && entry.signature.params[i].is_none() =>
                 "read_input(input.next().ok_or(\"missing kernel input\")?)?",
-            _=>return Err("kernel entry expects scalar parameters or plain Array(U32) inputs".into()),
+            _=>return Err("kernel entry expects scalar parameters, File, plain Array(U32) or Array(U8) inputs".into()),
         };
         let _ = writeln!(out, "let a{i} = {arg};");
     }
@@ -623,7 +638,7 @@ fn driver(out: &mut String, entry: &Function, id: usize) -> Result<()> {
         .iter()
         .enumerate()
         .map(|(i, (_, t))| {
-            if *t == file {
+            if *t == Ty::File || byte_input(t) {
                 format!("&a{i}")
             } else {
                 format!("a{i}")
@@ -633,7 +648,7 @@ fn driver(out: &mut String, entry: &Function, id: usize) -> Result<()> {
         .join(",");
     let _ = writeln!(out, "let v = f{id}({args});");
     if bytes {
-        out.push_str("output.publish(&v)?;\nOk(String::new())\n}\n");
+        out.push_str("output.publish(&v, |x| x.to_le_bytes())?;\nOk(String::new())\n}\n");
         return Ok(());
     }
     if words {
@@ -641,7 +656,9 @@ fn driver(out: &mut String, entry: &Function, id: usize) -> Result<()> {
         return Ok(());
     }
     let rhs = match entry.ret {
-        Ty::U32 | Ty::U64 | Ty::I32 | Ty::I64 | Ty::Nat | Ty::F32 | Ty::F64 => "v.to_string()",
+        Ty::U8 | Ty::U32 | Ty::U64 | Ty::I32 | Ty::I64 | Ty::Nat | Ty::F32 | Ty::F64 => {
+            "v.to_string()"
+        }
         Ty::Bool => "(v as u32).to_string()",
         _ => {
             return Err(

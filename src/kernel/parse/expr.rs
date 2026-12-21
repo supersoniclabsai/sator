@@ -170,6 +170,18 @@ impl<'a> Parser<'a, '_> {
                 self.make(token.pos, Ty::U32, Node::Word(word))
             }
             _ if text.starts_with(|c: char| c.is_ascii_digit()) => self.literal(token, false),
+            "File" => {
+                self.input.require(".")?;
+                self.input.require("read_at")?;
+                self.input.require("(")?;
+                self.builtin(
+                    Token {
+                        text: "File.read_at",
+                        ..token
+                    },
+                    depth + 1,
+                )
+            }
             _ if (token.is_name() || builtin(text)) && self.input.take("(") => match text {
                 "par_map" | "par_sum" => self.parallel(token, depth + 1),
                 _ if builtin(text) => self.builtin(token, depth + 1),
@@ -386,7 +398,13 @@ impl<'a> Parser<'a, '_> {
             _ => {}
         }
         let ty = match (token.text, args.as_slice()) {
-            ("U32", [v]) if numeric(&v.ty) => Ty::U32,
+            ("File.read_at", [f, off, n])
+                if f.ty == Ty::File && matches!(off.ty, Ty::U32 | Ty::U64) && n.ty == Ty::U32 =>
+            {
+                Ty::Array(Box::new(Ty::U8))
+            }
+            ("U8", [v]) if matches!(v.ty, Ty::U8 | Ty::U32) => Ty::U8,
+            ("U32", [v]) if numeric(&v.ty) || v.ty == Ty::U8 => Ty::U32,
             ("U64", [v]) if numeric(&v.ty) => Ty::U64,
             ("I32", [v]) if numeric(&v.ty) => Ty::I32,
             ("I64", [v]) if numeric(&v.ty) => Ty::I64,

@@ -17,6 +17,8 @@ pub use parse::parse;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Ty {
+    File,
+    U8,
     U32,
     U64,
     I32,
