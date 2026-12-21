@@ -10,6 +10,9 @@ AREPO · SATOR package manager
   arepo new NAME [--lib]
   arepo init [directory] [--name NAME] [--lib]
   arepo add [--path] DIR [--project DIR]
+  arepo add --github OWNER/REPO@TAG [--project DIR]
+  arepo publish --github OWNER/REPO [--project DIR] [--dry-run] [--index DIR]
+  arepo add NAME@VERSION --index DIR [--project DIR]
   arepo remove NAME [--project DIR]
   arepo tree [directory]
   arepo list [directory]
@@ -22,7 +25,7 @@ AREPO · SATOR package manager
   arepo install --list [--root DIR]
   arepo uninstall NAME [--root DIR]
 
-Use add to snapshot local dependencies into vendor/ and pin them in sator.sator.
+Use add to snapshot local or GitHub dependencies into vendor/ and pin them in sator.sator.
 Use metadata to inspect paths, pins, proof settings and planned outputs as JSON.
 Commands go under ROOT/bin. ROOT defaults to SATOR_HOME or ~/.sator.
 These project commands are also available through sator. See arepo help test.";
@@ -37,13 +40,13 @@ pub(in crate::cli) fn dispatch(command: &str, args: &[String]) -> Option<Result<
         match topic {
             "test" => return Some(Ok(testing::HELP.into())),
             "packages" | "new" | "init" | "list" | "install" | "uninstall" | "clean" | "add"
-            | "remove" | "tree" | "metadata" => return Some(Ok(HELP.into())),
+            | "publish" | "remove" | "tree" | "metadata" => return Some(Ok(HELP.into())),
             _ => {}
         }
     }
     match command {
         "new" | "init" | "list" | "install" | "uninstall" | "clean" | "add" | "remove" | "tree"
-        | "metadata" => Some(package(command, args)),
+        | "publish" | "metadata" => Some(package(command, args)),
         _ => None,
     }
 }
@@ -51,6 +54,9 @@ pub(in crate::cli) fn dispatch(command: &str, args: &[String]) -> Option<Result<
 fn package(command: &str, args: &[String]) -> Result<String> {
     let mut path = None;
     let mut name = None;
+    let mut index = None;
+    let mut dry_run = false;
+    let mut github = false;
     let mut library = false;
     let mut root = None;
     let mut project = None;
@@ -67,10 +73,18 @@ fn package(command: &str, args: &[String]) -> Result<String> {
             "--name" if command == "init" && name.is_none() => {
                 name = Some(value(args.next(), arg)?);
             }
+            "--index" if matches!(command, "add" | "publish") && index.is_none() => {
+                index = Some(Path::new(value(args.next(), arg)?))
+            }
+            "--dry-run" if command == "publish" && !dry_run => dry_run = true,
+            "--github" if matches!(command, "add" | "publish") && path.is_none() => {
+                github = true;
+                path = Some(value(args.next(), arg)?);
+            }
             "--path" if matches!(command, "install" | "add") && path.is_none() => {
                 path = Some(value(args.next(), arg)?)
             }
-            "--project" if matches!(command, "add" | "remove") && project.is_none() => {
+            "--project" if matches!(command, "add" | "remove" | "publish") && project.is_none() => {
                 project = Some(value(args.next(), arg)?)
             }
             "--root" if matches!(command, "install" | "uninstall") && root.is_none() => {
@@ -93,6 +107,22 @@ fn package(command: &str, args: &[String]) -> Result<String> {
             Ok(report)
         }
         "init" => init(Path::new(path.unwrap_or(".")), name, library),
+        "publish" if github => super::github::release(
+            Path::new(project.unwrap_or(".")),
+            path.unwrap(),
+            dry_run,
+            index,
+        ),
+        "publish" => Err("expected --github OWNER/REPO".into()),
+        "add" if github && index.is_some() => Err("choose --github or --index".into()),
+        "add" if index.is_some() => super::github::indexed(
+            Path::new(project.unwrap_or(".")),
+            index.unwrap(),
+            path.ok_or("expected NAME@VERSION")?,
+        ),
+        "add" if github => {
+            super::github::add(Path::new(project.unwrap_or(".")), path.unwrap(), None)
+        }
         "add" | "remove" => dependencies::edit(
             Path::new(project.unwrap_or(".")),
             command == "add",

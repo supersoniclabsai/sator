@@ -14,7 +14,7 @@ Each assertion has the form `entry(arguments) == expected`. Use zero or more com
 
 ## Source dependencies
 
-Add an explicitly selected local project by value. A package identity is a portable name, a numeric version and a SHA-256 digest of the snapshot. Record the exact identity in the manifest alongside local requires. Keep reachable source snapshots inside the consuming project under `vendor/`. This makes a checkout self-contained. Moving or editing the original project has no effect. Ordinary commands never read an external package directory, fetch a URL, resolve a version range or execute an installation hook.
+Add a local project or a GitHub checkout by value. The explicit `add --github OWNER/REPO@TAG` command fetches the specified tag into a temporary directory and uses the same snapshot resolver. A package identity is a portable name, a numeric version and a SHA-256 digest of the snapshot. Record the exact identity in the manifest alongside local requires. Keep reachable source snapshots inside the consuming project under `vendor/`. This makes a checkout self-contained. Moving or editing the original project has no effect. Ordinary commands never read an external package directory, fetch a URL, resolve a version range or execute an installation hook.
 
 Snapshot the source closure in resolver order with local headers removed. Keep the package's own dependency pins. Never import a dependency's build instructions. Reject packages with native links or separate verification requirements that would be lost in this transformation. Load each name once, accept a shared dependency only for the same identity, and reject cycles, name conflicts, missing files, changed bytes and paths outside the root. Apply the existing size, module and depth limits. All definitions enter SATOR's ordinary shared namespace. Check the resulting program under the consumer's own settings.
 
@@ -35,3 +35,24 @@ Project creation uses exclusive writes. Initialization of an existing directory 
 Expose the resolved inputs, package pins, test files and planned output names as JSON for editors and build systems. This is a projection of the build plan without compilation, proof checking or publication. An unresolved input is an error. Keep machine-readable test results in the same order as the text report, retain a location and diagnostic on failure and use the same success condition. Distinguish discovery from execution and unexecuted tests from passes.
 
 `sator metadata` and `sator test --json` emit a single object with `format_version` equal to 1. Metadata lists local sources and test paths, direct dependency names, the resolved packages and build settings. A null entry means the manifest leaves entry selection to the driver. Test reports contain a `tests` array with name, file, declaration line, status and optional error text. Status is `listed` for discovery and `ok`, `failed` or `skipped` for execution. Execution also returns counts under `summary`. A failed assertion produces the report on standard output and an unsuccessful exit status. Project errors, invalid suites and empty selections fail before a report can be produced.
+
+## AREPO v1 index and mirrors
+
+A registry is a directory that can be shared as a Git repository. Clone or update a trusted index separately. Pass its root with `--index DIR`. There is no default registry, automatic fallback or version negotiation. Each registry controls its own namespace. Maintainers should verify publisher ownership and review new entries. Treat accepted versions as immutable.
+
+Store one UTF-8 JSON object per release at `v1/<lowercase-name>/<major.minor.patch>.json` (maximum 16 KiB). All six fields are required strings. No extra fields are accepted. For example, the following illustrates the layout with placeholder hashes.
+
+```json
+{
+  "name": "math",
+  "version": "0.1.0",
+  "github": "example/math",
+  "tag": "v0.1.0",
+  "commit": "0123456789abcdef0123456789abcdef01234567",
+  "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+}
+```
+
+Use the exact manifest name for installation. The tag is the literal prefix `v` followed by the package version. The commit is the full Git object ID after peeling the tag. The lowercase SHA-256 covers the normalized AREPO source snapshot described above. Generate entries with `publish --github OWNER/REPO --index DIR`. The tag push precedes local entry creation. If writing fails, correct the directory and retry from the same commit. Index submission is separate.
+
+A mirror serves Git over HTTPS at `$SATOR_GITHUB_MIRROR/OWNER/REPO.git`. Preserve tag names, commits and reachable objects, and support shallow fetches. The setting affects imports only. Indexed imports check all six fields before editing the project. Direct GitHub imports trust the selected server for the initial tag resolution. Keep the index under independent trusted control when using a third-party mirror.

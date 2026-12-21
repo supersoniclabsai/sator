@@ -232,3 +232,168 @@ fn refuse_symbolic_links_in_managed_directories() {
     symlink("../math/lib.sator", t.0.join("tests/sneaky.sator")).unwrap();
     t.run(SATOR, &["test"], false);
 }
+
+#[test]
+fn github_requires_tags_and_builds_offline() {
+    let t = Scratch::new("github");
+    t.run(SATOR, &["new", "demo"], true);
+    t.run(AREPO, &["new", "math", "--lib"], true);
+    let git = |args: &[&str]| {
+        let mut cmd = vec![
+            "-C",
+            "math",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "-c",
+            "commit.gpgsign=false",
+        ];
+        cmd.extend(args);
+        t.run("git", &cmd, true)
+    };
+    git(&["init"]);
+    t.file("math/lib.sator", "def answer():U32\n 42\nend\n");
+    git(&["add", "."]);
+    git(&["commit", "-m", "first"]);
+    git(&["tag", "v1"]);
+    t.file("math/lib.sator", "def answer():U32\n 43\nend\n");
+    git(&["commit", "-am", "second"]);
+    t.file("demo/main.sator", "def main():U32\n answer()\nend\n");
+    let import = |cmd: &str, spec: &str, ok: bool| {
+        let output = std::process::Command::new(cmd)
+            .current_dir(&t.0)
+            .env("GIT_CONFIG_COUNT", "1")
+            .env(
+                "GIT_CONFIG_KEY_0",
+                format!("url.file://{}/math.insteadOf", t.0.display()),
+            )
+            .env("GIT_CONFIG_VALUE_0", "https://github.com/example/math.git")
+            .env("GIT_ALLOW_PROTOCOL", "file")
+            .args(["add", "--github", spec, "--project", "demo"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.success(),
+            ok,
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    import(SATOR, "example/math@v1", true);
+    assert_eq!(t.run(SATOR, &["run", "demo"], true), b"42\n");
+    git(&["tag", "-a", "v2", "-m", "release"]);
+    git(&["branch", "development"]);
+    let head = String::from_utf8(git(&["rev-parse", "HEAD"])).unwrap();
+    import(AREPO, "example/math@v2", true);
+    let manifest = t.0.join("demo/sator.sator");
+    let pinned = fs::read(&manifest).unwrap();
+    for bad in [
+        "example/math",
+        "example/math@",
+        "example/math@development",
+        &format!("example/math@{}", head.trim()),
+        "example/math@missing",
+        "../math",
+        "example/math@--help",
+        "example/math:other",
+    ] {
+        import(SATOR, bad, false);
+        assert_eq!(fs::read(&manifest).unwrap(), pinned);
+    }
+    fs::rename(t.0.join("math"), t.0.join("gone")).unwrap();
+    assert_eq!(t.run(SATOR, &["run", "demo"], true), b"43\n");
+}
+
+#[test]
+fn publish_and_install_from_mirrored_index() {
+    let t = Scratch::new("registry");
+    t.run(SATOR, &["new", "math", "--lib"], true);
+    t.run(SATOR, &["new", "demo"], true);
+    t.run("git", &["init", "--bare", "remote.git"], true);
+    t.run("git", &["-C", "math", "init"], true);
+    t.run("git", &["-C", "math", "add", "."], true);
+    let commit = || {
+        t.run(
+            "git",
+            &[
+                "-C",
+                "math",
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.org",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-am",
+                "release",
+            ],
+            true,
+        )
+    };
+    commit();
+    let run = |args: &[&str], ok: bool| {
+        let base = if args[0] == "publish" {
+            "https://github.com"
+        } else {
+            "https://mirror.example/git"
+        };
+        let result = std::process::Command::new(SATOR)
+            .current_dir(&t.0)
+            .env("GIT_CONFIG_COUNT", "1")
+            .env(
+                "GIT_CONFIG_KEY_0",
+                format!("url.file://{}/remote.git.insteadOf", t.0.display()),
+            )
+            .env("GIT_CONFIG_VALUE_0", format!("{base}/example/math.git"))
+            .env("GIT_ALLOW_PROTOCOL", "file")
+            .env("SATOR_GITHUB_MIRROR", "https://mirror.example/git")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(
+            result.status.success(),
+            ok,
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    };
+    let mut publish = vec![
+        "publish",
+        "--github",
+        "example/math",
+        "--project",
+        "math",
+        "--index",
+        "catalog",
+        "--dry-run",
+    ];
+    run(&publish, true);
+    assert!(!t.0.join("catalog").exists());
+    assert!(t.run("git", &["-C", "remote.git", "tag"], true).is_empty());
+    publish.pop();
+    run(&publish, true);
+    assert_eq!(
+        t.run("git", &["-C", "remote.git", "tag"], true),
+        b"v0.1.0\n"
+    );
+    let add = [
+        "add",
+        "math@0.1.0",
+        "--index",
+        "catalog",
+        "--project",
+        "demo",
+    ];
+    run(&add, true);
+    let path = t.0.join("catalog/v1/math/0.1.0.json");
+    let mut record: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    record["sha256"] = "0".repeat(64).into();
+    fs::write(path, record.to_string()).unwrap();
+    run(&add, false);
+    t.file("math/lib.sator", "def other():U32\n 1\nend\n");
+    run(&publish[..5], false);
+    commit();
+    run(&publish[..5], false);
+}
