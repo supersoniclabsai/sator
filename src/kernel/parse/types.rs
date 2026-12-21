@@ -31,6 +31,8 @@ pub(super) fn builtin(s: &str) -> bool {
             | "as_float"
             | "abs"
             | "sqrt"
+            | "exp"
+            | "log2"
             | "min"
             | "max"
             | "select"
