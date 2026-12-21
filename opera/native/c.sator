@@ -110,6 +110,7 @@ kernel def c_program(src: Array(U32), p: Array(U32), out: Mut(U32), library: Boo
   if library
     return true
   end
+  c_stdout(out)
   c_arguments(out)
   triple(out, "int ", "main", "(int")
   triple(out, " arg", "c,ch", "ar *")
@@ -179,6 +180,7 @@ kernel def c_source(src: Array(U32), p: Array(U32), code: Array(U32), command: U
     sw_name(out, p[7])
     pair(out, "(h,x", ");}")
     line(out)
+    c_stdout(out)
     c_files(out)
   else
     if !c_program(src, p, out, command == 11)

@@ -1,7 +1,4 @@
-#ifdef _WIN32
-#include <io.h>
-#include <fcntl.h>
-#else
+#ifndef _WIN32
 #include <sys/stat.h>
 #endif
 
@@ -48,9 +45,7 @@ static int op_host(Arena *h, int argc, char **argv) {
     for (W i = 1; i <= size; ++i) if (h->m[p+i] > 255) return 2;
     FILE *out = plan[2] ? fopen(argv[plan[2]], "wbx") : stdout;
     if (!out) return 2;
-#ifdef _WIN32
-    if (out == stdout && _setmode(_fileno(out), _O_BINARY) == -1) return 2;
-#endif
+    if (out == stdout) op_binary_stdout();
     for (W i = 1; i <= size; ++i) {
         if (fputc((int)h->m[p+i], out) == EOF) { fclose(out); return 2; }
     }

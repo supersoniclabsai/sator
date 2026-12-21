@@ -22,6 +22,7 @@ template sw_memory swift/Memory.swift
 template nx_fpu64 fpu64.v
 template nx_rtl64 rtl64.v
 template sw_binary64 swift/Binary64.swift
+template c_stdout c/stdout.c
 template c_arguments c/arguments.c
 template c_memory c/memory.c
 template c_files c/files.c
