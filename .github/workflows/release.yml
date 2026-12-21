@@ -1,0 +1,118 @@
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]*']
+    # Warm the default-branch cache when preparing a release. GitHub ignores
+    # path filters for tag pushes, and tags can restore caches from main.
+    branches: [main]
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - .github/workflows/release.yml
+      - tools/release.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+
+jobs:
+  build:
+    name: Bootstrap ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHON: ${{ matrix.target == 'windows-x64' && 'python' || 'python3' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, target: linux-x64 }
+          - { os: windows-2025, target: windows-x64 }
+          - { os: macos-15, target: macos-arm64 }
+          - { os: macos-15-intel, target: macos-x64 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check release version and identify the toolchain
+        id: build
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          version=$(cargo +stable metadata --locked --no-deps --format-version 1 |
+            "$PYTHON" -c 'import json, sys; sys.stdout.write(json.load(sys.stdin)["packages"][0]["version"])')
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Expected tag v$version to match Cargo.toml"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "rust=$(rustc +stable -Vv | awk '/^commit-hash:/ {print $2}')" >> "$GITHUB_OUTPUT"
+      - name: Cache Cargo downloads and release builds
+        id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target/release
+          key: release-${{ matrix.target }}-${{ steps.build.outputs.rust }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            release-${{ matrix.target }}-${{ steps.build.outputs.rust }}-${{ hashFiles('Cargo.lock') }}-
+            release-${{ matrix.target }}-${{ steps.build.outputs.rust }}-
+      - name: Build all four commands
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo +stable build --locked --release --bins
+      - name: Bootstrap OPERA and test the extracted distribution
+        run: '"$PYTHON" tools/release.py ${{ matrix.target }} ${{ steps.build.outputs.version }}'
+      - name: Build and test the portable compiler once
+        if: matrix.target == 'linux-x64'
+        run: python3 tools/release.py wasm ${{ steps.build.outputs.version }}
+      - name: Upload tested archives
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ matrix.target }}
+          path: target/dist/*
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+      - name: Check all platforms and publish the tagged commit
+        working-directory: dist
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$GITHUB_REF_NAME
+          assets=("sator-$tag-"{linux-x64.tar.gz,macos-arm64.tar.gz,macos-x64.tar.gz,windows-x64.zip,wasm.zip})
+          sha256sum "${assets[@]}" > SHA256SUMS
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$tag" --jq .sha)" != "$GITHUB_SHA" ]]; then
+            echo "::error::Tag no longer points at the tested commit"
+            exit 1
+          fi
+          flags=()
+          if [[ "${tag%%+*}" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "SATOR $tag" --generate-notes \
+            --notes "[Installation and bootstrap instructions]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$tag/RELEASE.md)" \
+            "${flags[@]}" "${assets[@]}" SHA256SUMS

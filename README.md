@@ -8,7 +8,9 @@ SATOR originated at Supersonic Labs, where Júlia Klee conceived the language an
 
 ## Quick start
 
-Start on Linux x86-64, Windows x64 or macOS with Git and a recent stable [Rust toolchain](https://rustup.rs/). Put Cargo's bin directory on your `PATH`. The first build works without Lean or a GPU.
+For prebuilt tools, choose a [release archive](https://github.com/supersoniclabsai/sator/releases) for Linux x86-64, Windows x64 or macOS on Intel or Apple Silicon. The [release guide](RELEASE.md) covers installation, checksums and the portable Wasm compiler.
+
+To build from source, install Git and a recent stable [Rust toolchain](https://rustup.rs/). Put Cargo's bin directory on your `PATH`. The first build works without Lean or a GPU.
 
 ```sh
 git clone https://github.com/supersoniclabsai/sator.git
@@ -806,3 +808,9 @@ lake env python3 tools/proofs.py
 ```
 
 The Rust crate forbids `unsafe` code. Generated foreign bindings and externally linked objects require their own review. The [audit tool](tools/proofs.py) checks theorem dependencies. Use `--core` for Lean-only modules or the Lake environment for the full audit. Browse [research](research/README.md), [compiler sources](src/), [tests](tests/) and [examples](examples/) to follow a feature from design to execution.
+
+### Releasing SATOR
+
+Run **Actions → Release → Run workflow** for a preview. The [workflow](.github/workflows/release.yml) builds all four hosts in parallel, tests the extracted archives and keeps the downloads for seven days. A preview on `main` also warms the cache for a tag on the same commit. Changes to the Cargo manifest, lockfile or release tooling on `main` warm it automatically. Every run repeats the bootstrap and smoke tests.
+
+To publish, commit the release version in `Cargo.toml` and the updated `Cargo.lock`. Push a matching tag on that commit, for example `v0.1.0` for version `0.1.0`. Only a tag push publishes a GitHub release. Once all builds pass, the workflow attaches the four native archives, the Wasm kit and `SHA256SUMS`. A version such as `0.2.0-rc.1` produces a prerelease.
