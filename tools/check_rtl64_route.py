@@ -3,6 +3,7 @@
 No board constraints. Never retain or program the automatically pinned image.
 """
 import argparse
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -13,13 +14,12 @@ from check_rtl64 import BENCH, END
 from verify import ROOT
 
 ROUTE = """
-nextpnr-ice40 --hx8k --package ct256 --json tree.json --asc tree.asc --freq 5 --seed 1
+nextpnr-ice40 --hx8k --package ct256 --json tree.json --write placed.json --asc tree.asc --freq 5 --seed 1
 icepack tree.asc tree.bin
 iceunpack tree.bin decoded.asc
 icepack decoded.asc repacked.bin
 cmp tree.bin repacked.bin
-icebox_vlog -d ct256 -l -L -n pins tree.asc > named.v
-icebox_vlog -d ct256 -l -n recovered decoded.asc > raw.v
+icebox_vlog -d ct256 -n recovered decoded.asc > raw.v
 """
 INSTALL = """
 apt-get update -qq
@@ -27,24 +27,61 @@ apt-get install -y -qq --no-install-recommends nextpnr-ice40 fpga-icestorm fpga-
 """
 
 
+def pin_map(placed, decoded):
+    # Join top-level bits to SB_IO cells by net ID. Only the physical
+    # site is shared with the unpacked image, which has no symbolic names.
+    expected = {
+        "clk": ("input", 1), "reset": ("input", 1), "start": ("input", 1),
+        "arg": ("input", 64), "arg_index": ("output", 6),
+        "done": ("output", 1), "trap": ("output", 1), "result": ("output", 64),
+    }
+    signals = {}
+    if placed["ports"].keys() != expected.keys():
+        raise SystemExit("unexpected top-level ports")
+    for name, (direction, width) in expected.items():
+        port = placed["ports"][name]
+        if (port["direction"] != direction or len(port["bits"]) != width
+                or port.get("offset", 0) or port.get("upto", 0)):
+            raise SystemExit(f"wrong direction or range for {name}")
+        for i, bit in enumerate(port["bits"]):
+            if type(bit) is not int or bit in signals:
+                raise SystemExit(f"invalid or duplicate port bit for {name}")
+            signals[bit] = (name if width == 1 else f"{name}[{i}]", direction)
+
+    mapping = {}
+    for cell in placed["cells"].values():
+        if cell["type"] != "SB_IO":
+            continue
+        bits = cell["connections"]["PACKAGE_PIN"]
+        if len(bits) != 1 or type(bits[0]) is not int or bits[0] not in signals:
+            raise SystemExit(f"unexpected or repeated PACKAGE_PIN {bits}")
+        wire, direction = signals.pop(bits[0])
+        bel = cell["attributes"]["NEXTPNR_BEL"]
+        loc = re.fullmatch(r"X([0-9]+)/Y([0-9]+)/io([01])", bel)
+        if not loc:
+            raise SystemExit(f"unsupported iCE40 I/O location {bel}")
+        pin = "io_" + "_".join(loc.groups())
+        if pin in mapping:
+            raise SystemExit(f"duplicate physical pin {pin}")
+        port = decoded.get(pin)
+        if not port or port["direction"] != direction or len(port["bits"]) != 1:
+            raise SystemExit(f"missing or incompatible physical pin {pin} for {wire}")
+        mapping[pin] = wire
+    if signals or mapping.keys() != decoded.keys():
+        raise SystemExit("incomplete or extra I/O connections")
+    return mapping
+
+
 def connect(tmp):
-    # The bitstream discards symbolic names. Only use the placement file
-    # to reconnect physical port numbers to the testbench. All logic and
-    # interconnect come from decoded.asc, with no .sym annotations.
-    mapping = re.findall(r'^wire \\_(\w+(?:\[\d+\])?)\$SB_IO_(?:IN|OUT)_? = (pin_\w+);$',
-                         (tmp / "named.v").read_text(), re.M)
-    expected = {"clk", "reset", "start", "done", "trap"}
-    for name, n in [("arg", 64), ("arg_index", 6), ("result", 64)]:
-        expected.update(f"{name}[{i}]" for i in range(n))
-    pins = {pin for _, pin in mapping}
-    if len(pins) != len(mapping) or len(pins) != len(expected) or {w for w, _ in mapping} != expected:
-        raise SystemExit("missing or ambiguous pin assignments")
+    placed = json.loads((tmp / "placed.json").read_bytes())["modules"]["top"]
+    decoded = json.loads((tmp / "decoded.json").read_bytes())["modules"]["recovered"]
+    mapping = pin_map(placed, decoded["ports"])
     header = """module st_main(input wire clk,reset,start,input wire [63:0] arg,
 output wire [5:0] arg_index,output wire done,trap,output wire [63:0] result);
 """
-    ports = ",".join(f".{pin}({wire})" for wire, pin in mapping)
+    ports = ",".join(f".{pin}({wire})" for pin, wire in sorted(mapping.items()))
     (tmp / "ports.v").write_text(header + "recovered unit(" + ports + ");\nendmodule\n")
-    print("reconnected", len(pins), "automatic I/O pins", flush=True)
+    print("reconnected", len(mapping), "automatic I/O pins", flush=True)
 
 
 def main(tmp, container):
@@ -65,10 +102,10 @@ def main(tmp, container):
     if not size:
         raise SystemExit("empty bitstream")
     print(size, "bytes identical after unpacking and repacking", flush=True)
-    connect(tmp)
     # IceStorm redeclares registered output ports. Use the Yosys Verilog
     # frontend to normalize those declarations before invoking Icarus.
-    run("yosys", "-q", "-p", "read_verilog raw.v; proc; write_verilog -noattr decoded.v")
+    run("yosys", "-q", "-p", "read_verilog raw.v; proc; write_json decoded.json; write_verilog -noattr decoded.v")
+    connect(tmp)
     cells = Path(subprocess.check_output(["yosys-config", "--datdir"], text=True).strip())
     (tmp / "test.v").write_text(BENCH + """
     args[0]=257; args[1]=64'h3ff0000000000001;

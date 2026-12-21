@@ -9,5 +9,6 @@ static Q op_arg(const char *p) {
     return v;
 }
 static int op_print(Q v) {
+    op_binary_stdout();
     return printf("%" PRIu64 "\n", v) < 0;
 }

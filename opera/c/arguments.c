@@ -19,6 +19,7 @@ static void op_arguments(int argc, char **argv, W *args, W n, W lo, W hi) {
 }
 
 static int op_result(W x) {
+    op_binary_stdout();
     Arena h = {0};
     W p = op_buffer(&h, 11, 0);
     W n = rt_show(&h, x, p);

@@ -161,7 +161,7 @@ fn builtin(name: &str, t: &Ty, args: &[String]) -> String {
         ("bits", [v]) => format!("bits({v})"),
         ("as_float", [v]) => format!("f32::from_bits({v})"),
         ("abs", [v]) if t.signed() => format!("({v}).wrapping_abs()"),
-        ("abs" | "sqrt", [v]) => format!("({v}).{name}()"),
+        ("abs" | "sqrt" | "exp" | "log2", [v]) => format!("({v}).{name}()"),
         ("min" | "max", [x, y]) if matches!(t, Ty::F32 | Ty::F64) => format!("{name}imum({x},{y})"),
         ("min" | "max", [x, y]) => format!("std::cmp::{name}({x},{y})"),
         ("select", [c, y, n]) => format!("(if {c} {{ {y} }} else {{ {n} }})"),

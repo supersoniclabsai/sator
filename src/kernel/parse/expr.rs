@@ -432,7 +432,9 @@ impl<'a> Parser<'a, '_> {
             ("bits_lo" | "bits_hi" | "word", [v]) if v.ty == Ty::F64 => Ty::U32,
             ("word" | "bits", [v]) if v.ty == Ty::F32 => Ty::U32,
             ("abs", [v]) if v.ty.signed() => v.ty.clone(),
-            ("sqrt" | "abs", [v]) if matches!(v.ty, Ty::F32 | Ty::F64) => v.ty.clone(),
+            ("sqrt" | "abs" | "exp" | "log2", [v]) if matches!(v.ty, Ty::F32 | Ty::F64) => {
+                v.ty.clone()
+            }
             ("min" | "max", [x, y]) if numeric(&x.ty) && x.ty == y.ty => x.ty.clone(),
             ("select", [c, x, y]) if c.ty == Ty::Bool && copyable(&x.ty) && x.ty == y.ty => {
                 x.ty.clone()
