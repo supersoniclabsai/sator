@@ -811,6 +811,6 @@ The Rust crate forbids `unsafe` code. Generated foreign bindings and externally 
 
 ### Releasing SATOR
 
-Run **Actions → Release → Run workflow** for a preview. The [workflow](.github/workflows/release.yml) builds all four hosts in parallel, tests the extracted archives and keeps the downloads for seven days. A preview on `main` also warms the cache for a tag on the same commit. Changes to the Cargo manifest, lockfile or release tooling on `main` warm it automatically. Every run repeats the bootstrap and smoke tests.
+Choose **Actions → Release → Run workflow** on `main` and leave `publish_tag` empty for a preview. The [workflow](.github/workflows/release.yml) builds all four hosts in parallel, tests the extracted archives and keeps the downloads for seven days. Previews on `main` warm the cache for tags on the same commit. Every run repeats the bootstrap and smoke tests.
 
-To publish, commit the release version in `Cargo.toml` and the updated `Cargo.lock`. Push a matching tag on that commit, for example `v0.1.0` for version `0.1.0`. Only a tag push publishes a GitHub release. Once all builds pass, the workflow attaches the four native archives, the Wasm kit and `SHA256SUMS`. A version such as `0.2.0-rc.1` produces a prerelease.
+To publish, commit the release version in `Cargo.toml` and the updated `Cargo.lock`. Push a matching tag on that commit, for example `v0.1.0` for version `0.1.0`. To retry publication with the current workflow, run it from `main` and enter the existing tag in `publish_tag`. Each platform builds the same tagged commit. Once all builds pass, the workflow attaches the four native archives, the Wasm kit and `SHA256SUMS`. A version such as `0.2.0-rc.1` produces a prerelease.

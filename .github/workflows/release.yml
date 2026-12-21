@@ -3,28 +3,53 @@ name: Release
 on:
   push:
     tags: ['v[0-9]*']
-    # Warm the default-branch cache when preparing a release. GitHub ignores
-    # path filters for tag pushes, and tags can restore caches from main.
-    branches: [main]
-    paths:
-      - Cargo.toml
-      - Cargo.lock
-      - .github/workflows/release.yml
-      - tools/release.py
   workflow_dispatch:
+    inputs:
+      publish_tag:
+        description: 'Existing tag to build and publish (e.g. v0.1.0). Leave blank for a preview.'
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+  group: release-${{ inputs.publish_tag || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
+  source:
+    name: Resolve release commit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
+      tag: ${{ steps.source.outputs.tag }}
+    steps:
+      - id: source
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.publish_tag }}
+        run: |
+          sha=$GITHUB_SHA
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            TAG=$GITHUB_REF_NAME
+          elif [[ -n "$TAG" ]]; then
+            if [[ ! "$TAG" =~ ^v[0-9][0-9A-Za-z.+-]*$ ]]; then
+              echo "::error::Enter an existing version tag such as v0.1.0"
+              exit 1
+            fi
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$TAG" --jq .sha)
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
   build:
     name: Bootstrap ${{ matrix.target }}
+    needs: source
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -41,14 +66,17 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.source.outputs.sha }}
           persist-credentials: false
       - name: Check release version and identify the toolchain
         id: build
+        env:
+          TAG: ${{ needs.source.outputs.tag }}
         run: |
           rustup toolchain install stable --profile minimal --no-self-update
           version=$(cargo +stable metadata --locked --no-deps --format-version 1 |
             "$PYTHON" -c 'import json, sys; sys.stdout.write(json.load(sys.stdin)["packages"][0]["version"])')
-          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+          if [[ -n "$TAG" && "$TAG" != "v$version" ]]; then
             echo "::error::Expected tag v$version to match Cargo.toml"
             exit 1
           fi
@@ -62,12 +90,17 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             target/release
-          key: release-${{ matrix.target }}-${{ steps.build.outputs.rust }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          key: release-${{ matrix.target }}-${{ steps.build.outputs.rust }}-${{ hashFiles('Cargo.lock') }}-${{ needs.source.outputs.sha }}
           restore-keys: |
             release-${{ matrix.target }}-${{ steps.build.outputs.rust }}-${{ hashFiles('Cargo.lock') }}-
             release-${{ matrix.target }}-${{ steps.build.outputs.rust }}-
       - name: Build all four commands
         if: steps.cache.outputs.cache-hit != 'true'
+        # Optimize the shared library once, without repeating ThinLTO for
+        # each of the four tiny CLI entry points. Keep release opt-level 3.
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'off'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
         run: cargo +stable build --locked --release --bins
       - name: Bootstrap OPERA and test the extracted distribution
         run: '"$PYTHON" tools/release.py ${{ matrix.target }} ${{ steps.build.outputs.version }}'
@@ -75,7 +108,6 @@ jobs:
         if: matrix.target == 'linux-x64'
         run: python3 tools/release.py wasm ${{ steps.build.outputs.version }}
       - name: Upload tested archives
-        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-${{ matrix.target }}
@@ -85,8 +117,8 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: build
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [source, build]
+    if: needs.source.outputs.tag != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -102,11 +134,13 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.source.outputs.tag }}
+          RELEASE_SHA: ${{ needs.source.outputs.sha }}
         run: |
-          tag=$GITHUB_REF_NAME
+          tag=$RELEASE_TAG
           assets=("sator-$tag-"{linux-x64.tar.gz,macos-arm64.tar.gz,macos-x64.tar.gz,windows-x64.zip,wasm.zip})
           sha256sum "${assets[@]}" > SHA256SUMS
-          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$tag" --jq .sha)" != "$GITHUB_SHA" ]]; then
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$tag" --jq .sha)" != "$RELEASE_SHA" ]]; then
             echo "::error::Tag no longer points at the tested commit"
             exit 1
           fi
