@@ -28,7 +28,7 @@ opera build
 | [TENET](src/tenet.rs) | Proof checker backed by Lean | `tenet prove examples/adder` |
 | [OPERA](src/cli/opera.rs) | Compiler | `opera build` |
 | [ROTAS](src/kernel/rotas.rs) | Parallel kernel runtime | `ROTAS_THREADS=4 sator run examples/recursive_sum.sator` |
-| [AREPO](src/cli/arepo.rs) | Local package manager | `arepo list` |
+| [AREPO](src/cli/arepo.rs) | Package manager | `arepo list` |
 
 A [standalone subset of OPERA](opera/README.md) can compile its own SATOR source to WebAssembly. Run `python3 tools/seed.py opera/compiler.sator -o compiler.wasm` with Lean 4.36.0 to build and check the first generation without Rust. Check that the compiler reproduces itself in Lean with `tenet verify opera/compiler.sator --self-host --wasm compiler.wasm`. Subsequent generations need only Node and the SATOR source. The [single-module compiler](opera/README.md#one-compiler-module-for-three-wasm-targets) can also emit linked scalar and binary64 Wasm without loading separate compiler stages. Python and Lean alone can [build and replay mutable kernels](opera/README.md#replay-a-mutable-kernel) and build [scalar and binary64 Wasm applications](opera/README.md#compiling-applications-directly-from-source) and Linux x86-64 executables for [scalar](opera/README.md#linux-x86-64-executables) and [binary64](opera/README.md#binary64-linux-x86-64) programs.
 
@@ -101,7 +101,37 @@ sator build
 
 Examples exercise specific inputs. To check a universal property, write a `law` and use TENET. Try [the adder test](examples/adder/tests/ripple.sator) with `sator test examples/adder` from the compiler checkout after [installing Lean](#proofs-and-circuits).
 
+### Publishing a library
+
+Commit the library, its manifest and vendored dependencies. From the clean repository root, preview the release and then push the tag to an existing GitHub repository using your Git credentials.
+
+```sh
+sator publish --github example/math --dry-run
+sator publish --github example/math --index ../catalog
+```
+
+For version `0.1.0`, this validates the committed library and pushes only `v0.1.0` and its reachable Git history. Check the destination and history before publishing. A dry run skips remote checks. Omit `--index` for direct GitHub distribution. To contribute to a registry, use a local checkout of its catalog and submit the generated JSON file for review.
+
+Consumers can use a trusted catalog checkout and optionally select a Git mirror.
+
+```sh
+sator add math@0.1.0 --index ../catalog
+SATOR_GITHUB_MIRROR=https://mirror.example/git sator add math@0.1.0 --index ../catalog
+```
+
+See the [AREPO v1 index and mirror specification](research/packages.md#arepo-v1-index-and-mirrors).
+
 ### Reusing source packages
+
+From the consuming project, choose a GitHub repository by owner and name. Both CLIs accept the same options.
+
+```sh
+sator add --github example/math@v1.0.0
+arepo add --github example/math@v1.2.0
+sator tree
+```
+
+Replace `example/math` with a repository containing a named, versioned SATOR library and a regular `sator.sator` at the root. Include its transitive dependencies in `vendor/`. No registry or publishing service is required. A tag is required. Git fetches only the named tag over HTTPS. To update, specify a newer tag. The command prints the resolved commit. The manifest pins the resulting source by version and checksum. Only import code you trust.
 
 `sator add` copies the resolved library sources into `vendor/` and records the name, exact version and SHA-256 checksum in `sator.sator`. Commit both. Builds work offline after the original library moves. Run `sator add ../math` again to update the snapshot, or `sator remove math` to drop the direct dependency. To edit a different project, pass `--project DIR`. Definitions share SATOR's existing namespace. Use `require "math"` for files that already belong to the project.
 

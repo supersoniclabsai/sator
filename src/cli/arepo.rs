@@ -1,6 +1,7 @@
 //! File-local build plans and package commands. See proof/Build.lean and proof/Project.lean.
 mod commands;
 mod dependencies;
+mod github;
 mod header;
 mod inputs;
 mod install;

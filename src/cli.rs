@@ -19,12 +19,14 @@ SATOR
   sator build [file.sator | directory]
   sator run [file.sator | directory] [--verified] [-- values...]
   sator run kernel.sator --check-f64 [--contract spec.sator] [-- values...]
-  sator add PATH | remove NAME | tree | list | metadata | clean
+  sator publish --github OWNER/REPO [--project DIR] [--dry-run] [--index DIR]
+  sator add NAME@VERSION --index DIR
+  sator add PATH | add --github OWNER/REPO@TAG | remove NAME | tree | list | metadata | clean
   sator install [--path DIR] [--root DIR] | uninstall NAME
 
 Use sator.sator for project settings or start with a single main.sator.
 Build products go under build/. Use require \"math\" for local modules.
-Use opera to compile, tenet to verify proofs and arepo to manage local packages.
+Use opera to compile, tenet to verify proofs and arepo to manage packages.
 Use sator help packages, sator help test or sator help tools for details.";
 
 const TOOLS: &str = "\

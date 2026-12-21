@@ -417,3 +417,8 @@ fn replace(path: &Path, original: &str, next: &str) -> Result<()> {
     }
     result
 }
+
+pub(super) fn identity(dir: &Path) -> Result<(String, String, String)> {
+    let (source, _) = snapshot(&inputs::utf8(dir)?)?;
+    Ok((source.pin.name, source.pin.version, source.pin.digest))
+}

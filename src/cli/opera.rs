@@ -12,9 +12,9 @@ pub(super) mod ice40;
 pub(super) mod verdict;
 pub(super) use gpu::{disassemble, Image};
 
-struct Stage(PathBuf);
+pub(super) struct Stage(pub(super) PathBuf);
 impl Stage {
-    fn new() -> Result<Self> {
+    pub(super) fn new() -> Result<Self> {
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::time::SystemTime;
         // On coarse clocks concurrent stages can share a timestamp and PID.
