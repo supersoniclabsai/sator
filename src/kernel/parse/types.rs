@@ -10,7 +10,7 @@ const MAX_TYPE_SIZE: usize = 128;
 pub(super) fn builtin(s: &str) -> bool {
     matches!(
         s,
-        "U32"
+        "U8" | "U32"
             | "U64"
             | "I32"
             | "I64"
@@ -31,6 +31,8 @@ pub(super) fn builtin(s: &str) -> bool {
             | "as_float"
             | "abs"
             | "sqrt"
+            | "exp"
+            | "log2"
             | "min"
             | "max"
             | "select"
@@ -45,7 +47,8 @@ pub(super) fn name<'a>(input: &mut Cursor<'a>) -> Result<Token<'a>> {
     if builtin(text)
         || matches!(
             text,
-            "Unit"
+            "File"
+                | "Unit"
                 | "Tuple"
                 | "Array"
                 | "Mut"
@@ -77,7 +80,8 @@ pub(super) fn numeric(t: &Ty) -> bool {
 pub(super) fn copyable(t: &Ty) -> bool {
     matches!(
         t,
-        Ty::U32
+        Ty::U8
+            | Ty::U32
             | Ty::U64
             | Ty::I32
             | Ty::I64
@@ -133,6 +137,8 @@ fn read(input: &mut Cursor<'_>, depth: usize) -> Result<Ty> {
     }
     let token = input.next();
     match token.text {
+        "File" if depth == 0 => Ok(Ty::File),
+        "U8" => Ok(Ty::U8),
         "U32" => Ok(Ty::U32),
         "U64" => Ok(Ty::U64),
         "I32" => Ok(Ty::I32),
@@ -267,6 +273,9 @@ pub(super) fn annotation(input: &mut Cursor<'_>, result: bool) -> Result<(Ty, Op
     } else {
         (read(input, 0)?, None)
     };
+    if result && ty == Ty::File {
+        return Err(input.source.error(pos, "File is only valid as a parameter"));
+    }
     if result && matches!(ty, Ty::Mut(_)) {
         return Err(input.source.error(pos, "cannot return a mutable slice"));
     }
@@ -318,7 +327,7 @@ pub(super) fn binary(op: &str, l: &Ty, r: &Ty) -> Option<Ty> {
         "|" | "^" | "&" if matches!(l, Ty::Bool | Ty::U32 | Ty::U64 | Ty::I32 | Ty::I64) => {
             Some(l.clone())
         }
-        "==" | "!=" if numeric(l) || *l == Ty::Bool => Some(Ty::Bool),
+        "==" | "!=" if numeric(l) || matches!(l, Ty::Bool | Ty::U8) => Some(Ty::Bool),
         "<" | ">" | "<=" | ">=" if numeric(l) => Some(Ty::Bool),
         "<<" | ">>" if *l == Ty::U32 => Some(Ty::U32),
         "+" | "-" | "*" | "/" | "%" if numeric(l) => Some(l.clone()),

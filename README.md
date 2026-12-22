@@ -527,6 +527,8 @@ sator build series.sator -o series
 
 Both executions print **8390656**. The CPU backend translates kernels to Rust and invokes `rustc`. Use `par_map` for an array of results or `par_sum` for a wrapping machine integer sum or an exact `Nat` sum. Workers own disjoint output chunks. The compiler can [group independent inputs](proof/Dispatch.lean) while keeping the operations within each input in order.
 
+Native CPU kernels support `exp(x)` (natural exponential) and `log2(x)` (base-two logarithm) on `F32` and `F64`. The result keeps the input width. These operations use the Rust host math implementation and may differ in the last bits across platforms. `log2(0.0)` gives negative infinity and negative arguments give NaN. This support is limited to the CPU kernel backend.
+
 Set `ROTAS_THREADS` from 1 to 256 to cap the [CPU worker count](research/threading.md). By default the runtime uses available parallelism up to 256. Nested maps run locally, and small jobs like this sum can run on one worker.
 
 ### Signed integers and natural numbers

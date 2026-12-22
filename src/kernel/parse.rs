@@ -307,7 +307,7 @@ impl<'a, 'm> Parser<'a, 'm> {
         };
         for (key, ty) in &method.params {
             let access = match ty {
-                Ty::Array(_) => Access::Shared,
+                Ty::Array(_) | Ty::File => Access::Shared,
                 Ty::Mut(_) => Access::Exclusive,
                 _ => Access::Local,
             };

@@ -1224,8 +1224,11 @@ instructions, arithmetic, memory bounds, parameter masks and trailing data.
 The [routing test](../tools/check_rtl64_route.py) first builds the checked
 recursive example. It runs Yosys, targets iCE40 HX8K CT256 with nextpnr
 at a 5 MHz constraint and requires an exact pack/unpack/repack round trip.
-IceStorm reconstructs logic from the unpacked image. The test uses the
-original placement symbols only to reconnect the 139 ports to the testbench.
+IceStorm reconstructs the logic and physical I/O ports from the unpacked
+image. The test joins each top-level bit to its SB_IO cell by net ID in
+the nextpnr placement JSON. It checks all 139 physical sites, directions
+and port widths against the recovered interface before wiring the
+testbench. Internal net names and placement logic are not used for simulation.
 It simulates that circuit with Icarus and requires 33153 for the documented
 input. Automatic pins are for simulation only. The test discards the image
 and never programs a board. No physical clock rate is measured.

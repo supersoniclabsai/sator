@@ -141,6 +141,7 @@ kernel def c_double(src: Array(U32), code: Array(U32), methods: U32, entry: U32,
   pair(out, "(&h,", "v);}")
   line(out)
   if !library
+    c_stdout(out)
     c_input64(out)
     triple(out, "int ", "main", "(int")
     triple(out, " n,c", "har ", "**v)")

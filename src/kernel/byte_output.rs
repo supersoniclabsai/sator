@@ -20,14 +20,18 @@ impl Output {
         }
     }
 
-    fn publish(self, words: &[u32]) -> Result<(), &'static str> {
+    fn publish<T: Copy + Into<u32>, const N: usize>(
+        self,
+        words: &[T],
+        encode: impl Fn(&T) -> [u8; N],
+    ) -> Result<(), &'static str> {
         let Self::Bytes(path) = self else {
-            return write_words(words, |x| x.to_le_bytes());
+            return write_words(words, encode);
         };
         if words.is_empty() {
             return Err("kernel rejected input with an empty byte result");
         }
-        if words.iter().any(|&x| x > u32::from(u8::MAX)) {
+        if words.iter().any(|&x| x.into() > u32::from(u8::MAX)) {
             return Err("kernel result outside byte range");
         }
         // Perform all value checks before creating a file or sending a prefix.
@@ -49,11 +53,14 @@ impl Output {
     }
 }
 
-fn write_bytes(mut out: impl std::io::Write, words: &[u32]) -> Result<(), &'static str> {
+fn write_bytes<T: Copy + Into<u32>>(
+    mut out: impl std::io::Write,
+    words: &[T],
+) -> Result<(), &'static str> {
     let mut buf = [0u8; 32768];
     for chunk in words.chunks(buf.len()) {
         for (dst, &x) in buf.iter_mut().zip(chunk) {
-            *dst = x as u8;
+            *dst = x.into() as u8;
         }
         out.write_all(&buf[..chunk.len()])
             .map_err(|_| "cannot write kernel result")?;

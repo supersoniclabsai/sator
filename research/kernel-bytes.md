@@ -2,7 +2,7 @@
 
 Applications that read and produce a binary format need the exact bytes, including
 zero, high bits and a possible final line feed. Keep file access in the native
-command driver. A kernel receives immutable word slices and returns ordinary data.
+command driver. A kernel receives borrowed slices or file handles and returns ordinary data.
 The source program cannot select a path or open a file through this interface.
 
 ## Invocation
@@ -17,27 +17,50 @@ sator build job.sator -o job
 ./job --raw input.bin 123
 ```
 
-Each plain `Array(U32)` parameter consumes one regular file path in declaration
-order. A file byte becomes one unsigned word of the same value in every mode.
+Each plain `Array(U32)` or `Array(U8)` parameter consumes one regular file path
+in declaration order. The former expands each byte to a word. The latter stores
+one byte per element.
 Empty files are valid. Scalar arguments retain their existing syntax, including
 checks for `Fin(len(src))` after all inputs are bound. Reject dependent array
 parameters, writable views, nested arrays and other element types. Entries
 returning a scalar keep their text interface.
 
-Only a plain `Array(U32)` result offers `--bytes`. Each word must be in
+Plain `Array(U32)` and `Array(U8)` results offer `--bytes`. Each word must be in
 `0...256`. The empty result signals application rejection. An empty result or an
 out-of-range word gives a nonzero exit status with no payload. Successful results
 contain exactly one byte per word in order, with no prefix or added newline.
 The [existing --raw interface](kernel-output.md) preserves full little-endian
 words and permits an empty result. Length-indexed vectors keep that interface.
 
+## Native byte windows
+
+```text
+kernel def main(f: File, off: U64, n: U32): Array(U8)
+  return File.read_at(f, off, n)
+end
+```
+
+For example, `./job --raw book.txt 40000 1024` returns 1,024 bytes from
+zero-based byte offset 40,000. A `File` parameter opens a regular file once,
+without loading its contents. It can be passed to helpers and ROTAS workers.
+Reads on a shared handle serialize the seek and exact read. Offsets accept
+`U32` or `U64`. The `U32` length is limited to 32 MiB per call, even for a
+larger file. An empty window at EOF is valid. Any range beyond EOF or a read
+failure terminates the command before publication. Keep inputs stable while
+the kernel runs. There is no snapshot or cumulative allocation limit.
+
+`buffer(n, U8(0))` creates a packed local array. Use `U32(x)` to widen a byte
+for arithmetic and `U8(word)` to keep the low eight bits of a `U32`. For
+`Array(U8)`, raw output uses one byte per element and permits an empty array.
+These additions target the native CPU backend and are outside the Lean model below.
+
 ## Admission and publication
 
-Limit each input file to 32 MiB. Confirm the opened file is regular, check its
+Limit each whole-file array input to 32 MiB. Confirm the opened file is regular, check its
 declared length before allocation and reserve space for all widened words
 fallibly. Read exactly the declared bytes in bounded blocks and require EOF on
 the next byte. A short read, growth or read error fails the call. One accepted
-argument therefore holds at most 2²⁵ words, or 128 MiB of element data. This
+argument therefore holds at most 2²⁵ words, or 128 MiB of widened data (32 MiB packed). This
 is a per-file limit. Multiple arguments and kernel allocations also consume memory.
 
 Use stdout by default. Only `--bytes -o NEW_FILE` selects an output path. Validate
